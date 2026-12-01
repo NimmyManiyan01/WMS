@@ -5,15 +5,18 @@ All values are overridable via environment variables (12-factor style).
 See .env.example at the service root for the full list.
 """
 from functools import lru_cache
+from pathlib import Path
 from typing import List
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+SERVICE_ROOT = Path(__file__).resolve().parents[2]
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(".env", "business-service/.env", "../business-service/.env"),
+        env_file=SERVICE_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="ignore"
     )

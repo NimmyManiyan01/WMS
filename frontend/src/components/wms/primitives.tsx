@@ -66,23 +66,50 @@ export function StatCard({
   const cardContent = (
     <Card
       className={cn(
-        "relative flex h-full flex-col justify-between rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-xs transition-all duration-200 group-hover:-translate-y-0.5 group-hover:shadow-md",
+        "relative flex h-full flex-col rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-xs transition-all duration-200 group-hover:-translate-y-0.5 group-hover:shadow-md",
         accentBorders[tone] || "hover:border-primary/40",
-        compact ? "min-h-[110px]" : "min-h-[136px]",
+        compact ? "min-h-[104px]" : "min-h-[124px]",
       )}
     >
-      <div className="flex min-h-10 items-center justify-between">
+      <div className="flex min-h-8 items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <p className="truncate text-[11px] font-bold uppercase leading-snug tracking-wider text-[#526580]" title={label}>
+            {label}
+          </p>
+          {infoTooltip && (
+            <TooltipProvider>
+              <Tooltip delayDuration={200}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`Info: ${label}`}
+                    className="inline-flex shrink-0 cursor-help items-center justify-center rounded-full p-0.5 text-[#8FA3BF] transition-colors hover:text-[#101D3A] focus:outline-none focus:ring-1 focus:ring-primary"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }}
+                  >
+                    <Info className="size-3.5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-w-xs text-xs">
+                  {infoTooltip}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
+        </div>
         {Icon && <span
-          className={cn("grid size-10 place-items-center rounded-xl", tones[tone] || tones.primary)}
+          className={cn("grid size-8 shrink-0 place-items-center rounded-lg", tones[tone] || tones.primary)}
         >
-          <Icon className="size-5" />
+          <Icon className="size-4" />
         </span>}
         {to && showArrow && (
-          <ArrowRight className="size-3.5 -translate-x-1 text-[#526580] opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" />
+          <ArrowRight className="size-4 -translate-x-1 text-[#526580] opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" />
         )}
       </div>
 
-      <div className="mt-3">
+      <div className="mt-auto pt-2">
         {isLoading ? (
           <div className="h-8 w-20 animate-pulse rounded-lg bg-slate-100" />
         ) : (
@@ -91,41 +118,13 @@ export function StatCard({
               valueStyle === "text"
                 ? "flex min-h-8 items-center text-lg font-bold leading-tight text-[#101D3A]"
                 : cn(
-                    "text-[28px] lg:text-[32px] font-extrabold tracking-tight leading-none tabular-nums",
+                    "text-[28px] font-extrabold tracking-tight leading-none tabular-nums",
                     trendTones[tone] || "text-[#101D3A]",
                   ),
             )}
           >
             {value}
           </p>
-        )}
-      </div>
-
-      <div className="mt-1 flex items-center gap-1.5 min-w-0">
-        <p className="text-sm font-semibold text-[#526580] leading-snug truncate" title={label}>
-          {label}
-        </p>
-        {infoTooltip && (
-          <TooltipProvider>
-            <Tooltip delayDuration={200}>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={`Info: ${label}`}
-                  className="inline-flex items-center justify-center rounded-full text-[#8FA3BF] hover:text-[#101D3A] focus:outline-none focus:ring-1 focus:ring-primary p-0.5 cursor-help transition-colors shrink-0"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                  }}
-                >
-                  <Info className="size-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="top" className="max-w-xs text-xs">
-                {infoTooltip}
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
         )}
       </div>
 
@@ -147,7 +146,7 @@ export function StatCard({
         </div>
       )}
       {!compact && delta && (
-        <p className="mt-1.5 min-h-4 text-xs font-medium text-[#526580]">{delta}</p>
+        <p className="mt-1 truncate text-xs font-medium text-[#526580]" title={delta}>{delta}</p>
       )}
     </Card>
   );

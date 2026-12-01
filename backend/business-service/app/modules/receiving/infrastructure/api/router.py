@@ -470,6 +470,8 @@ async def update_grn_lines(
 @router.post("/lines/{grn_line_id}/damage-evidence", response_model=DamageEvidenceResponse)
 async def upload_damage_evidence(
     grn_line_id: str,
+    grn_id: str | None = Query(default=None),
+    item_code: str | None = Query(default=None),
     damaged_quantity: float = Form(default=1.0),
     reason: str | None = Form(default=None),
     remarks: str | None = Form(default=None),
@@ -482,13 +484,28 @@ async def upload_damage_evidence(
     line = None
     line_uuid = None
 
-    try:
-        line_uuid = uuid.UUID(grn_line_id)
-        line = await uow.session.get(GrnLineModel, line_uuid)
-    except (ValueError, TypeError):
-        pass
+    # Resolve the line within its GRN when the client supplies context. This
+    # prevents a stale line UUID from making evidence attach to the wrong GRN.
+    if grn_id and item_code:
+        try:
+            grn_uuid = uuid.UUID(grn_id)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid GRN id")
+        result = await uow.session.execute(
+            select(GrnLineModel).where(
+                GrnLineModel.grn_id == grn_uuid,
+                GrnLineModel.item_code == item_code,
+            )
+        )
+        line = result.scalar_one_or_none()
+    else:
+        try:
+            line_uuid = uuid.UUID(grn_line_id)
+            line = await uow.session.get(GrnLineModel, line_uuid)
+        except (ValueError, TypeError):
+            pass
 
-    if not line:
+    if not line and not (grn_id and item_code):
         stmt = (
             select(GrnLineModel)
             .where(
@@ -588,18 +605,48 @@ async def update_quality_inspection(
 # PAGE 5 & 6 - BATCH CREATION & BATCH QR
 # ============================================================================
 
+async def _resolve_grn_line_id(
+    session,
+    grn_line_id: str,
+    grn_id: str | None,
+    item_code: str | None,
+) -> uuid.UUID:
+    if grn_id and item_code:
+        try:
+            grn_uuid = uuid.UUID(grn_id)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid GRN id")
+        result = await session.execute(
+            select(GrnLineModel).where(
+                GrnLineModel.grn_id == grn_uuid,
+                GrnLineModel.item_code == item_code,
+            )
+        )
+        line = result.scalar_one_or_none()
+        if not line:
+            raise HTTPException(status_code=404, detail="GRN line not found for this material")
+        return line.id
+
+    try:
+        return uuid.UUID(grn_line_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid GRN line id")
+
 @router.post("/lines/{grn_line_id}/batches", response_model=list[BatchWithQrResponse])
 async def create_batches_for_line(
     grn_line_id: str,
     batches: list[BatchQuantityRequest],
+    grn_id: str | None = Query(default=None),
+    item_code: str | None = Query(default=None),
     uow: UnitOfWork = Depends(get_uow),
     user: CurrentUser = Depends(get_current_user),
     _perm=Depends(require_permission("receiving:write")),
 ) -> list[BatchWithQrResponse]:
     repo = SqlAlchemyGrnRepository(uow.session)
+    resolved_line_id = await _resolve_grn_line_id(uow.session, grn_line_id, grn_id, item_code)
     try:
         created_batches = await repo.create_batches_for_line(
-            grn_line_id=uuid.UUID(grn_line_id),
+            grn_line_id=resolved_line_id,
             batch_quantities=[b.batch_quantity for b in batches],
             created_by=user.username or "System User",
         )
@@ -608,7 +655,7 @@ async def create_batches_for_line(
 
     # Fetch line and QR safely without triggering un-awaited relationship lazy loading
     res_line = await uow.session.execute(
-        select(GrnLineModel).where(GrnLineModel.id == uuid.UUID(grn_line_id))
+        select(GrnLineModel).where(GrnLineModel.id == resolved_line_id)
     )
     line_obj = res_line.scalar_one_or_none()
 
@@ -654,14 +701,17 @@ async def create_batches_for_line(
 async def create_damage_batches_for_line(
     grn_line_id: str,
     batches: list[BatchQuantityRequest],
+    grn_id: str | None = Query(default=None),
+    item_code: str | None = Query(default=None),
     uow: UnitOfWork = Depends(get_uow),
     user: CurrentUser = Depends(get_current_user),
     _perm=Depends(require_permission("receiving:write")),
 ) -> list[GrnDamageLotResponse]:
     repo = SqlAlchemyGrnRepository(uow.session)
+    resolved_line_id = await _resolve_grn_line_id(uow.session, grn_line_id, grn_id, item_code)
     try:
         lots = await repo.create_damage_batches_for_line(
-            grn_line_id=uuid.UUID(grn_line_id),
+            grn_line_id=resolved_line_id,
             batch_quantities=[batch.batch_quantity for batch in batches],
             created_by=user.username or "System User",
         )

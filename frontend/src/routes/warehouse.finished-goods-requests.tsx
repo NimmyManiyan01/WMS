@@ -18,13 +18,13 @@ import {
   Store,
   TrendingDown,
   Warehouse,
-  X,
 } from "lucide-react";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api, BUSINESS_API_URL } from "@/lib/api-client";
 import { requireRole } from "@/lib/auth-utils";
 import { toast } from "sonner";
@@ -98,44 +98,44 @@ function WarehouseFinishedGoodsRequests() {
     >
       <div className="space-y-6">
         {/* Top Summary Cards */}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card className="rounded-2xl border p-4 shadow-sm bg-card">
-            <div className="flex items-center justify-between text-muted-foreground text-xs font-bold uppercase">
+        <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Card className="h-full rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <div className="flex min-h-8 items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <span>Tracked Requests</span>
               <Warehouse className="size-4 text-primary" />
             </div>
-            <p className="text-3xl font-black mt-2 text-foreground">{requests.length}</p>
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">{requests.length}</p>
             <p className="text-xs text-muted-foreground mt-1">Cross-department tracking</p>
           </Card>
 
-          <Card className="rounded-2xl border p-4 shadow-sm bg-card">
-            <div className="flex items-center justify-between text-muted-foreground text-xs font-bold uppercase">
+          <Card className="h-full rounded-2xl border border-blue-500/20 bg-gradient-to-br from-blue-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <div className="flex min-h-8 items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <span>Sent to Assembly</span>
               <PackageCheck className="size-4 text-blue-600" />
             </div>
-            <p className="text-3xl font-black mt-2 text-blue-600">
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-blue-600">
               {requests.filter((r) => r.status === "SENT_TO_ASSEMBLY" || !r.status).length}
             </p>
             <p className="text-xs text-muted-foreground mt-1">Active Assembly requests</p>
           </Card>
 
-          <Card className="rounded-2xl border p-4 shadow-sm bg-card">
-            <div className="flex items-center justify-between text-muted-foreground text-xs font-bold uppercase">
+          <Card className="h-full rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <div className="flex min-h-8 items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <span>FG Store Available</span>
               <CheckCircle2 className="size-4 text-emerald-600" />
             </div>
-            <p className="text-3xl font-black mt-2 text-emerald-600">
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-emerald-600">
               {requests.filter((r) => (r.shortage ?? 0) <= 0).length}
             </p>
             <p className="text-xs text-muted-foreground mt-1">Full inventory available</p>
           </Card>
 
-          <Card className="rounded-2xl border p-4 shadow-sm bg-card">
-            <div className="flex items-center justify-between text-muted-foreground text-xs font-bold uppercase">
+          <Card className="h-full rounded-2xl border border-rose-500/20 bg-gradient-to-br from-rose-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <div className="flex min-h-8 items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <span>Shortage Items</span>
               <TrendingDown className="size-4 text-red-600" />
             </div>
-            <p className="text-3xl font-black mt-2 text-red-600">
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-rose-600">
               {requests.filter((r) => (r.shortage ?? 0) > 0).length}
             </p>
             <p className="text-xs text-muted-foreground mt-1">Shortage in Finished Goods Store</p>
@@ -265,32 +265,35 @@ function WarehouseFinishedGoodsRequests() {
           </div>
         </Card>
 
-        {/* Selected Request Tracking Details Drawer / Card */}
-        {selectedRequest && (
-          <Card className="rounded-2xl border-2 border-primary/30 bg-card p-6 shadow-lg">
-            <div className="flex items-center justify-between border-b border-border/60 pb-4 mb-6">
-              <div className="flex items-center gap-3">
-                <div className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary">
+        {/* Keep tracking details in view when opened from a table row. */}
+        <Dialog open={Boolean(selectedRequest)} onOpenChange={(open) => { if (!open) setSelectedRequest(null); }}>
+          {selectedRequest && (
+          <DialogContent className="w-[calc(100%-2rem)] max-h-[90vh] max-w-4xl overflow-y-auto rounded-2xl p-0 [&>button]:text-white/80 [&>button:hover]:text-white">
+            <DialogHeader className="sr-only">
+              <DialogTitle>Tracking details for {selectedRequest.request_number}</DialogTitle>
+            </DialogHeader>
+          <Card className="overflow-hidden rounded-2xl border-0 bg-card p-0 shadow-none">
+            <div className="mb-6 flex items-start gap-3 bg-[#0B2A55] px-5 py-5 pr-14 text-white sm:px-7">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="grid size-12 shrink-0 place-items-center rounded-2xl border border-white/20 bg-white/10 text-white">
                   <Warehouse className="size-6" />
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-lg font-black text-foreground">{selectedRequest.request_number}</h3>
-                    <StatusBadge status={selectedRequest.status || "SENT_TO_ASSEMBLY"} />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="break-all text-lg font-black text-white">{selectedRequest.request_number}</h3>
+                    <Badge className="border border-white/25 bg-white/10 text-white hover:bg-white/15">{String(selectedRequest.status || "SENT_TO_ASSEMBLY").replaceAll("_", " ")}</Badge>
                   </div>
-                  <p className="text-xs text-muted-foreground mt-0.5">
+                  <p className="mt-1 text-sm text-blue-100">
                     Warehouse Finished Goods Request Tracking
                   </p>
                 </div>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => setSelectedRequest(null)} className="h-8 w-8 p-0">
-                <X className="size-4" />
-              </Button>
             </div>
 
+            <div className="px-5 pb-6 sm:px-7 sm:pb-7">
             {/* Availability Tracking Metrics */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-              <div className="rounded-2xl border border-blue-200 bg-blue-50/50 dark:bg-blue-950/20 p-5">
+            <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="flex min-h-40 flex-col rounded-2xl border border-blue-200 bg-blue-50/50 p-5 dark:bg-blue-950/20">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">
                   Requested by Procurement
                 </span>
@@ -302,7 +305,7 @@ function WarehouseFinishedGoodsRequests() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20 p-5">
+              <div className="flex min-h-40 flex-col rounded-2xl border border-emerald-200 bg-emerald-50/50 p-5 dark:bg-emerald-950/20">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                   Current FG Availability
                 </span>
@@ -315,7 +318,7 @@ function WarehouseFinishedGoodsRequests() {
               </div>
 
               <div
-                className={`rounded-2xl border p-5 ${
+                className={`flex min-h-40 flex-col rounded-2xl border p-5 ${
                   (selectedRequest.shortage ?? 0) > 0
                     ? "border-red-200 bg-red-50/50 dark:bg-red-950/20"
                     : "border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20"
@@ -348,7 +351,7 @@ function WarehouseFinishedGoodsRequests() {
             </div>
 
             {/* Request Snapshot */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs border-t border-border/60 pt-4">
+            <div className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-border/60 pt-5 text-xs sm:grid-cols-2 xl:grid-cols-4">
               <div>
                 <span className="font-bold text-muted-foreground uppercase text-[10px]">Product Name</span>
                 <p className="font-semibold text-foreground text-sm mt-0.5">
@@ -402,8 +405,11 @@ function WarehouseFinishedGoodsRequests() {
                 </a>
               </div>
             )}
+            </div>
           </Card>
-        )}
+          </DialogContent>
+          )}
+        </Dialog>
       </div>
     </AppShell>
   );

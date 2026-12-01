@@ -43,6 +43,7 @@ class UnitOfWork:
 
     def __init__(self) -> None:
         self.session: AsyncSession | None = None
+        self.commit_on_exit = True
 
     async def __aenter__(self) -> "UnitOfWork":
         self.session = AsyncSessionFactory()
@@ -51,9 +52,9 @@ class UnitOfWork:
     async def __aexit__(self, exc_type, exc, tb) -> None:
         assert self.session is not None
         try:
-            if exc_type is None:
+            if exc_type is None and self.commit_on_exit:
                 await self.session.commit()
-            else:
+            elif exc_type is not None:
                 await self.session.rollback()
         finally:
             await self.session.close()

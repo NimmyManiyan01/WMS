@@ -112,6 +112,7 @@ export function extractGrnPayload(n: any) {
     raw: n,
     grnNumber,
     poNumber,
+    asnNumber: parsedJson?.asn_number || n.asn_number || n.asnNumber || n.message?.match(/ASN:\s*([^\s|\n]+)/i)?.[1] || "",
     supplierName,
     vehicleNumber,
     warehouseName,
@@ -345,40 +346,31 @@ function Notifications() {
 
   useEffect(() => {
     const parsedUser = getUserInfo();
-    const roles = parsedUser?.roles || [];
-    const username = String(parsedUser?.username || "").toLowerCase();
-    const role = roles.includes("SUPPLIER")
+    const roles = (parsedUser?.roles || []).map((value) =>
+      String(value).trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, ""),
+    );
+    const hasAny = (...candidates: string[]) => candidates.some((candidate) => roles.includes(candidate));
+    const role = hasAny("SUPPLIER")
       ? "SUPPLIER"
-      : roles.includes("FINANCE")
+      : hasAny("FINANCE")
         ? "FINANCE"
-        : roles.includes("PROCUREMENT")
+        : hasAny("PROCUREMENT")
           ? "PROCUREMENT"
-          : roles.includes("MANAGER")
+          : hasAny("MANAGER")
             ? "MANAGER"
-            : roles.includes("GATE_SECURITY")
+            : hasAny("GATE_SECURITY", "GATE_OPERATOR")
               ? "GATE_SECURITY"
-              : roles.includes("ASSEMBLY") || roles.includes("ASSEMBLY_MANAGER")
+              : hasAny("ASSEMBLY", "ASSEMBLY_MANAGER")
                 ? "ASSEMBLY_MANAGER"
-                : roles.includes("ADMIN") || roles.includes("SUPERUSER")
+                : hasAny("ADMIN", "SUPERUSER")
                   ? "ADMIN"
-                  : roles.includes("DISPATCH") ||
-                      roles.includes("DISPATCH_MANAGER") ||
-                      username === "dispatch" ||
-                      username.includes("dispatch")
+                  : hasAny("DISPATCH", "DISPATCH_MANAGER", "DISPATCH_OFFICER", "DISPATCH_OPERATOR")
                     ? "DISPATCH"
-                    : roles.includes("GRN") ||
-                        roles.includes("GRN_MANAGER") ||
-                        roles.includes("OPERATIONS_MANAGER") ||
-                        roles.includes("OPERATIONS") ||
-                        roles.includes("RECEIVING") ||
-                        username === "grn" ||
-                        username.includes("grn")
+                        : hasAny("GRN", "GRN_MANAGER", "GRN_OPERATIONS_MANAGER", "GRN_OPERATIONS", "OPERATIONS_MANAGER", "OPERATIONS", "RECEIVING")
                       ? "GRN"
-                      : roles.includes("WAREHOUSE")
+                      : hasAny("WAREHOUSE", "WAREHOUSE_MANAGER")
                         ? "WAREHOUSE"
-                        : String(roles[0] || "")
-                            .trim()
-                            .toUpperCase();
+                        : String(roles[0] || "").trim();
     setUserRole(role);
     void fetchData(role, false);
     const timer = window.setInterval(() => void fetchData(role, true), 2000);
@@ -1357,6 +1349,12 @@ function Notifications() {
               </div>
             )}
 
+            {grnDetails?.asnNumber && (
+              <div className="space-y-0.5">
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">ASN Number</span>
+                <span className="block font-mono text-sm font-black text-primary">{grnDetails.asnNumber}</span>
+              </div>
+            )}
             {grnDetails?.poNumber && (
               <div className="space-y-0.5">
                 <span className="text-[10px] font-extrabold uppercase text-muted-foreground tracking-wider block">

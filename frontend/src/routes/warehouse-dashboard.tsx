@@ -22,6 +22,7 @@ import {
   Truck,
 } from "lucide-react";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -93,6 +94,8 @@ function WarehouseDashboard() {
     pending_material_request_count: 0,
     active_quarantine_count: 0,
     active_quarantine_qty: 0,
+    grn_damaged_line_count: 0,
+    grn_damaged_qty: 0,
     quarantine_records: [],
     low_stock_count: 0,
     low_stock_items: [],
@@ -126,8 +129,10 @@ function WarehouseDashboard() {
   };
 
   const activity = data?.recent_activity || [];
+  const pendingDockCount = Number(data?.dock_overview?.awaiting_dock_count ?? 0);
 
   const totalActionsCount =
+    pendingDockCount +
     actionReq.pending_putaway_count +
     actionReq.pending_pickup_count +
     actionReq.pending_requisition_count +
@@ -136,6 +141,7 @@ function WarehouseDashboard() {
     actionReq.low_stock_count +
     actionReq.out_of_stock_count +
     actionReq.unassigned_locations_count;
+  const grnDamagedQuantity = Number(actionReq.grn_damaged_qty ?? actionReq.active_quarantine_qty ?? 0);
 
   // Compute physical stock distribution percentages
   const onHandTotal =
@@ -220,8 +226,8 @@ function WarehouseDashboard() {
       label: "Damage & Quarantine",
       to: "/warehouse/quarantine",
       icon: ShieldAlert,
-      value: loading ? "..." : actionReq.active_quarantine_count,
-      detail: `${Number(actionReq.active_quarantine_qty || 0).toLocaleString()} units segregated`,
+      value: loading ? "..." : (actionReq.grn_damaged_line_count ?? actionReq.active_quarantine_count),
+      detail: `${grnDamagedQuantity.toLocaleString()} ${grnDamagedQuantity === 1 ? "unit" : "units"} recorded as damaged on GRNs`,
       tone: "rose",
     },
     {
@@ -265,69 +271,23 @@ function WarehouseDashboard() {
     >
       <div className="space-y-6">
         <section aria-labelledby="warehouse-kpis" className="space-y-4">
-          <h2 id="warehouse-kpis" className="text-lg font-bold tracking-tight text-foreground">
-            Warehouse KPIs
-          </h2>
           <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {warehouseKpis.map((item) => {
               const Icon = item.icon;
-              const toneClass =
-                item.tone === "teal"
-                  ? "border-teal-500/20 bg-gradient-to-br from-teal-500/10 via-card to-card hover:border-teal-500/40 focus-visible:ring-teal-500/20"
-                  : item.tone === "emerald"
-                    ? "border-emerald-500/20 bg-gradient-to-br from-emerald-500/10 via-card to-card hover:border-emerald-500/40 focus-visible:ring-emerald-500/20"
-                    : item.tone === "amber"
-                      ? "border-amber-500/20 bg-gradient-to-br from-amber-500/10 via-card to-card hover:border-amber-500/40 focus-visible:ring-amber-500/20"
-                      : item.tone === "rose"
-                        ? "border-rose-500/20 bg-gradient-to-br from-rose-500/10 via-card to-card hover:border-rose-500/40 focus-visible:ring-rose-500/20"
-                        : "border-primary/20 bg-gradient-to-br from-primary/10 via-card to-card hover:border-primary/40 focus-visible:ring-primary/20";
-              const iconClass =
-                item.tone === "teal"
-                  ? "bg-teal-500/15 text-teal-600 dark:text-teal-400 border-teal-500/20"
-                  : item.tone === "emerald"
-                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                    : item.tone === "amber"
-                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/20"
-                      : item.tone === "rose"
-                        ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/20"
-                        : "bg-primary/15 text-primary border-primary/20";
+              const tones: Record<string, "primary" | "teal" | "success" | "warning" | "danger" | "purple"> = {
+                teal: "teal", emerald: "success", amber: "warning", rose: "danger", purple: "purple",
+              };
               return (
-                <Link key={item.to} to={item.to} className="group rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                  <div
-                    className={cn(
-                      "flex h-full min-h-36 flex-col justify-between rounded-2xl border p-4 shadow-xs transition-shadow hover:shadow-md sm:p-5",
-                      toneClass,
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="text-sm font-semibold leading-tight text-foreground">
-                        {item.label}
-                      </p>
-                      <span
-                        className={cn(
-                          "grid size-9 shrink-0 place-items-center rounded-xl border shadow-2xs",
-                          iconClass,
-                        )}
-                      >
-                        <Icon className="size-4" />
-                      </span>
-                    </div>
-                    <div className="mt-4 flex items-end justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                          <p className="text-4xl font-extrabold leading-none tracking-tight tabular-nums text-primary">
-                            {item.value}
-                          </p>
-                        <p className="mt-2 text-xs font-medium text-muted-foreground">
-                          {item.detail}
-                        </p>
-                      </div>
-                      <span className="mb-1 inline-flex items-center gap-1 rounded-md bg-background/50 px-2 py-0.5 text-[10px] font-bold text-muted-foreground border border-border/40 shrink-0">
-                        Open
-                        <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-                      </span>
-                    </div>
-                  </div>
-                </Link>
+                <StatCard
+                  key={item.to}
+                  to={item.to}
+                  showArrow
+                  icon={Icon}
+                  label={item.label}
+                  value={String(item.value)}
+                  delta={item.detail}
+                  tone={tones[item.tone] || "primary"}
+                />
               );
             })}
           </div>
@@ -365,7 +325,7 @@ function WarehouseDashboard() {
               )}
             </div>
             <span className="text-[11px] text-muted-foreground">
-              Live operational exceptions & pending tasks
+              Live operational exceptions &amp; pending tasks
             </span>
           </div>
 
@@ -388,15 +348,38 @@ function WarehouseDashboard() {
             </Card>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
+            <Card className={cn(
+              "flex h-full flex-col justify-between rounded-2xl border p-4 shadow-2xs sm:p-5",
+              pendingDockCount > 0 ? "border-amber-300 bg-amber-50/60" : "border-border/60 bg-card/60",
+            )}>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex min-h-8 flex-1 items-center text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Dock Allocation</span>
+                  <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-blue-500/20 bg-blue-500/10 text-[#0866FF]"><Warehouse className="size-4" /></div>
+                </div>
+                <div className="mt-2 flex items-baseline gap-2">
+                  <span className="text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">{loading ? "..." : pendingDockCount}</span>
+                  <span className="text-xs text-muted-foreground">vehicles awaiting a dock</span>
+                </div>
+                <p className={cn("mt-2 text-[11px] font-medium", pendingDockCount > 0 ? "text-amber-700" : "text-muted-foreground")}>
+                  {pendingDockCount > 0 ? "Gate-approved arrivals need your dock allocation." : "No vehicles waiting for dock allocation."}
+                </p>
+              </div>
+              <div className="mt-4 border-t border-border/50 pt-3">
+                <Button variant={pendingDockCount > 0 ? "default" : "outline"} size="sm" className="w-full justify-between rounded-xl text-xs font-semibold" asChild>
+                  <Link to="/dock-management">Allocate Dock <ArrowRight className="size-3.5" /></Link>
+                </Button>
+              </div>
+            </Card>
             {/* Card 1: Pending Putaway */}
             <Card
               role="button"
               tabIndex={0}
               className={cn(
-                "rounded-2xl border transition-all hover:shadow-subtle p-4 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
+                "h-full rounded-2xl border p-4 shadow-2xs transition-all hover:shadow-md sm:p-5 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
                 actionReq.pending_putaway_count > 0
-                  ? "bg-amber-50/50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800/60"
+                  ? "bg-gradient-to-br from-amber-500/10 via-card to-card border-amber-500/20"
                   : "bg-card/60 border-border/60",
               )}
               onClick={() => openDashboardTarget("/putaway-tasks?status=PENDING")}
@@ -408,15 +391,15 @@ function WarehouseDashboard() {
             >
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <span className="min-h-8 flex-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                     Pending Putaway
                   </span>
-                  <div className="size-8 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+                  <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-amber-500/20 bg-amber-500/15 text-amber-600">
                     <PackageCheck className="size-4" />
                   </div>
                 </div>
                 <div className="mt-2 flex items-baseline gap-2">
-                  <span className="text-2xl font-black text-foreground">
+                  <span className="text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">
                     {loading ? "..." : actionReq.pending_putaway_count}
                   </span>
                   <span className="text-xs text-muted-foreground">
@@ -429,7 +412,7 @@ function WarehouseDashboard() {
                   </p>
                 )}
               </div>
-              <div className="mt-4 pt-3 border-t border-border/40">
+              <div className="mt-4 border-t border-border/50 pt-3">
                 <Button
                   variant="outline"
                   size="sm"
@@ -449,9 +432,9 @@ function WarehouseDashboard() {
               role="button"
               tabIndex={0}
               className={cn(
-                "rounded-2xl border transition-all hover:shadow-subtle p-4 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
+                "h-full rounded-2xl border p-4 shadow-2xs transition-all hover:shadow-md sm:p-5 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
                 actionReq.pending_pickup_count > 0
-                  ? "bg-purple-50/50 dark:bg-purple-950/20 border-purple-200 dark:border-purple-800/60"
+                  ? "bg-gradient-to-br from-purple-500/10 via-card to-card border-purple-500/20"
                   : "bg-card/60 border-border/60",
               )}
               onClick={() => openDashboardTarget("/warehouse/assembly-requisitions")}
@@ -463,15 +446,15 @@ function WarehouseDashboard() {
             >
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <span className="min-h-8 flex-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                     Store Pickups
                   </span>
-                  <div className="size-8 rounded-xl bg-purple-500/10 text-purple-600 flex items-center justify-center">
+                  <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-purple-500/20 bg-purple-500/15 text-purple-600">
                     <ClipboardCheck className="size-4" />
                   </div>
                 </div>
                 <div className="mt-2 flex items-baseline gap-2">
-                  <span className="text-2xl font-black text-foreground">
+                  <span className="text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">
                     {loading ? "..." : actionReq.pending_pickup_count}
                   </span>
                   <span className="text-xs text-muted-foreground">active picking tasks</span>
@@ -480,7 +463,7 @@ function WarehouseDashboard() {
                   Assembly requisitions dispatched to Stores
                 </p>
               </div>
-              <div className="mt-4 pt-3 border-t border-border/40">
+              <div className="mt-4 border-t border-border/50 pt-3">
                 <Button
                   variant="outline"
                   size="sm"
@@ -500,9 +483,9 @@ function WarehouseDashboard() {
               role="button"
               tabIndex={0}
               className={cn(
-                "rounded-2xl border transition-all hover:shadow-subtle p-4 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
+                "h-full rounded-2xl border p-4 shadow-2xs transition-all hover:shadow-md sm:p-5 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
                 actionReq.active_quarantine_count > 0
-                  ? "bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/60"
+                  ? "bg-gradient-to-br from-rose-500/10 via-card to-card border-rose-500/20"
                   : "bg-card/60 border-border/60",
               )}
               onClick={() => openDashboardTarget("/warehouse/quarantine")}
@@ -514,15 +497,15 @@ function WarehouseDashboard() {
             >
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <span className="min-h-8 flex-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                     Quarantine Stock
                   </span>
-                  <div className="size-8 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center">
+                  <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-rose-500/20 bg-rose-500/15 text-rose-600">
                     <ShieldAlert className="size-4" />
                   </div>
                 </div>
                 <div className="mt-2 flex items-baseline gap-2">
-                  <span className="text-2xl font-black text-foreground">
+                  <span className="text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">
                     {loading ? "..." : actionReq.active_quarantine_count}
                   </span>
                   <span className="text-xs text-muted-foreground">
@@ -533,7 +516,7 @@ function WarehouseDashboard() {
                   Damaged / segregated stock pending review
                 </p>
               </div>
-              <div className="mt-4 pt-3 border-t border-border/40">
+              <div className="mt-4 border-t border-border/50 pt-3">
                 <Button
                   variant="outline"
                   size="sm"
@@ -553,9 +536,9 @@ function WarehouseDashboard() {
               role="button"
               tabIndex={0}
               className={cn(
-                "rounded-2xl border transition-all hover:shadow-subtle p-4 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
+                "h-full rounded-2xl border p-4 shadow-2xs transition-all hover:shadow-md sm:p-5 flex flex-col justify-between cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20",
                 actionReq.low_stock_count > 0
-                  ? "bg-amber-50/50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800/60"
+                  ? "bg-gradient-to-br from-amber-500/10 via-card to-card border-amber-500/20"
                   : "bg-card/60 border-border/60",
               )}
               onClick={() => openDashboardTarget("/inventory")}
@@ -567,15 +550,15 @@ function WarehouseDashboard() {
             >
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <span className="min-h-8 flex-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                     Low Stock Alerts
                   </span>
-                  <div className="size-8 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center">
+                  <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-amber-500/20 bg-amber-500/15 text-amber-600">
                     <AlertTriangle className="size-4" />
                   </div>
                 </div>
                 <div className="mt-2 flex items-baseline gap-2">
-                  <span className="text-2xl font-black text-foreground">
+                  <span className="text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">
                     {loading ? "..." : actionReq.low_stock_count}
                   </span>
                   <span className="text-xs text-muted-foreground">SKUs below reorder point</span>
@@ -586,7 +569,7 @@ function WarehouseDashboard() {
                     : "No stockouts detected"}
                 </p>
               </div>
-              <div className="mt-4 pt-3 border-t border-border/40">
+              <div className="mt-4 border-t border-border/50 pt-3">
                 <Button
                   variant="outline"
                   size="sm"

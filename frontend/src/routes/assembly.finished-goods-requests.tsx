@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertCircle,
   Boxes,
@@ -26,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -164,6 +166,15 @@ function AssemblyFinishedGoodsRequests() {
     items: [],
   });
   const [submittingMr, setSubmittingMr] = useState(false);
+
+  useEffect(() => {
+    if (!selectedRequest || bomModal.open || mrModal.open) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [selectedRequest?.id, bomModal.open, mrModal.open]);
 
   const fetchRequests = async () => {
     try {
@@ -567,61 +578,39 @@ function AssemblyFinishedGoodsRequests() {
                 value: requests.length,
                 detail: "From Procurement",
                 icon: ClipboardList,
-                card: "border-[#CBE0FC] hover:border-[#0866FF]/50",
-                iconTone: "bg-[#EBF3FF] text-[#0866FF]",
-                valueTone: "text-[#0866FF]",
+                tone: "primary",
               },
               {
                 label: "Sent to Assembly",
                 value: requests.filter((r) => r.status === "SENT_TO_ASSEMBLY" || !r.status).length,
                 detail: "Pending FG store verification",
                 icon: PackageCheck,
-                card: "border-amber-200 hover:border-amber-300",
-                iconTone: "bg-amber-50 text-amber-600",
-                valueTone: "text-amber-600",
+                tone: "warning",
               },
               {
                 label: "In Stock (Zero Shortage)",
                 value: requests.filter((r) => (r.shortage ?? 0) <= 0).length,
                 detail: "Covered by FG Store inventory",
                 icon: CheckCircle2,
-                card: "border-emerald-200 hover:border-emerald-300",
-                iconTone: "bg-emerald-50 text-emerald-600",
-                valueTone: "text-emerald-600",
+                tone: "success",
               },
               {
                 label: "Shortage (To Assemble)",
                 value: requests.filter((r) => (r.shortage ?? 0) > 0).length,
                 detail: "Assembly production required",
                 icon: TrendingDown,
-                card: "border-red-200 hover:border-red-300",
-                iconTone: "bg-red-50 text-[#E5484D]",
-                valueTone: "text-[#E5484D]",
+                tone: "danger",
               },
             ].map((metric) => {
-              const MetricIcon = metric.icon;
               return (
-                <Card
+                <StatCard
                   key={metric.label}
-                  className={`flex min-h-40 flex-col rounded-2xl border bg-white p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:shadow-md ${metric.card}`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <p className="max-w-[75%] text-xs font-bold uppercase leading-5 tracking-wide text-[#526580]">
-                      {metric.label}
-                    </p>
-                    <span
-                      className={`grid size-10 shrink-0 place-items-center rounded-xl ${metric.iconTone}`}
-                    >
-                      <MetricIcon className="size-5" />
-                    </span>
-                  </div>
-                  <p
-                    className={`mt-auto pt-3 text-3xl font-black tabular-nums ${metric.valueTone}`}
-                  >
-                    {metric.value}
-                  </p>
-                  <p className="mt-1 min-h-4 text-xs font-medium text-[#526580]">{metric.detail}</p>
-                </Card>
+                  icon={metric.icon}
+                  label={metric.label}
+                  value={String(metric.value)}
+                  delta={metric.detail}
+                  tone={metric.tone as "primary" | "warning" | "success" | "danger"}
+                />
               );
             })}
           </div>
@@ -794,31 +783,31 @@ function AssemblyFinishedGoodsRequests() {
         </Card>
 
         {/* Selected Request Inspection Modal / Detailed Card */}
-        {selectedRequest && (
+        {selectedRequest && !bomModal.open && !mrModal.open && typeof document !== "undefined" && createPortal(
           <div
-            className="fixed inset-0 z-40 flex items-center justify-center bg-[#071D3B]/70 p-4 backdrop-blur-sm sm:p-6"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-[#071D3B]/70 p-3 backdrop-blur-sm sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label={`Inspect finished goods request ${selectedRequest.request_number}`}
             onClick={() => setSelectedRequest(null)}
           >
             <Card
-              className="max-h-[92vh] w-full max-w-6xl space-y-6 overflow-y-auto rounded-2xl border border-[#DCE6F3] bg-white p-6 shadow-2xl"
+              className="flex max-h-[calc(100dvh-2rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[#DCE6F3] bg-white p-0 shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             >
-              <div className="sticky -top-6 z-10 -m-6 mb-0 flex items-center justify-between bg-[#0B2A55] px-6 py-5 text-white">
-                <div className="flex items-center gap-3">
-                  <div className="grid size-12 place-items-center rounded-2xl border border-white/20 bg-white/10 text-white">
-                    <Store className="size-6" />
+              <div className="flex shrink-0 items-center justify-between gap-3 bg-[#0B2A55] px-4 py-3 text-white sm:px-5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white">
+                    <Store className="size-5" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <h3 className="text-lg font-black text-white">
+                      <h3 className="truncate text-base font-extrabold text-white sm:text-lg">
                         {selectedRequest.request_number}
                       </h3>
                       <StatusBadge status={selectedRequest.status || "SENT_TO_ASSEMBLY"} />
                     </div>
-                    <p className="mt-0.5 text-xs text-blue-100/80">
+                    <p className="mt-0.5 truncate text-[11px] text-blue-100/80 sm:text-xs">
                       Finished Goods Store Availability Inspection &amp; BOM Planning
                     </p>
                   </div>
@@ -826,21 +815,22 @@ function AssemblyFinishedGoodsRequests() {
                 <Button
                   variant="outline"
                   onClick={() => setSelectedRequest(null)}
-                  className="h-10 gap-2 rounded-xl border-white/20 bg-white/10 px-3 text-white hover:bg-white/20 hover:text-white"
+                  className="h-9 shrink-0 gap-1.5 rounded-xl border-white/20 bg-white/10 px-2.5 text-xs text-white hover:bg-white/20 hover:text-white"
                 >
                   <X className="size-4" />
                   Close
                 </Button>
               </div>
 
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
               {/* Inventory Inspection Panel */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 {/* Requested Card */}
-                <div className="rounded-2xl border border-blue-200 bg-blue-50/50 dark:bg-blue-950/20 p-5">
+                <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-4">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">
                     Requested Quantity
                   </span>
-                  <div className="text-3xl font-black text-blue-700 dark:text-blue-300 mt-2">
+                  <div className="mt-1 text-2xl font-black text-blue-700">
                     {selectedRequest.quantity || selectedRequest.requested_quantity}{" "}
                     {selectedRequest.uom || "PCS"}
                   </div>
@@ -850,11 +840,11 @@ function AssemblyFinishedGoodsRequests() {
                 </div>
 
                 {/* FG Store Available Card */}
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20 p-5">
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                     FG Store Available
                   </span>
-                  <div className="text-3xl font-black text-emerald-700 dark:text-emerald-300 mt-2">
+                  <div className="mt-1 text-2xl font-black text-emerald-700">
                     {selectedRequest.fg_store_available ?? selectedRequest.available_quantity ?? 0}{" "}
                     {selectedRequest.uom || "PCS"}
                   </div>
@@ -865,7 +855,7 @@ function AssemblyFinishedGoodsRequests() {
 
                 {/* Shortage Card */}
                 <div
-                  className={`rounded-2xl border p-5 ${
+                  className={`rounded-2xl border p-4 ${
                     (selectedRequest.shortage ?? 0) > 0
                       ? "border-red-200 bg-red-50/50 dark:bg-red-950/20"
                       : "border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20"
@@ -881,7 +871,7 @@ function AssemblyFinishedGoodsRequests() {
                     Assembly Required
                   </span>
                   <div
-                    className={`text-3xl font-black mt-2 ${
+                    className={`mt-1 text-2xl font-black ${
                       (selectedRequest.shortage ?? 0) > 0
                         ? "text-red-700 dark:text-red-300"
                         : "text-emerald-700 dark:text-emerald-300"
@@ -899,7 +889,7 @@ function AssemblyFinishedGoodsRequests() {
               </div>
 
               {/* BOM Management & Material Requisition Callout */}
-              <div className="rounded-2xl border border-border/80 bg-muted/20 p-5 space-y-4">
+              <div className="space-y-3 rounded-2xl border border-border/80 bg-muted/20 p-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <div className="grid size-9 place-items-center rounded-xl bg-primary/10 text-primary">
@@ -952,7 +942,7 @@ function AssemblyFinishedGoodsRequests() {
                 </div>
 
                 {selectedRequest.has_bom ? (
-                  <div className="rounded-xl border bg-card p-3.5">
+                  <div className="rounded-xl border bg-card p-3">
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                         <CheckCircle2 className="size-4 text-emerald-600" />
@@ -966,7 +956,7 @@ function AssemblyFinishedGoodsRequests() {
                       {(selectedRequest.bom?.items || []).map((itm: any, idx: number) => (
                         <div
                           key={idx}
-                          className="rounded-lg bg-muted/40 p-2 border border-border/40"
+                          className="rounded-lg border border-border/40 bg-muted/40 p-2"
                         >
                           <span
                             className="font-semibold text-foreground block truncate"
@@ -1017,7 +1007,7 @@ function AssemblyFinishedGoodsRequests() {
                     Request Details
                   </h4>
                 </div>
-                <div className="grid text-xs sm:grid-cols-2 lg:grid-cols-4 [&>div]:px-4 [&>div]:py-4 lg:[&>div:not(:last-child)]:border-r lg:[&>div:not(:last-child)]:border-[#DCE6F3]">
+                <div className="grid text-xs sm:grid-cols-2 lg:grid-cols-4 [&>div]:px-3 [&>div]:py-3 lg:[&>div:not(:last-child)]:border-r lg:[&>div:not(:last-child)]:border-[#DCE6F3]">
                   <div>
                     <span className="text-[10px] font-bold uppercase text-[#526580]">
                       Product Name
@@ -1058,7 +1048,7 @@ function AssemblyFinishedGoodsRequests() {
 
               {/* BOM Attachment Download if any from Procurement */}
               {selectedRequest.bom_attachment_url && (
-                <div className="flex items-center justify-between rounded-xl bg-primary/5 border border-primary/20 p-3.5">
+                <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 p-3">
                   <div className="flex items-center gap-2.5">
                     <div className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary">
                       <FileText className="size-4" />
@@ -1085,7 +1075,7 @@ function AssemblyFinishedGoodsRequests() {
 
               {/* Remarks if any */}
               {selectedRequest.remarks && (
-                <div className="rounded-xl bg-muted/30 p-3 border text-xs">
+                <div className="rounded-xl border bg-muted/30 p-3 text-xs">
                   <span className="font-bold text-muted-foreground uppercase text-[10px] block mb-1">
                     Remarks
                   </span>
@@ -1101,8 +1091,10 @@ function AssemblyFinishedGoodsRequests() {
                   does not reserve or deduct finished goods stock.
                 </span>
               </div>
+              </div>
             </Card>
-          </div>
+          </div>,
+          document.body,
         )}
 
         {/* ========================================================================= */}

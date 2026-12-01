@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
@@ -53,6 +54,7 @@ from app.modules.storage.infrastructure.persistence.models import (
     StorageLocationModel,
 )
 from app.modules.store.infrastructure.persistence.models import StoreModel, StoreZoneModel, StoreBinModel
+from app.modules.store.infrastructure.location_codes import build_location_code, normalize_location_code
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +123,6 @@ class AssemblyOrderUpdate(BaseModel):
     planned_quantity: Decimal | None = Field(default=None, gt=0)
     priority: str | None = None
     required_date: date | None = None
-    assigned_team: str | None = None
     notes: str | None = None
 
 
@@ -164,7 +165,6 @@ class AssemblyQualityInspectionUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
     product_code: str | None = Field(default=None, max_length=64)
     warehouse_id: str = Field(default="WH-01", min_length=1, max_length=64)
-    location_code: str = Field(default="FG-A-03", min_length=1, max_length=64)
 
 
 class AssemblyReworkCreate(BaseModel):
@@ -280,7 +280,7 @@ def serialize_finished_goods(record: AssemblyFinishedGoodsModel) -> dict:
         "uom": record.uom,
         "status": record.status,
         "warehouse": record.warehouse_id,
-        "location": record.location_code,
+        "location": record.location_code if record.status == "PUTAWAY_COMPLETED" and record.location_code else None,
         "qr_code": record.qr_code,
         "serial_number": record.serial_number,
         "store_id": str(record.store_id) if record.store_id else None,
@@ -312,25 +312,58 @@ async def add_assembly_notification(uow: UnitOfWork, title: str, message: str,
 
 
 async def post_finished_goods(uow: UnitOfWork, order: AssemblyOrderModel, passed_quantity: Decimal,
-                              product_code: str | None, warehouse_id: str, location_code: str,
-                              now: datetime) -> AssemblyFinishedGoodsModel | None:
+                              product_code: str | None, warehouse_id: str, now: datetime) -> AssemblyFinishedGoodsModel | None:
     if passed_quantity <= 0:
         return None
     order.putaway_status = "PUTAWAY_PENDING"
     order.updated_at = now
     code = (product_code or finished_good_code(order.product_name)).strip().upper()
     warehouse = warehouse_id.strip().upper()
-    location_value = location_code.strip().upper()
 
-    # Finished goods are unit-tracked. Generate one QR/serial per produced
-    # unit so the Finished Goods Store can put away each unit individually.
+    # Finished goods are unit-tracked. Each unit QR carries the product,
+    # serial, assembly order, and its per-unit material trace.
     unit_count = max(1, int(passed_quantity))
-    unit_qrs = [
-        (f"SN-{order.order_number}-{uuid.uuid4().hex[:6].upper()}")
-        for _ in range(unit_count)
-    ]
-    serial_number = unit_qrs[0]
-    qr_code = f"FG-QR|{code}|{unit_qrs[0]}|ORD:{order.order_number}|QTY:1"
+    unit_materials = []
+    consumption_rows = (await uow.session.execute(
+        select(AssemblyMaterialConsumptionModel).where(
+            AssemblyMaterialConsumptionModel.assembly_order_id == order.id
+        )
+    )).scalars().all()
+    consumption_by_code = {row.material_code: row for row in consumption_rows}
+    for material_code, requirement in aggregate_requirements(order.items or []).items():
+        item = requirement.get("item", {})
+        consumption = consumption_by_code.get(material_code)
+        assembled = Decimal(str(consumption.assembled_quantity or 0)) if consumption else Decimal("0")
+        actual = Decimal(str(consumption.actual_consumed or 0)) if consumption else Decimal("0")
+        planned_units = Decimal(str(order.planned_quantity or passed_quantity or 1))
+        per_unit = actual / assembled if assembled > 0 else (
+            Decimal(str(consumption.expected_per_unit)) if consumption else Decimal(str(requirement.get("quantity") or 0)) / planned_units
+        )
+        unit_materials.append({
+            "material_code": material_code,
+            "material_name": item.get("material_name") or material_code,
+            "quantity": float(per_unit),
+            "uom": consumption.uom if consumption else (item.get("uom") or "PCS"),
+        })
+
+    unit_qrs = []
+    for _ in range(unit_count):
+        serial = f"SN-{order.order_number}-{uuid.uuid4().hex[:6].upper()}"
+        qr_details = {
+            "type": "FINISHED_GOOD_UNIT",
+            "product_code": code,
+            "product_name": order.product_name,
+            "serial_number": serial,
+            "assembly_order": order.order_number,
+            "quantity": 1,
+            "uom": "PCS",
+            "materials": unit_materials,
+        }
+        unit_qrs.append((serial, f"FG-QR|{code}|{serial}|ORD:{order.order_number}|QTY:1|DATA:{json.dumps(qr_details, separators=(',', ':'))}"))
+    serial_number = unit_qrs[0][0]
+    # Keep the aggregate record's indexed QR compact; full unit trace payloads
+    # live on each unit putaway task's placement metadata.
+    qr_code = f"FG-QR|{code}|{serial_number}|ORD:{order.order_number}|QTY:1"
 
     # Resolve Finished Goods Store dynamically
     fg_store_res = await uow.session.execute(
@@ -424,7 +457,8 @@ async def post_finished_goods(uow: UnitOfWork, order: AssemblyOrderModel, passed
             uom="PCS",
             status="PUTAWAY_PENDING",
             warehouse_id=warehouse,
-            location_code=location_value,
+            # The physical bin is only known when Finished Goods putaway is confirmed.
+            location_code="",
             qr_code=qr_code,
             serial_number=serial_number,
             store_id=fg_store.id if fg_store else None,
@@ -451,6 +485,20 @@ async def post_finished_goods(uow: UnitOfWork, order: AssemblyOrderModel, passed
     if request:
         request.status = "ASSEMBLY_COMPLETED"
         request.updated_at = now
+        procurement_notice = await uow.session.scalar(select(NotificationModel.id).where(
+            NotificationModel.user_role == "PROCUREMENT",
+            NotificationModel.link == f"/dispatch?request={request.id}",
+        ))
+        if not procurement_notice:
+            uow.session.add(NotificationModel(
+                id=uuid.uuid4(),
+                user_role="PROCUREMENT",
+                title="Finished goods ready for dispatch review",
+                message=f"Assembly and quality inspection are complete for {request.request_number}: {passed_quantity:g} {request.uom or 'PCS'} of {request.finished_goods_name}.",
+                link=f"/dispatch?request={request.id}",
+                is_read=False,
+                created_at=now,
+            ))
 
     # Create one PutawayTaskModel per unit. Existing installations may already
     # have a single aggregate task; leave it intact rather than duplicating it.
@@ -472,8 +520,7 @@ async def post_finished_goods(uow: UnitOfWork, order: AssemblyOrderModel, passed
             task.destination_bin_code = fg_bin.bin_code
     else:
         task_number = f"PUT-FG-{now.year}-{uuid.uuid4().hex[:6].upper()}"
-        for index, serial in enumerate(unit_qrs, start=1):
-            unit_qr = f"FG-QR|{code}|{serial}|ORD:{order.order_number}|QTY:1"
+        for index, (serial, unit_qr) in enumerate(unit_qrs, start=1):
             uow.session.add(PutawayTaskModel(
                 id=uuid.uuid4(),
                 task_number=f"{task_number}-{index:02d}",
@@ -489,7 +536,7 @@ async def post_finished_goods(uow: UnitOfWork, order: AssemblyOrderModel, passed
                 destination_bin_id=fg_bin.id,
                 destination_bin_code=fg_bin.bin_code,
                 status="PUTAWAY_PENDING",
-                placement_metadata={"unit_qr": unit_qr, "unit_serial": serial, "unit_index": index, "unit_count": unit_count},
+                placement_metadata={"unit_qr": unit_qr, "unit_serial": serial, "unit_index": index, "unit_count": unit_count, "unit_materials": unit_materials},
                 created_by=order.assigned_operator or order.created_by or "Assembly",
                 created_at=now.astimezone(timezone.utc) if now.tzinfo else now.replace(tzinfo=timezone.utc),
             ))
@@ -710,9 +757,6 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
     fgr_result = await uow.session.execute(select(FinishedGoodsRequestModel).where(
         FinishedGoodsRequestModel.status.in_(["SENT_TO_ASSEMBLY", "IN_PROGRESS"])
     ))
-    active_team = await uow.session.scalar(select(AssemblyTeamModel).where(
-        AssemblyTeamModel.active.is_(True)
-    ).order_by(AssemblyTeamModel.name))
     for fgr in fgr_result.scalars().all():
         existing_order = await uow.session.scalar(select(AssemblyOrderModel).where(
             AssemblyOrderModel.request_number == fgr.request_number
@@ -756,7 +800,7 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
             material_request_id=request_id, pick_task_id=pick_id, material_issue_id=issue_id,
             request_number=fgr.request_number, department="Assembly", product_name=fgr.finished_goods_name,
             items=[], status="READY", priority="HIGH" if fgr.required_date <= now.date() else "MEDIUM",
-            required_date=fgr.required_date or now.date(), assigned_team=active_team.name if active_team else None,
+            required_date=fgr.required_date or now.date(), assigned_team=None,
             assembly_steps=default_assembly_steps(), planned_quantity=fgr.quantity,
             completed_quantity=Decimal("0"), rejected_quantity=Decimal("0"),
             created_by=fgr.requested_by, created_at=fgr.created_at, updated_at=now,
@@ -787,25 +831,6 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
             select(AssemblyOrderModel).where(AssemblyOrderModel.request_number == ar.requisition_number)
         )
         if not existing_ao:
-            team_res = await uow.session.execute(select(AssemblyTeamModel).where(AssemblyTeamModel.active.is_(True)))
-            active_team = team_res.scalars().first()
-            team_name = active_team.name if active_team else "Alpha Assembly"
-            if not active_team:
-                now_team = datetime.now()
-                new_team = AssemblyTeamModel(
-                    id=uuid.uuid4(),
-                    name="Alpha Assembly",
-                    team_leader="John Assembly",
-                    workers=["Worker 1", "Worker 2"],
-                    shift="Morning",
-                    workstation="LINE-01",
-                    active=True,
-                    created_at=now_team,
-                    updated_at=now_team,
-                )
-                uow.session.add(new_team)
-                await uow.session.flush()
-
             # Find matching FGR if any
             fgr = None
             if "FGR-" in (ar.remarks or ""):
@@ -942,7 +967,7 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
                 status="READY",
                 priority=ar.priority or "MEDIUM",
                 required_date=ar.required_date,
-                assigned_team=team_name,
+                assigned_team=None,
                 assembly_steps=default_assembly_steps(),
                 planned_quantity=planned_qty,
                 completed_quantity=Decimal("0"),
@@ -1051,13 +1076,6 @@ async def update_order(order_id: uuid.UUID, request: AssemblyOrderUpdate, uow: U
     if request.product_name is not None: order.product_name = request.product_name.strip()
     if request.planned_quantity is not None: order.planned_quantity = request.planned_quantity
     if request.required_date is not None: order.required_date = request.required_date
-    if request.assigned_team is not None:
-        assigned_team = request.assigned_team.strip() or None
-        if assigned_team and not await uow.session.scalar(select(AssemblyTeamModel.id).where(
-            AssemblyTeamModel.name == assigned_team, AssemblyTeamModel.active.is_(True)
-        )):
-            raise HTTPException(status_code=422, detail="Select an active assembly team")
-        order.assigned_team = assigned_team
     if request.notes is not None: order.notes = request.notes.strip() or None
     order.updated_at = datetime.now()
     await uow.commit()
@@ -1069,8 +1087,8 @@ async def update_order_status(order_id: uuid.UUID, request: AssemblyStatusUpdate
     transitions = {
         # READY is retained here for orders created before issued-material
         # assembly orders began opening directly in the ready state.
-        "DRAFT": {"RELEASED", "READY"}, "RELEASED": {"MATERIAL_CHECK"},
-        "MATERIAL_CHECK": {"READY", "MATERIAL_SHORTAGE"}, "MATERIAL_SHORTAGE": {"MATERIAL_CHECK"},
+        "DRAFT": {"RELEASED", "READY", "IN_PROGRESS"}, "RELEASED": {"MATERIAL_CHECK", "IN_PROGRESS"},
+        "MATERIAL_CHECK": {"READY", "MATERIAL_SHORTAGE", "IN_PROGRESS"}, "MATERIAL_SHORTAGE": {"MATERIAL_CHECK", "IN_PROGRESS"},
         "READY": {"IN_PROGRESS"}, "IN_PROGRESS": {"COMPLETED", "ON_HOLD"},
         "ON_HOLD": {"IN_PROGRESS"}, "COMPLETED": {"QUALITY_CHECK"},
         "QUALITY_CHECK": {"CLOSED", "IN_PROGRESS"}, "CLOSED": set(),
@@ -1088,8 +1106,6 @@ async def update_order_status(order_id: uuid.UUID, request: AssemblyStatusUpdate
     now = datetime.now()
     reservation_updates = []
 
-    if status == "IN_PROGRESS" and not order.assigned_team:
-        raise HTTPException(status_code=409, detail="Assign an assembly team before starting the work order")
     if current == "QUALITY_CHECK" and status in {"CLOSED", "IN_PROGRESS"}:
         inspection = await uow.session.scalar(select(AssemblyQualityInspectionModel).where(
             AssemblyQualityInspectionModel.assembly_order_id == order.id
@@ -1257,7 +1273,7 @@ async def record_quality_inspection(order_id: uuid.UUID, request: AssemblyQualit
                                         f"{order.order_number} requires rework for {request.rework_quantity:g} units.", order)
     finished_goods = await post_finished_goods(
         uow, order, request.passed_quantity, request.product_code,
-        request.warehouse_id, request.location_code, now,
+        request.warehouse_id, now,
     )
     await uow.commit()
     response = serialize_quality(inspection, order)
@@ -1726,6 +1742,7 @@ async def get_genealogy(identifier: str, uow: UnitOfWork = Depends(get_uow)):
     """
     order = None
     fg = None
+    unit_task = None
     try:
         ident_uuid = uuid.UUID(identifier)
         order = await uow.session.get(AssemblyOrderModel, ident_uuid)
@@ -1733,8 +1750,28 @@ async def get_genealogy(identifier: str, uow: UnitOfWork = Depends(get_uow)):
             fg = await uow.session.get(AssemblyFinishedGoodsModel, ident_uuid)
             if fg:
                 order = await uow.session.get(AssemblyOrderModel, fg.assembly_order_id)
+            else:
+                unit_task = await uow.session.get(PutawayTaskModel, ident_uuid)
+                if unit_task and unit_task.finished_goods_id:
+                    fg = await uow.session.get(AssemblyFinishedGoodsModel, unit_task.finished_goods_id)
+                    if fg:
+                        order = await uow.session.get(AssemblyOrderModel, fg.assembly_order_id)
     except ValueError:
         pass
+
+    if not unit_task:
+        task_rows = (await uow.session.execute(
+            select(PutawayTaskModel).where(PutawayTaskModel.finished_goods_id.is_not(None))
+        )).scalars().all()
+        requested = identifier.strip().upper()
+        unit_task = next((candidate for candidate in task_rows if (
+            str((candidate.placement_metadata or {}).get("unit_qr") or "").upper() == requested
+            or str((candidate.placement_metadata or {}).get("unit_serial") or "").upper() == requested
+        )), None)
+        if unit_task and not fg:
+            fg = await uow.session.get(AssemblyFinishedGoodsModel, unit_task.finished_goods_id)
+            if fg and not order:
+                order = await uow.session.get(AssemblyOrderModel, fg.assembly_order_id)
 
     if not order and not fg:
         order = await uow.session.scalar(
@@ -1764,6 +1801,25 @@ async def get_genealogy(identifier: str, uow: UnitOfWork = Depends(get_uow)):
                 AssemblyFinishedGoodsModel.assembly_order_id == order.id
             )
         )
+
+    unit_tasks = (await uow.session.execute(
+        select(PutawayTaskModel).where(
+            PutawayTaskModel.finished_goods_id == fg.id
+        ).order_by(PutawayTaskModel.created_at.asc())
+    )).scalars().all() if fg else []
+    unit_rows = []
+    for task_row in unit_tasks:
+        metadata = task_row.placement_metadata or {}
+        unit_rows.append({
+            "id": str(task_row.id),
+            "serial_number": metadata.get("unit_serial"),
+            "qr_code": metadata.get("unit_qr"),
+            "quantity": float(task_row.quantity or 1),
+            "uom": task_row.uom or "PCS",
+            "status": task_row.status,
+            "location_code": task_row.destination_bin_code or task_row.destination_bin,
+            "materials": metadata.get("unit_materials") or [],
+        })
 
     fg_store = None
     if fg and fg.store_id:
@@ -1808,13 +1864,16 @@ async def get_genealogy(identifier: str, uow: UnitOfWork = Depends(get_uow)):
     )).scalars().all()) if material_codes else []
 
     issue_txs = list((await uow.session.execute(
-        select(InventoryIssueTransactionModel).where(
+        select(
+            InventoryIssueTransactionModel.issue_number,
+            InventoryIssueTransactionModel.material_code,
+        ).where(
             or_(
                 InventoryIssueTransactionModel.requisition_number == order.request_number,
                 InventoryIssueTransactionModel.material_code.in_(material_codes),
             )
         )
-    )).scalars().all()) if material_codes else []
+    )).mappings().all()) if material_codes else []
 
     putaway_tasks = list((await uow.session.execute(
         select(PutawayTaskModel).where(
@@ -1855,7 +1914,7 @@ async def get_genealogy(identifier: str, uow: UnitOfWork = Depends(get_uow)):
         mat_hus = [hu for hu in handling_units if hu.item_code == mat_code]
         mat_movs = [m for m in movements if m.material_code == mat_code]
         mat_grn_lines = [gl for gl in grn_lines if gl.item_code == mat_code]
-        mat_issues = [itx for itx in issue_txs if itx.material_code == mat_code]
+        mat_issues = [itx for itx in issue_txs if itx["material_code"] == mat_code]
         mat_puts = [pt for pt in putaway_tasks if pt.item_code == mat_code]
 
         batches_set = {hu.batch_number for hu in mat_hus if hu.batch_number} | {m.batch_lot for m in mat_movs if m.batch_lot}
@@ -1866,10 +1925,28 @@ async def get_genealogy(identifier: str, uow: UnitOfWork = Depends(get_uow)):
         batches = sorted(list(batches_set))
 
         locations_set = {hu.current_location for hu in mat_hus if hu.current_location} | {m.destination_location for m in mat_movs if m.destination_location}
-        for itx in mat_issues:
-            if itx.store_code:
-                locations_set.add(f"{itx.store_code} / {itx.zone_code or 'MAIN'}")
         locations = sorted(list(locations_set))
+        location_rows = (await uow.session.execute(
+            select(StorageLocationModel).where(StorageLocationModel.location_code.in_(locations))
+        )).scalars().all() if locations else []
+        location_store_ids = {row.store_id for row in location_rows if row.store_id}
+        location_stores = {
+            store.id: store
+            for store in (await uow.session.execute(
+                select(StoreModel).where(StoreModel.id.in_(location_store_ids))
+            )).scalars().all()
+        } if location_store_ids else {}
+        readable_locations = {}
+        for location_row in location_rows:
+            store = location_stores.get(location_row.store_id)
+            if store:
+                readable_locations[location_row.location_code] = build_location_code(
+                    store.store_code, location_row.zone, location_row.bin
+                )
+        locations = sorted({
+            readable_locations.get(location, normalize_location_code(location) or location)
+            for location in locations
+        })
 
         mat_grn = None
         for gl in mat_grn_lines:
@@ -1916,7 +1993,7 @@ async def get_genealogy(identifier: str, uow: UnitOfWork = Depends(get_uow)):
         if not putaway_no and mat_movs:
             putaway_no = mat_movs[0].destination_location
 
-        issue_no = mat_issues[0].issue_number if mat_issues else (issue.issue_number if issue else None)
+        issue_no = mat_issues[0]["issue_number"] if mat_issues else (issue.issue_number if issue else None)
 
         consumed_list.append({
             "material_code": mat_code,
@@ -1937,16 +2014,17 @@ async def get_genealogy(identifier: str, uow: UnitOfWork = Depends(get_uow)):
             "id": str(fg.id) if fg else None,
             "product_code": fg.product_code if fg else (order.product_name or "FG-PRODUCT"),
             "product_name": fg.product_name if fg else order.product_name,
-            "serial_number": fg.serial_number if fg else f"SN-{order.order_number}",
-            "qr_code": fg.qr_code if fg else f"FG-QR|{order.product_name}|ORD:{order.order_number}",
-            "quantity": float(fg.quantity) if fg else float(order.completed_quantity),
+            "serial_number": ((unit_task.placement_metadata or {}).get("unit_serial") or fg.serial_number) if unit_task and fg else (fg.serial_number if fg else f"SN-{order.order_number}"),
+            "qr_code": ((unit_task.placement_metadata or {}).get("unit_qr") or fg.qr_code) if unit_task and fg else (fg.qr_code if fg else f"FG-QR|{order.product_name}|ORD:{order.order_number}"),
+            "quantity": float(unit_task.quantity or 1) if unit_task else (float(fg.quantity) if fg else float(order.completed_quantity)),
             "uom": fg.uom if fg else "PCS",
             "status": fg.status if fg else order.status,
             "store_id": str(fg.store_id) if fg and fg.store_id else (str(fg_store.id) if fg_store else None),
             "store_name": fg_store.store_name if fg_store else "Finished Goods Store",
             "store_code": fg_store.store_code if fg_store else "STR-FG",
-            "location_code": fg.location_code if fg else "FG-A-01",
+            "location_code": fg.location_code if fg and fg.status == "PUTAWAY_COMPLETED" else None,
             "posted_at": fg.posted_at.isoformat() if fg and fg.posted_at else None,
+            "units": unit_rows,
         },
         "assembly_order": {
             "id": str(order.id),
@@ -2636,15 +2714,12 @@ async def assembly_module_overview(section: str, uow: UnitOfWork = Depends(get_u
                          "team": order.assigned_team or "Not assigned", "steps": f"{sum(s.get('status') == 'COMPLETED' for s in steps)} / {len(steps)}",
                          "status": order.status, "order_id": str(order.id)})
     elif section == "assembly-progress":
-        columns = [{"key": "order", "label": "Assembly order"}, {"key": "team", "label": "Team"},
-                   {"key": "target", "label": "Target"}, {"key": "completed", "label": "Completed"},
-                   {"key": "remaining", "label": "Remaining"}, {"key": "progress", "label": "Progress"},
+        columns = [{"key": "order", "label": "Assembly Order"}, {"key": "product", "label": "Product"},
                    {"key": "status", "label": "Status"}]
         for order in orders:
             progress = calculate_assembly_progress(order.planned_quantity, order.completed_quantity, order.status)
-            rows.append({"order": order.order_number, "team": order.assigned_team or "Not assigned", "target": progress["target"],
-                         "completed": progress["completed"], "remaining": progress["remaining"],
-                         "progress": f"{progress['progress_percent']}%", "status": progress["progress_status"], "order_id": str(order.id)})
+            rows.append({"order": order.order_number, "product": order.product_name,
+                         "status": progress["progress_status"], "order_id": str(order.id)})
     elif section == "material-consumption":
         columns = [{"key": "order", "label": "Assembly order"}, {"key": "material", "label": "Material"},
                    {"key": "planned", "label": "Planned"}, {"key": "actual", "label": "Actual"},
@@ -2797,7 +2872,9 @@ async def assembly_dashboard(uow: UnitOfWork = Depends(get_uow)):
         order = next((row for row in orders if row.id == finished.assembly_order_id), None)
         if order:
             await add_assembly_notification(uow, "Finished goods transferred to inventory",
-                                            f"{finished.quantity:g} {finished.uom} of {finished.product_name} from {order.order_number} posted to {finished.warehouse_id} / {finished.location_code}.", order)
+                                            f"{finished.quantity:g} {finished.uom} of {finished.product_name} from {order.order_number} is awaiting Finished Goods Store putaway."
+                                            if finished.status != "PUTAWAY_COMPLETED" else
+                                            f"{finished.quantity:g} {finished.uom} of {finished.product_name} from {order.order_number} was put away at {finished.location_code}.", order)
     await uow.commit()
     notification_result = await uow.session.execute(select(NotificationModel).where(
         NotificationModel.user_role == "ASSEMBLY_MANAGER"

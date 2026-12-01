@@ -99,6 +99,8 @@ export function getRequiredRolesForPath(pathname: string): string[] | null {
     return ["SUPPLIER", "PROCUREMENT", "MANAGER", "ADMIN", "SUPERUSER"];
   if (pathname.startsWith("/assembly"))
     return ["ASSEMBLY", "ASSEMBLY_MANAGER", "ADMIN", "SUPERUSER"];
+  if (pathname === "/dispatch")
+    return ["DISPATCH", "DISPATCH_MANAGER", "PROCUREMENT", "PROCUREMENT_MANAGER", "PROCUREMENT_OFFICER", "WAREHOUSE", "WAREHOUSE_MANAGER", "ADMIN", "SUPERUSER"];
   // These outbound gate screens use a dispatch-prefixed URL, but are operated
   // from the gate-security sidebar. Keep them ahead of the broader dispatch
   // route match so gate users are not redirected back to their dashboard.

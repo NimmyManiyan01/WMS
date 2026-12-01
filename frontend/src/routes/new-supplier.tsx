@@ -675,6 +675,16 @@ function NewSupplier() {
       }
     >
       <div className="w-full min-w-0 pb-6">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => navigate({ to: "/master-data" })}
+          className="mb-4 gap-2 rounded-xl"
+        >
+          <ChevronLeft className="size-4" />
+          Back
+        </Button>
+
         {/* Step Indicator */}
         <div className="mb-6 grid grid-cols-5 rounded-2xl border border-slate-200 bg-white px-2 py-5 sm:px-6">
           {steps.map((step, idx) => (

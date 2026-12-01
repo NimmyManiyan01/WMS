@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, ClipboardList, Factory, Gauge, GitFork, ListChecks, Loader2, PackageCheck, Pencil, Play, RefreshCw, Search, Trash2, Users, Wrench } from "lucide-react";
+import { CalendarDays, CheckCircle2, ChevronRight, ClipboardCheck, ClipboardList, Factory, Gauge, GitFork, ListChecks, Loader2, PackageCheck, Pencil, Play, RefreshCw, Search, Trash2, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
@@ -50,7 +50,6 @@ function AssemblyOrders() {
   const [orders, setOrders] = useState<any[]>([]);
   const [finishedGoodsRequests, setFinishedGoodsRequests] = useState<any[]>([]);
   const [teams, setTeams] = useState<any[]>([]);
-  const [loadingTeams, setLoadingTeams] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string>();
   const [query, setQuery] = useState("");
@@ -60,34 +59,17 @@ function AssemblyOrders() {
   const [requirements, setRequirements] = useState<any>();
   const [materialIssue, setMaterialIssue] = useState<any>();
   const [workOrder, setWorkOrder] = useState<any>();
-  const [workTeam, setWorkTeam] = useState("");
   const [progressQuantity, setProgressQuantity] = useState(0);
   const [consumption, setConsumption] = useState<any>();
   const [consumptionDrafts, setConsumptionDrafts] = useState<Record<string, any>>({});
   const [scrap, setScrap] = useState<any>();
   const [scrapForm, setScrapForm] = useState<any>({ material_code: "", quantity: "", reason: "", employee_team: "", approval_required: true, uom: "PCS" });
   const [quality, setQuality] = useState<any>();
-  const [qualityForm, setQualityForm] = useState<any>({ produced_quantity: 0, passed_quantity: 0, failed_quantity: 0, rework_quantity: 0, status: "PASSED", inspected_by: "", notes: "", product_code: "", warehouse_id: "WH-01", location_code: "FG-A-03" });
+  const [qualityForm, setQualityForm] = useState<any>({ produced_quantity: 0, passed_quantity: 0, failed_quantity: 0, rework_quantity: 0, status: "PASSED", inspected_by: "", notes: "", product_code: "", warehouse_id: "WH-01" });
   const [rework, setRework] = useState<any>();
   const [reworkForm, setReworkForm] = useState<any>({ assigned_team: "", assigned_worker: "", reason_for_failure: "", notes: "" });
   const [genealogyTarget, setGenealogyTarget] = useState<string | null>(null);
   const [loadingReqs, setLoadingReqs] = useState(false);
-
-  const refreshTeams = useCallback(async (showError = false) => {
-    setLoadingTeams(true);
-    try {
-      const teamRows = await api.getAssemblyTeams();
-      setTeams(teamRows.filter((team: any) => team.active));
-    } catch (error) {
-      if (showError) {
-        toast.error("Unable to load assembly teams", {
-          description: error instanceof Error ? error.message : undefined,
-        });
-      }
-    } finally {
-      setLoadingTeams(false);
-    }
-  }, []);
 
   const load = useCallback(async () => {
     // The order endpoint performs an idempotent legacy-data backfill. Load it
@@ -139,7 +121,7 @@ function AssemblyOrders() {
 
   const filtered = useMemo(() => orders.filter((order) => {
     if (filter !== "ALL" && order.status !== filter) return false;
-    const text = `${order.order_number} ${order.product_name} ${order.assigned_team || ""} ${order.request_number}`.toLowerCase();
+    const text = `${order.order_number} ${order.product_name} ${order.request_number}`.toLowerCase();
     return text.includes(query.toLowerCase());
   }), [orders, query, filter]);
 
@@ -148,21 +130,18 @@ function AssemblyOrders() {
   ), [finishedGoodsRequests]);
 
   async function transition(order: any, status: string) {
-    if (status === "IN_PROGRESS" && !order.assigned_team) {
-      openWorkOrder(order);
-      toast.info("Assign an assembly team before starting the work order");
-      return;
-    }
     setBusy(order.id);
     try {
       let updated = await api.updateAssemblyOrder(order.id, { status });
       if (status === "COMPLETED") {
         updated = await api.updateAssemblyOrder(order.id, { status: "QUALITY_CHECK" });
+        toast.success(`${order.order_number} assembly ended; QC is ready`);
+      } else {
+        toast.success(
+          `${order.order_number} moved to ${updated.status.replaceAll("_", " ").toLowerCase()}`,
+          updated.reservation ? { description: `${updated.reservation.materials_count} component${updated.reservation.materials_count === 1 ? "" : "s"} protected from other departments.` } : undefined,
+        );
       }
-      toast.success(
-        `${order.order_number} moved to ${updated.status.replaceAll("_", " ").toLowerCase()}`,
-        updated.reservation ? { description: `${updated.reservation.materials_count} component${updated.reservation.materials_count === 1 ? "" : "s"} protected from other departments.` } : undefined,
-      );
       await load();
     } catch (error) { toast.error("Status update failed", { description: error instanceof Error ? error.message : undefined }); }
     finally { setBusy(undefined); }
@@ -171,7 +150,7 @@ function AssemblyOrders() {
   function openEdit(order: any) {
     setEditing(order);
     setForm({ product_name: order.product_name, planned_quantity: order.planned_quantity, priority: order.priority,
-      required_date: order.required_date || "", assigned_team: order.assigned_team || "", notes: order.notes || "" });
+      required_date: order.required_date || "", notes: order.notes || "" });
   }
 
   async function save() {
@@ -284,7 +263,7 @@ function AssemblyOrders() {
       setQualityForm({ produced_quantity: data.produced_quantity, passed_quantity: data.status === "PENDING_INSPECTION" ? data.produced_quantity : data.passed_quantity,
         failed_quantity: data.failed_quantity, rework_quantity: data.rework_quantity, status: data.status === "PENDING_INSPECTION" ? "PASSED" : data.status,
         inspected_by: data.inspected_by || username, notes: data.notes || "", product_code: data.finished_goods?.product_code || "",
-        warehouse_id: data.finished_goods?.warehouse || "WH-01", location_code: data.finished_goods?.location || "FG-A-03" });
+        warehouse_id: data.finished_goods?.warehouse || "WH-01" });
     } catch (error) { toast.error("Unable to load quality inspection", { description: error instanceof Error ? error.message : undefined }); }
     finally { setLoadingReqs(false); }
   }
@@ -335,19 +314,7 @@ function AssemblyOrders() {
 
   function openWorkOrder(order: any) {
     setWorkOrder(order);
-    setWorkTeam(order.assigned_team || "");
     setProgressQuantity(order.completed_quantity || 0);
-    void refreshTeams(true);
-  }
-
-  async function saveWorkTeam() {
-    if (!workOrder || !workTeam.trim()) return;
-    setBusy(workOrder.id);
-    try {
-      const updated = await api.updateAssemblyOrderDetails(workOrder.id, { assigned_team: workTeam.trim() });
-      setWorkOrder(updated); toast.success("Assembly team assigned"); await load();
-    } catch (error) { toast.error("Unable to assign team", { description: error instanceof Error ? error.message : undefined }); }
-    finally { setBusy(undefined); }
   }
 
   async function startWorkOrder() {
@@ -415,76 +382,62 @@ function AssemblyOrders() {
 
     {loading ? <div className="grid h-64 place-items-center"><Loader2 className="size-8 animate-spin text-primary" /></div>
       : filtered.length === 0 ? <Card className="grid h-64 place-items-center text-center text-muted-foreground"><div><Factory className="mx-auto mb-2 size-9 opacity-40" /><p>No assembly orders found.</p></div></Card>
-      : <div className="grid gap-4 xl:grid-cols-2">{filtered.map((order) => <Card key={order.id} className="gap-4 rounded-2xl p-5 shadow-soft">
-        <div className="flex items-start justify-between gap-4"><div><p className="font-mono text-sm font-bold text-primary">{order.order_number}</p><h2 className="mt-1 text-xl font-bold">{order.product_name}</h2><p className="text-xs text-muted-foreground">From {order.request_number}</p></div><div className="flex flex-wrap justify-end gap-2"><Badge className={statusClass[order.status] || "bg-slate-100 text-slate-700"}>{String(order.status || "UNKNOWN").replaceAll("_", " ")}</Badge>{order.putaway_status && order.putaway_status !== "PUTAWAY_PENDING" && <Badge className={statusClass[order.putaway_status] || "bg-slate-100 text-slate-700"}>FG {String(order.putaway_status).replace("PUTAWAY_", "").replaceAll("_", " ")}</Badge>}</div></div>
+      : <div className="grid gap-4 xl:grid-cols-2">{filtered.map((order) => {
+        const qcDone = ["PASSED", "FAILED", "REWORK_REQUIRED"].includes(String(order.quality_status || "").toUpperCase()) || order.status === "CLOSED";
+        return <Card key={order.id} className="gap-4 rounded-2xl p-5 shadow-soft">
+        <div className="flex items-start justify-between gap-4"><div><p className="font-mono text-sm font-bold text-primary">{order.order_number}</p><h2 className="mt-1 text-xl font-bold">{order.product_name}</h2><p className="text-xs text-muted-foreground">From {order.request_number}</p></div><div className="flex flex-wrap justify-end gap-2"><Badge className={statusClass[order.status] || "bg-slate-100 text-slate-700"}>{String(order.status || "UNKNOWN").replaceAll("_", " ")}</Badge><Badge className={qcDone ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-800"}>{qcDone ? "QC DONE" : "QC NOT DONE"}</Badge>{order.putaway_status && order.putaway_status !== "PUTAWAY_PENDING" && <Badge className={statusClass[order.putaway_status] || "bg-slate-100 text-slate-700"}>FG {String(order.putaway_status).replace("PUTAWAY_", "").replaceAll("_", " ")}</Badge>}</div></div>
         <div className="grid grid-cols-2 gap-3 rounded-xl border bg-muted/30 p-4 sm:grid-cols-3">
           <Field label="Quantity" value={String(order.planned_quantity)} />
           <Field label="Priority" value={order.priority} highlight={order.priority === "HIGH" || order.priority === "URGENT"} />
           <Field label="Required date" value={order.required_date ? new Date(`${order.required_date}T00:00:00`).toLocaleDateString() : "Not set"} />
-          <Field label="Assigned team" value={order.assigned_team || "Not assigned"} />
           <Field label="Materials" value={`${order.materials_count} components`} />
           <Field label="Department" value={order.department} />
         </div>
         <div className="flex flex-wrap gap-2">{(order.items || []).map((item: any) => <span key={item.material_code} className="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">{item.material_name || item.material_code} · {item.quantity} {item.uom}</span>)}</div>
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-          <Button size="sm" variant="outline" onClick={() => openRequirements(order)} disabled={loadingReqs}><ClipboardList className="size-3.5" /> Requirements</Button>
-          <Button size="sm" variant="outline" onClick={() => openMaterialIssue(order)} disabled={loadingReqs}><PackageCheck className="size-3.5" /> Material issue</Button>
-          <Button size="sm" variant="outline" onClick={() => openConsumption(order)} disabled={loadingReqs}><Gauge className="size-3.5" /> Consumption</Button>
-          <Button size="sm" variant="outline" onClick={() => openScrap(order)} disabled={loadingReqs}><Trash2 className="size-3.5" /> Scrap</Button>
-          {['COMPLETED', 'QUALITY_CHECK', 'CLOSED'].includes(order.status) && <Button size="sm" variant="outline" onClick={() => openQuality(order)} disabled={loadingReqs}><ClipboardCheck className="size-3.5" /> Quality</Button>}
-          {['COMPLETED', 'QUALITY_CHECK', 'IN_PROGRESS', 'CLOSED'].includes(order.status) && <Button size="sm" variant="outline" onClick={() => openRework(order)} disabled={loadingReqs}><Wrench className="size-3.5" /> Rework</Button>}
-          <Button size="sm" variant="outline" onClick={() => setGenealogyTarget(order.order_number)}><GitFork className="size-3.5" /> Genealogy</Button>
-          <Button size="sm" variant="outline" onClick={() => openWorkOrder(order)}><ListChecks className="size-3.5" /> Work order</Button>
-          {!["IN_PROGRESS", "COMPLETED", "QUALITY_CHECK", "CLOSED", "ON_HOLD"].includes(order.status) && <Button size="sm" variant="outline" onClick={() => openEdit(order)}><Pencil className="size-3.5" /> Edit details</Button>}
-          {order.status === "QUALITY_CHECK" && order.quality_status === "PENDING_INSPECTION" && (
-            <Button size="sm" className="ml-auto" onClick={() => void openQuality(order)}>
-              <ClipboardCheck className="size-3.5" /> Record quality result
-            </Button>
-          )}
-          {order.status === "QUALITY_CHECK" && order.quality_status === "PASSED" && (
-            <Button size="sm" className="ml-auto" disabled={busy === order.id} onClick={() => void transition(order, "CLOSED")}>
-              <ChevronRight className="size-3.5" /> Close order
-            </Button>
-          )}
-          {order.status === "QUALITY_CHECK" && ["FAILED", "REWORK_REQUIRED"].includes(order.quality_status) && (
-            <Button size="sm" className="ml-auto" onClick={() => void openRework(order)}>
-              <Wrench className="size-3.5" /> Create rework order
-            </Button>
-          )}
           <div className="ml-auto flex flex-wrap gap-2">
-            {(nextStatus[order.status] || []).map((action, index) => {
-              const needsTeam = action.status === "IN_PROGRESS" && !order.assigned_team;
-              return (
-                <Button
-                  key={action.status}
-                  size="sm"
-                  variant={index === 0 ? "default" : "outline"}
-                  disabled={busy === order.id}
-                  onClick={() => void transition(order, action.status)}
-                >
-                  {busy === order.id ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : needsTeam ? (
-                    <Users className="size-3.5" />
-                  ) : (
-                    <ChevronRight className="size-3.5" />
-                  )}
-                  {needsTeam ? "Assign team to start" : action.label}
-                </Button>
-              );
-            })}
+            {order.status === "READY" && (
+              <Button size="sm" disabled={busy === order.id} onClick={() => void transition(order, "IN_PROGRESS")}>
+                {busy === order.id ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                Start assembly
+              </Button>
+            )}
+            {order.status === "ON_HOLD" && (
+              <Button size="sm" disabled={busy === order.id} onClick={() => void transition(order, "IN_PROGRESS")}>
+                {busy === order.id ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                Resume assembly
+              </Button>
+            )}
+            {order.status === "IN_PROGRESS" && (
+              <Button size="sm" disabled={busy === order.id} onClick={() => void transition(order, "COMPLETED")}>
+                {busy === order.id ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+                End assembly
+              </Button>
+            )}
+            {order.status === "COMPLETED" && (
+              <Button size="sm" disabled={busy === order.id} onClick={() => void transition(order, "QUALITY_CHECK")}>
+                {busy === order.id ? <Loader2 className="size-3.5 animate-spin" /> : <ClipboardCheck className="size-3.5" />}
+                Start QC
+              </Button>
+            )}
+            {order.status === "QUALITY_CHECK" && !qcDone && (
+              <Button size="sm" disabled={loadingReqs} onClick={() => void openQuality(order)}>
+                {loadingReqs ? <Loader2 className="size-3.5 animate-spin" /> : <ClipboardCheck className="size-3.5" />}
+                Perform QC
+              </Button>
+            )}
           </div>
         </div>
-      </Card>)}</div>}
+      </Card>;
+      })}</div>}
 
     <Dialog open={Boolean(editing)} onOpenChange={(open) => !open && setEditing(undefined)}><DialogContent className="max-w-xl">
-      <DialogHeader><DialogTitle>Edit assembly order</DialogTitle><DialogDescription>Set the production target, priority, due date, and responsible team before assembly begins.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Edit assembly order</DialogTitle><DialogDescription>Update the product, production target, priority, due date, or notes.</DialogDescription></DialogHeader>
       <div className="grid gap-4 py-2 sm:grid-cols-2">
         <div className="space-y-2 sm:col-span-2"><Label>Product</Label><Input value={form.product_name || ""} onChange={(e) => setForm({ ...form, product_name: e.target.value })} /></div>
         <div className="space-y-2"><Label>Quantity</Label><Input type="number" min="1" value={form.planned_quantity || ""} onChange={(e) => setForm({ ...form, planned_quantity: e.target.value })} /></div>
         <div className="space-y-2"><Label>Priority</Label><select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.priority || "MEDIUM"} onChange={(e) => setForm({ ...form, priority: e.target.value })}>{["LOW", "MEDIUM", "HIGH", "URGENT"].map((p) => <option key={p}>{p}</option>)}</select></div>
         <div className="space-y-2"><Label><CalendarDays className="mr-1 inline size-3.5" />Required date</Label><Input type="date" value={form.required_date || ""} onChange={(e) => setForm({ ...form, required_date: e.target.value })} /></div>
-        <div className="space-y-2"><Label><Users className="mr-1 inline size-3.5" />Assigned team</Label><select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.assigned_team || ""} onChange={(e) => setForm({ ...form, assigned_team: e.target.value })}><option value="">Not assigned</option>{teams.map((team) => <option key={team.id} value={team.name}>{team.name} · {team.shift} · {team.workstation}</option>)}</select></div>
         <div className="space-y-2 sm:col-span-2"><Label>Notes</Label><Input value={form.notes || ""} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
       </div>
       <Button onClick={() => void save()} disabled={!form.product_name?.trim() || Number(form.planned_quantity) <= 0 || busy === editing?.id}>{busy === editing?.id && <Loader2 className="size-4 animate-spin" />} Save order</Button>
@@ -607,11 +560,7 @@ function AssemblyOrders() {
           {workOrder.status === "IN_PROGRESS" ? <Button className="ml-auto" variant="outline" onClick={() => void updateWorkStatus("ON_HOLD")}>Pause</Button> : <Button className="ml-auto" onClick={() => void updateWorkStatus("IN_PROGRESS")}><Play className="size-4" /> Resume</Button>}
         </div>}
       </div>
-      <div className="grid gap-3 rounded-xl border bg-muted/20 p-4 sm:grid-cols-[1fr_auto]">
-        <div className="space-y-2"><Label>Assembly team</Label><select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={workTeam} disabled={loadingTeams || ["IN_PROGRESS", "COMPLETED", "QUALITY_CHECK", "CLOSED"].includes(workOrder?.status)} onChange={(event) => setWorkTeam(event.target.value)}><option value="">{loadingTeams ? "Loading teams..." : teams.length ? "Select team" : "No active teams found"}</option>{teams.map((team) => <option key={team.id} value={team.name}>{team.name} · {team.workers_count} workers · {team.workstation}</option>)}</select></div>
-        <Button className="self-end" variant="outline" disabled={loadingTeams || !workTeam.trim() || busy === workOrder?.id || ["IN_PROGRESS", "COMPLETED", "QUALITY_CHECK", "CLOSED"].includes(workOrder?.status)} onClick={() => void saveWorkTeam()}><Users className="size-4" /> Assign team</Button>
-      </div>
-      {workOrder?.status === "READY" && <Button disabled={!workOrder.assigned_team || busy === workOrder.id} onClick={() => void startWorkOrder()}><Play className="size-4" /> Start assembly</Button>}
+      {workOrder?.status === "READY" && <Button disabled={busy === workOrder.id} onClick={() => void startWorkOrder()}><Play className="size-4" /> Start assembly</Button>}
       {workOrder?.status !== "READY" && workOrder?.status !== "IN_PROGRESS" && <p className="rounded-xl border bg-muted/30 p-3 text-sm text-muted-foreground">Assembly can start after materials are checked and the order reaches READY status.</p>}
     </DialogContent></Dialog>
 
@@ -658,12 +607,13 @@ function AssemblyOrders() {
       </table></div>
     </DialogContent></Dialog>
 
-    <Dialog open={Boolean(quality)} onOpenChange={(open) => !open && setQuality(undefined)}><DialogContent className="max-w-3xl rounded-2xl">
-      <DialogHeader><DialogTitle className="flex items-center gap-2"><ClipboardCheck className="size-5 text-violet-600" />Quality Inspection · {quality?.order_number}</DialogTitle><DialogDescription>{quality?.product_name} · Reconcile every produced unit as passed, failed, or requiring rework.</DialogDescription></DialogHeader>
+    <Dialog open={Boolean(quality)} onOpenChange={(open) => !open && setQuality(undefined)}><DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-3xl [&>button]:right-5 [&>button]:top-5 [&>button]:text-white [&>button]:opacity-80 [&>button:hover]:bg-white/10">
+      <DialogHeader className="shrink-0 bg-[#0B2A55] px-5 py-5 pr-14 text-left sm:px-6 sm:pr-14"><DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white"><span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10"><ClipboardCheck className="size-5 text-blue-100" /></span>Quality Inspection · {quality?.order_number}</DialogTitle><DialogDescription className="mt-2 text-xs leading-5 text-blue-100/80">{quality?.product_name} · Reconcile every produced unit as passed, failed, or requiring rework.</DialogDescription></DialogHeader>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#F8FAFD] px-4 py-5 sm:px-6">
       <div className="grid grid-cols-2 gap-3 text-center text-sm sm:grid-cols-4">
         {[['Produced', qualityForm.produced_quantity, 'bg-slate-50 text-slate-700'], ['Passed', qualityForm.passed_quantity, 'bg-emerald-50 text-emerald-700'], ['Failed', qualityForm.failed_quantity, 'bg-red-50 text-red-700'], ['Rework', qualityForm.rework_quantity, 'bg-amber-50 text-amber-700']].map(([label, value, color]) => <div key={String(label)} className={cn('rounded-xl border p-3', color)}><b className="text-2xl">{String(value)}</b><div>{label}</div></div>)}
       </div>
-      <div className="grid gap-4 rounded-xl border bg-muted/20 p-4 sm:grid-cols-2">
+      <div className="grid gap-4 rounded-xl border border-[#DCE6F3] bg-white p-4 sm:grid-cols-2 [&_label]:text-[11px] [&_label]:font-bold [&_label]:text-[#526580] [&_input]:h-11 [&_input]:rounded-xl [&_input]:border-[#DCE6F3] [&_input]:bg-white [&_input]:text-sm [&_input]:text-[#101D3A] [&_input]:shadow-none [&_select]:h-11 [&_select]:rounded-xl [&_select]:border-[#DCE6F3] [&_select]:bg-white [&_textarea]:rounded-xl [&_textarea]:border-[#DCE6F3] [&_textarea]:bg-white [&_textarea]:text-sm [&_textarea]:shadow-none">
         <div className="space-y-2"><Label>Passed quantity</Label><Input type="number" min="0" max={qualityForm.produced_quantity} value={qualityForm.passed_quantity} onChange={(e) => setQualityForm({ ...qualityForm, passed_quantity: e.target.value })} /></div>
         <div className="space-y-2"><Label>Failed quantity</Label><Input type="number" min="0" max={qualityForm.produced_quantity} value={qualityForm.failed_quantity} onChange={(e) => setQualityForm({ ...qualityForm, failed_quantity: e.target.value })} /></div>
         <div className="space-y-2"><Label>Rework quantity</Label><Input type="number" min="0" max={qualityForm.produced_quantity} value={qualityForm.rework_quantity} onChange={(e) => setQualityForm({ ...qualityForm, rework_quantity: e.target.value })} /></div>
@@ -671,11 +621,12 @@ function AssemblyOrders() {
         <div className="space-y-2 sm:col-span-2"><Label>Inspected by</Label><Input value={qualityForm.inspected_by} onChange={(e) => setQualityForm({ ...qualityForm, inspected_by: e.target.value })} /></div>
         <div className="space-y-2 sm:col-span-2"><Label>Inspection notes</Label><Textarea value={qualityForm.notes} onChange={(e) => setQualityForm({ ...qualityForm, notes: e.target.value })} placeholder="Inspection observations, defects, and rework instructions" /></div>
         <div className="space-y-2"><Label>Finished product code</Label><Input value={qualityForm.product_code} onChange={(e) => setQualityForm({ ...qualityForm, product_code: e.target.value })} placeholder="Generated automatically if blank" disabled={Boolean(quality?.finished_goods)} /></div>
-        <div className="grid grid-cols-2 gap-3"><div className="space-y-2"><Label>Warehouse</Label><Input value={qualityForm.warehouse_id} onChange={(e) => setQualityForm({ ...qualityForm, warehouse_id: e.target.value })} disabled={Boolean(quality?.finished_goods)} /></div><div className="space-y-2"><Label>FG location</Label><Input value={qualityForm.location_code} onChange={(e) => setQualityForm({ ...qualityForm, location_code: e.target.value })} disabled={Boolean(quality?.finished_goods)} /></div></div>
+        <div className="space-y-2"><Label>Warehouse</Label><Input value={qualityForm.warehouse_id} onChange={(e) => setQualityForm({ ...qualityForm, warehouse_id: e.target.value })} disabled={Boolean(quality?.finished_goods)} /></div>
       </div>
-      {quality?.finished_goods && <div className="grid gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 sm:grid-cols-5"><div className="sm:col-span-2"><p className="text-xs font-bold uppercase text-emerald-700">Finished product</p><p className="font-bold">{quality.finished_goods.product_name}</p><p className="font-mono text-xs">{quality.finished_goods.product_code}</p></div><Field label="Available quantity" value={`${quality.finished_goods.quantity} ${quality.finished_goods.uom}`} /><Field label="Warehouse" value={quality.finished_goods.warehouse} /><Field label="Location" value={quality.finished_goods.location} /></div>}
+      {quality?.finished_goods && <div className="grid gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 sm:grid-cols-4"><div><p className="text-xs font-bold uppercase text-emerald-700">Finished product</p><p className="font-bold">{quality.finished_goods.product_name}</p><p className="font-mono text-xs">{quality.finished_goods.product_code}</p></div><Field label="Available quantity" value={`${quality.finished_goods.quantity} ${quality.finished_goods.uom}`} /><Field label="Warehouse" value={quality.finished_goods.warehouse} /></div>}
       {Number(qualityForm.passed_quantity) + Number(qualityForm.failed_quantity) + Number(qualityForm.rework_quantity) !== Number(qualityForm.produced_quantity) && <p className="rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-800">Passed + failed + rework must equal {qualityForm.produced_quantity} produced units.</p>}
-      <div className="flex items-center justify-between"><Badge className={quality?.status === 'PASSED' ? 'bg-emerald-100 text-emerald-700' : quality?.status === 'FAILED' ? 'bg-red-100 text-red-700' : quality?.status === 'REWORK_REQUIRED' ? 'bg-amber-100 text-amber-700' : 'bg-violet-100 text-violet-700'}>{quality?.status?.replaceAll('_', ' ')}</Badge><Button disabled={quality?.order_status !== 'QUALITY_CHECK' || !qualityForm.inspected_by.trim() || Number(qualityForm.passed_quantity) + Number(qualityForm.failed_quantity) + Number(qualityForm.rework_quantity) !== Number(qualityForm.produced_quantity) || busy === 'quality:save'} onClick={() => void saveQuality()}>{busy === 'quality:save' && <Loader2 className="size-4 animate-spin" />}Save inspection</Button></div>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#DCE6F3] bg-white px-5 py-4 sm:px-6"><Badge className={quality?.status === 'PASSED' ? 'bg-emerald-100 text-emerald-700' : quality?.status === 'FAILED' ? 'bg-red-100 text-red-700' : quality?.status === 'REWORK_REQUIRED' ? 'bg-amber-100 text-amber-700' : 'bg-violet-100 text-violet-700'}>{quality?.status?.replaceAll('_', ' ')}</Badge><Button className="rounded-xl bg-[#0866FF] px-5 text-xs font-bold text-white hover:bg-[#0054D6]" disabled={quality?.order_status !== 'QUALITY_CHECK' || !qualityForm.inspected_by.trim() || Number(qualityForm.passed_quantity) + Number(qualityForm.failed_quantity) + Number(qualityForm.rework_quantity) !== Number(qualityForm.produced_quantity) || busy === 'quality:save'} onClick={() => void saveQuality()}>{busy === 'quality:save' && <Loader2 className="size-4 animate-spin" />}Save inspection</Button></div>
     </DialogContent></Dialog>
 
     <Dialog open={Boolean(rework)} onOpenChange={(open) => !open && setRework(undefined)}><DialogContent className="max-w-5xl rounded-2xl">

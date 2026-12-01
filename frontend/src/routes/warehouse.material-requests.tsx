@@ -1483,22 +1483,22 @@ function WarehouseMaterialRequests() {
         <DialogContent className="max-w-4xl w-full rounded-3xl p-0 overflow-hidden border-none shadow-2xl [&>button]:text-white/70 hover:[&>button]:text-white [&>button]:top-6 [&>button]:right-6">
           {selectedRequest && (
             <div className="flex flex-col h-full max-h-[90vh] w-full min-w-0 overflow-hidden">
-              <div className={cn("p-6 text-white flex justify-between items-start", "bg-blue-600")}>
+              <div className="flex items-start justify-between bg-gradient-to-r from-[#0B2A55] via-[#123C70] to-[#1769E0] p-6 pr-12 text-white">
                 <div>
                   <div className="flex items-center gap-2 mb-1">
-                    <DialogTitle className="text-xl font-bold tracking-tight">
+                    <DialogTitle className="text-xl font-bold tracking-tight text-white">
                       {isEditing ? "Edit Request" : "Request Details"}
                     </DialogTitle>
                     {!isEditing && <StatusBadge status={selectedRequest.status} />}
                   </div>
-                  <p className="text-white/70 text-sm font-mono font-bold tracking-widest">
+                  <p className="mt-1 text-sm font-mono font-bold tracking-widest text-white">
                     {selectedRequest.requestNumber}
                   </p>
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-6 space-y-6 w-full min-w-0">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-2xl bg-muted/20 border border-border/40">
+              <div className="w-full min-w-0 flex-1 space-y-6 overflow-y-auto bg-[#F4F7FC] p-6">
+                <div className="grid grid-cols-2 gap-4 rounded-2xl border border-[#DCE6F3] bg-white p-4 sm:grid-cols-4">
                   <div className="space-y-1 min-w-0">
                     <Label className="text-[10px] uppercase font-black text-muted-foreground">
                       Department

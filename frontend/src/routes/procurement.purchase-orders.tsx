@@ -22,6 +22,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -224,73 +225,11 @@ function PurchaseOrders() {
 
         {/* 3. 4 KPI Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {/* Total POs */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#0866FF]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Total Purchase Orders</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-[#EBF3FF] text-[#0866FF]">
-                <FileText className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {totalCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">
-              Value: {formatCurrency(totalValue)}
-            </p>
-          </div>
-
-          {/* Pending Approval */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#F5A623]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Pending Approval</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-amber-50 text-[#F5A623]">
-                <Clock className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {pendingCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">Draft & Finance queue</p>
-          </div>
-
-          {/* Approved & Issued */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#0866FF]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Approved & Issued</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-cyan-50 text-[#00A3C4]">
-                <FileCheck2 className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {approvedIssuedCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">Sent or acknowledged</p>
-          </div>
-
-          {/* Fully Received / Closed */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#16C784]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Fulfilled & Closed</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-emerald-50 text-[#16C784]">
-                <CheckCircle2 className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {completedCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">Completed deliveries</p>
-          </div>
+          <StatCard label="Total Purchase Orders" value={String(totalCount)} delta={`Value: ${formatCurrency(totalValue)}`} icon={FileText} tone="primary" />
+          <StatCard label="Pending Approval" value={String(pendingCount)} delta="Draft & Finance queue" icon={Clock} tone="warning" />
+          <StatCard label="Approved & Issued" value={String(approvedIssuedCount)} delta="Sent or acknowledged" icon={FileCheck2} tone="teal" />
+          <StatCard label="Fulfilled & Closed" value={String(completedCount)} delta="Completed deliveries" icon={CheckCircle2} tone="success" />
         </div>
-
         {/* 4. Search and Filter Toolbar */}
         <div className="rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-xs">
           <div className="grid gap-3 lg:grid-cols-[minmax(320px,1fr)_auto] lg:items-center">

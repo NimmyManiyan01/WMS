@@ -44,9 +44,49 @@ from app.modules.store.infrastructure.persistence.models import (
     StoreModel,
     StoreZoneModel,
 )
+from app.modules.store.infrastructure.location_codes import (
+    build_legacy_location_code,
+    build_location_code,
+    next_bin_code,
+    normalize_bin_code,
+    normalize_location_code,
+)
 from app.security.dependencies import CurrentUser, get_current_user, require_permission
 
 router = APIRouter(prefix="/api/storage/putaway-tasks", tags=["storage"])
+
+
+async def _find_location_by_code(uow: UnitOfWork, code: str) -> StorageLocationModel | None:
+    normalized = (code or "").strip().upper()
+    if not normalized:
+        return None
+    canonical = normalize_location_code(normalized)
+    result = await uow.session.execute(
+        select(StorageLocationModel).where(func.upper(StorageLocationModel.location_code) == canonical)
+    )
+    location = result.scalar_one_or_none()
+    if location or not normalized.startswith("LOC-"):
+        return location
+
+    # Accept pre-normalization QR labels after location codes are migrated.
+    rows = (await uow.session.execute(
+        select(StorageLocationModel).where(StorageLocationModel.bin_id.is_not(None))
+    )).scalars().all()
+    store_codes: dict[uuid.UUID, str] = {}
+    for row in rows:
+        if not row.store_id or not row.bin:
+            continue
+        store_code = store_codes.get(row.store_id)
+        if store_code is None:
+            store = await uow.session.get(StoreModel, row.store_id)
+            store_code = store.store_code if store else ""
+            store_codes[row.store_id] = store_code
+        if (
+            build_location_code(store_code, row.zone, row.bin) == canonical
+            or build_legacy_location_code(store_code, row.zone, row.bin) == normalized
+        ):
+            return row
+    return None
 
 
 async def _sync_finished_goods_putaway_status(uow: UnitOfWork, finished_goods_id: uuid.UUID, location_code: str | None, username: str, completed_at: datetime.datetime):
@@ -851,7 +891,11 @@ async def list_inventory_location_balances(
             "material_name": balance.material_name,
             "warehouse_id": balance.warehouse_id,
             "storage_location_id": str(location.id),
-            "location_code": location.location_code,
+            "location_code": build_location_code(
+                store_obj.store_code,
+                zone_obj.zone_code if zone_obj else location.zone,
+                location.bin,
+            ) if store_obj and location.bin else normalize_location_code(location.location_code),
             "store_id": str(location.store_id) if location.store_id else None,
             "store_code": store_obj.store_code if store_obj else None,
             "store_name": store_obj.store_name if store_obj else None,
@@ -860,7 +904,8 @@ async def list_inventory_location_balances(
             "zone_name": zone_obj.zone_name if zone_obj else location.zone,
             "zone": location.zone,
             "rack": location.rack,
-            "bin": location.bin,
+            "bin": normalize_bin_code(location.bin),
+            "bin_code": normalize_bin_code(location.bin),
             "quantity": float(balance.quantity),
             "available_quantity": float(balance.available_quantity),
             "uom": balance.uom,
@@ -1022,7 +1067,7 @@ async def assign_storage_location(
             if location is None:
                 b_code = bin_obj.bin_code if bin_obj else "B01"
                 r_code = bin_obj.rack if bin_obj and bin_obj.rack else "R01"
-                loc_code = f"LOC-{store.store_code}-{zone.zone_code}-{b_code}"
+                loc_code = build_location_code(store.store_code, zone.zone_code, b_code)
                 exist_res = await uow.session.execute(
                     select(StorageLocationModel).where(StorageLocationModel.location_code == loc_code)
                 )
@@ -1338,12 +1383,7 @@ async def complete_putaway(
 
         # Step C: Check if scanned value matches StorageLocationModel directly
         if target_zone is None:
-            loc_match = await uow.session.execute(
-                select(StorageLocationModel).where(
-                    func.upper(StorageLocationModel.location_code) == request.location_scan.strip().upper()
-                )
-            )
-            matched_loc = loc_match.scalar_one_or_none()
+            matched_loc = await _find_location_by_code(uow, request.location_scan)
             if matched_loc:
                 if target_bin is None and matched_loc.bin_id:
                     target_bin = await uow.session.get(StoreBinModel, matched_loc.bin_id)
@@ -1411,7 +1451,10 @@ async def complete_putaway(
         target_bin = bq.scalars().first()
 
     if target_bin is None:
-        bin_code_clean = f"BIN-{target_zone.zone_code.replace(' ', '').upper()}-001"
+        existing_bin_codes = (await uow.session.execute(
+            select(StoreBinModel.bin_code).where(StoreBinModel.zone_id == target_zone.id)
+        )).scalars().all()
+        bin_code_clean = next_bin_code(existing_bin_codes)
         now_dt = datetime.datetime.now(datetime.timezone.utc)
         target_bin = StoreBinModel(
             id=uuid.uuid4(),
@@ -1449,7 +1492,7 @@ async def complete_putaway(
     if location is None:
         store = await uow.session.get(StoreModel, target_zone.store_id)
         store_code = store.store_code if store else "STORE"
-        loc_code = f"LOC-{store_code}-{target_zone.zone_code}-{target_bin.bin_code}"
+        loc_code = build_location_code(store_code, target_zone.zone_code, target_bin.bin_code)
         loc_res = await uow.session.execute(
             select(StorageLocationModel).where(
                 or_(
@@ -1464,7 +1507,7 @@ async def complete_putaway(
     if location is None:
         store = await uow.session.get(StoreModel, target_zone.store_id)
         store_code = store.store_code if store else "STORE"
-        loc_code = f"LOC-{store_code}-{target_zone.zone_code}-{target_bin.bin_code}"
+        loc_code = build_location_code(store_code, target_zone.zone_code, target_bin.bin_code)
         location = StorageLocationModel(
             location_code=loc_code,
             warehouse_id=task.warehouse_id,
@@ -1668,15 +1711,20 @@ async def resolve_grn_qr(
         # Prefer the individual unit task QR. Unit QRs are stored in task
         # placement metadata so one Assembly posting can safely own many
         # independently putaway-able units.
-        unit_task = None
-        active_fg_tasks = (await uow.session.execute(select(PutawayTaskModel).where(
+        active_statuses = ("OPEN", "PENDING", "IN_PROGRESS", "ASSIGNED", "DRAFT", "PUTAWAY_PENDING", "PUTAWAY_IN_PROGRESS")
+        all_fg_tasks = (await uow.session.execute(select(PutawayTaskModel).where(
             PutawayTaskModel.finished_goods_id.is_not(None),
-            PutawayTaskModel.status.in_(["OPEN", "PENDING", "IN_PROGRESS", "ASSIGNED", "DRAFT", "PUTAWAY_IN_PROGRESS"]),
         ))).scalars().all()
-        for candidate in active_fg_tasks:
-            if (candidate.placement_metadata or {}).get("unit_qr", "").upper() == raw_code.upper():
-                unit_task = candidate
-                break
+        qr_parts = raw_code.split("|")
+        qr_serial = qr_parts[2].strip().upper() if len(qr_parts) > 2 and qr_parts[2].strip().upper().startswith("SN-") else ""
+        qr_serial = qr_serial or next((part[3:].strip().upper() for part in qr_parts if part.upper().startswith("SN:")), "")
+        unit_task = next((candidate for candidate in all_fg_tasks if (
+            str((candidate.placement_metadata or {}).get("unit_qr") or "").upper() == raw_code.upper()
+            or (qr_serial and str((candidate.placement_metadata or {}).get("unit_serial") or "").upper() == qr_serial)
+        )), None)
+        if unit_task and unit_task.status not in active_statuses:
+            message = "This finished-good unit has already been put away" if unit_task.status in ("PUTAWAY_COMPLETED", "STORED", "COMPLETED") else "This finished-good unit is not available for putaway"
+            raise HTTPException(status_code=409, detail=message)
 
         fg_query = select(AssemblyFinishedGoodsModel).where(
             or_(
@@ -1703,9 +1751,13 @@ async def resolve_grn_qr(
         if not fg:
             raise HTTPException(status_code=404, detail="Finished Goods QR was not found in Assembly postings")
 
+        finished_good_tasks = [candidate for candidate in all_fg_tasks if candidate.finished_goods_id == fg.id]
+        unit_tasks = [candidate for candidate in finished_good_tasks if (candidate.placement_metadata or {}).get("unit_qr")]
+        if unit_tasks and not unit_task:
+            raise HTTPException(status_code=422, detail="Scan the QR label for the individual finished-good unit")
         fg_task = unit_task or (await uow.session.execute(select(PutawayTaskModel).where(
             PutawayTaskModel.finished_goods_id == fg.id,
-            PutawayTaskModel.status.in_(["OPEN", "PENDING", "IN_PROGRESS", "ASSIGNED", "DRAFT", "PUTAWAY_IN_PROGRESS"]),
+            PutawayTaskModel.status.in_(active_statuses),
         ).order_by(PutawayTaskModel.created_at.desc()))).scalars().first()
         if not fg_task:
             raise HTTPException(status_code=409, detail="No active Finished Goods Putaway task exists for this QR")
@@ -2230,12 +2282,7 @@ async def resolve_bin_qr(
 
     # Step 4: StorageLocationModel fallback
     if bin_obj is None:
-        loc_res = await uow.session.execute(
-            select(StorageLocationModel).where(
-                func.upper(StorageLocationModel.location_code) == raw_scan.upper()
-            )
-        )
-        loc = loc_res.scalar_one_or_none()
+        loc = await _find_location_by_code(uow, raw_scan)
         if loc and loc.bin_id:
             bin_obj = await uow.session.get(StoreBinModel, loc.bin_id)
 
@@ -2394,7 +2441,7 @@ async def execute_putaway(
     if location is None:
         store_code = target_store.store_code if target_store else "STORE"
         zone_code = target_zone.zone_code if target_zone else "ZONE"
-        loc_code = f"LOC-{store_code}-{zone_code}-{target_bin.bin_code}"
+        loc_code = build_location_code(store_code, zone_code, target_bin.bin_code)
         location = StorageLocationModel(
             location_code=loc_code,
             warehouse_id=warehouse_id,

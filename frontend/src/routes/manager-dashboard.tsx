@@ -2,7 +2,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Children, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
-  ArrowRight,
   CheckCircle2,
   ClipboardList,
   Loader2,
@@ -13,6 +12,7 @@ import {
 import { toast } from "sonner";
 
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -38,6 +38,7 @@ function ManagerDashboard() {
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [detailRequest, setDetailRequest] = useState<any>(null);
 
   // Rejection reason dialog state
   const [rejectDialog, setRejectDialog] = useState<{
@@ -132,22 +133,6 @@ function ManagerDashboard() {
   const approvedSuppliers = useMemo(
     () => suppliers.filter((supplier) => normalizeStatus(supplier.status) === "active"),
     [suppliers],
-  );
-
-  const recentRequests = useMemo(
-    () =>
-      [...materialRequests]
-        .sort((a, b) => {
-          const aTime = new Date(
-            a.updatedAt || a.updated_at || a.createdAt || a.created_at || 0,
-          ).getTime();
-          const bTime = new Date(
-            b.updatedAt || b.updated_at || b.createdAt || b.created_at || 0,
-          ).getTime();
-          return bTime - aTime;
-        })
-        .slice(0, 8),
-    [materialRequests],
   );
 
   const stats = useMemo(
@@ -334,7 +319,7 @@ function ManagerDashboard() {
               emptyText="No warehouse material requests are waiting for manager approval."
             >
               {pendingRequests.map((request) => (
-                <RequestCard key={requestId(request)} request={request}>
+                <RequestCard key={requestId(request)} request={request} onViewDetails={setDetailRequest}>
                   <div className="mt-4 flex flex-wrap justify-end gap-2">
                     <Button
                       variant="outline"
@@ -418,10 +403,11 @@ function ManagerDashboard() {
           </div>
 
           {/* Recent Requests Section in Table Format below Supplier Onboarding Approvals */}
-          <RecentRequestsTable requests={recentRequests} />
+          <RecentRequestsTable requests={materialRequests} onViewDetails={setDetailRequest} />
         </div>
       )}
 
+      <RequestDetails request={detailRequest} onClose={() => setDetailRequest(null)} />
       {/* Rejection Reason Modal */}
       <Dialog
         open={rejectDialog.open}
@@ -542,7 +528,70 @@ function ManagerDashboard() {
   );
 }
 
-function RequestCard({ request, children }: any) {
+function RequestDetails({ request, onClose }: { request: any; onClose: () => void }) {
+  const [detail, setDetail] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setDetail(null);
+    setFailed(false);
+    if (!request) return;
+    let cancelled = false;
+    setLoading(true);
+    api.getMaterialRequest(String(request.id || request.requestId))
+      .then((data) => { if (!cancelled) setDetail(data); })
+      .catch(() => { if (!cancelled) setFailed(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [request]);
+  const data = detail || request;
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const history = data?.approvalHistory || data?.approval_history || [];
+  return (
+    <Dialog open={!!request} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-3xl [&>button]:right-5 [&>button]:top-5 [&>button]:text-white [&>button]:opacity-80 [&>button:hover]:bg-white/10 [&>button:hover]:opacity-100">
+        <DialogHeader className="shrink-0 bg-[#0B2A55] px-6 py-5 pr-14 text-left">
+          <div className="flex items-center gap-3">
+            <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-blue-100"><ClipboardList className="size-5" /></div>
+            <div className="min-w-0">
+              <DialogTitle className="break-words text-lg font-extrabold text-white">{data?.requestNumber || data?.request_number || data?.number || "Request details"}</DialogTitle>
+              <DialogDescription className="mt-1 text-xs text-blue-100/80">Material request information &amp; approval history</DialogDescription>
+            </div>
+          </div>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-[#F8FAFD] px-4 py-5 sm:px-6">
+        {loading && <p role="status" className="text-sm text-muted-foreground">Loading full request details…</p>}
+        {failed && <p role="alert" className="text-sm text-amber-700">Could not load full details. Showing the available request information.</p>}
+        {data && <>
+          <div className="flex items-center justify-between gap-3"><h3 className="text-xs font-bold uppercase tracking-wider text-[#526580]">Request overview</h3><StatusBadge status={data.status || "Unknown"} /></div>
+          <dl className="grid grid-cols-1 gap-4 rounded-xl border border-[#DCE6F3] bg-white p-4 text-sm sm:grid-cols-2 sm:p-5 [&_dt]:mb-1 [&_dt]:text-[11px] [&_dt]:font-bold [&_dt]:uppercase [&_dt]:tracking-wide [&_dt]:text-[#526580] [&_dd]:text-[#101D3A]">
+            {[
+              ["Warehouse", data.warehouseName || data.warehouse_name || data.warehouseId || data.warehouse_id],
+              ["Department", data.department || data.departmentName || data.department_name],
+              ["Requested by", data.requestedBy || data.requested_by || data.createdBy || data.created_by],
+              ["Required date", formatDate(data.requiredDate || data.required_date)],
+              ["Priority", data.priority],
+              ["Remarks", data.remarks || data.rejection_reason],
+            ].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap break-words font-medium">{value || "—"}</dd></div>)}
+          </dl>
+          <h3 className="flex items-center gap-2 text-sm font-bold text-[#101D3A]"><PackageCheck className="size-4 text-[#0866FF]" />Requested materials <span className="rounded-full bg-[#EBF3FF] px-2 py-0.5 text-xs text-[#0866FF]">{items.length}</span></h3>
+          {items.length ? <div className="overflow-x-auto rounded-xl border border-[#DCE6F3] bg-white"><table className="w-full text-left text-sm [&_th]:bg-[#0B2A55] [&_th]:px-4 [&_th]:py-3 [&_th]:text-[11px] [&_th]:font-bold [&_th]:uppercase [&_th]:tracking-wide [&_th]:text-white [&_td]:border-[#DCE6F3] [&_td]:px-4 [&_td]:py-3 [&_td]:text-[#101D3A] [&_tbody_tr]:bg-white [&_tbody_tr:nth-child(even)]:bg-[#F5F8FF]">
+            <thead><tr><th className="p-2">Material</th><th className="p-2">Code</th><th className="p-2">Quantity</th><th className="p-2">Unit</th></tr></thead>
+            <tbody>{items.map((item: any, index: number) => <tr key={item.id || index} className="border-t"><td className="p-2">{item.materialName || item.material_name || "—"}</td><td className="p-2">{item.materialCode || item.material_code || "—"}</td><td className="p-2">{item.quantity ?? "—"}</td><td className="p-2">{item.uom || "—"}</td></tr>)}</tbody>
+          </table></div> : <p className="text-sm text-muted-foreground">No material line items are recorded for this request.</p>}
+          <h3 className="flex items-center gap-2 text-sm font-bold text-[#101D3A]"><CheckCircle2 className="size-4 text-[#0866FF]" />Approval history</h3>
+          <div className="space-y-3 [&>div]:rounded-xl [&>div]:border-[#DCE6F3] [&>div]:bg-white [&>div]:p-4 [&>div]:text-[#101D3A] [&>div>p:first-child]:text-[#0B2A55] [&>div>p:last-child]:mt-1 [&>div>p:last-child]:text-xs [&>div>p:last-child]:text-[#526580]">
+          {Array.isArray(history) && history.length ? history.map((entry: any, index: number) => <div key={index} className="rounded-lg border p-3 text-sm"><p className="font-semibold">{entry.status} · {entry.actor || entry.approved_by || "—"}</p><p>{entry.comments || "—"}</p><p className="text-muted-foreground">{formatDate(entry.timestamp || entry.created_at)}</p></div>) : <p className="text-sm text-muted-foreground">No approval history recorded.</p>}
+          </div>
+        </>}
+        </div>
+        <DialogFooter className="shrink-0 border-t border-[#DCE6F3] bg-white px-6 py-4"><Button className="rounded-xl bg-[#0866FF] px-6 font-bold text-white hover:bg-[#0054D6]" onClick={onClose}>Close</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RequestCard({ request, children, onViewDetails }: any) {
   const id = String(request?.id || request?.requestId || "");
   const requestNumber =
     request?.requestNumber ||
@@ -578,13 +627,13 @@ function RequestCard({ request, children }: any) {
             {department} {" / "} {items.length} item(s)
           </p>
         </div>
-        <Link
-          to="/procurement/material-requests"
-          search={{ module: "manager" } as any}
+        <button
+          type="button"
+          onClick={() => onViewDetails(request)}
           className="text-xs font-bold text-primary hover:underline"
         >
           View details
-        </Link>
+        </button>
       </div>
 
       {isRejected && rejectionComment && (
@@ -603,46 +652,10 @@ function RequestCard({ request, children }: any) {
 }
 
 function MetricCard({ title, value, icon: Icon, tone = "blue" }: any) {
-  const tones: Record<string, { card: string; icon: string; value: string }> = {
-    blue: {
-      card: "border-[#CBE0FC] hover:border-[#0866FF]/40",
-      icon: "bg-[#EBF3FF] text-[#0866FF]",
-      value: "text-[#0866FF]",
-    },
-    amber: {
-      card: "border-amber-200 hover:border-amber-300",
-      icon: "bg-amber-50 text-amber-600",
-      value: "text-amber-700",
-    },
-    green: {
-      card: "border-emerald-200 hover:border-emerald-300",
-      icon: "bg-emerald-50 text-emerald-600",
-      value: "text-emerald-700",
-    },
-    red: {
-      card: "border-red-200 hover:border-red-300",
-      icon: "bg-red-50 text-[#E5484D]",
-      value: "text-[#C83F44]",
-    },
+  const tones: Record<string, "primary" | "warning" | "success" | "danger"> = {
+    blue: "primary", amber: "warning", green: "success", red: "danger",
   };
-  const selectedTone = tones[tone] || tones.blue;
-  return (
-    <Card
-      className={`min-h-36 border bg-white shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-md ${selectedTone.card}`}
-    >
-      <CardContent className="flex items-center justify-between p-5">
-        <div className="min-w-0">
-          <p className="max-w-40 text-[11px] font-bold uppercase tracking-wider text-[#526580]">
-            {title}
-          </p>
-          <p className={`mt-2 text-3xl font-black tabular-nums ${selectedTone.value}`}>{value}</p>
-        </div>
-        <div className={`grid size-11 shrink-0 place-items-center rounded-xl ${selectedTone.icon}`}>
-          <Icon className="size-5" />
-        </div>
-      </CardContent>
-    </Card>
-  );
+  return <StatCard label={title} value={String(value ?? 0)} icon={Icon} tone={tones[tone] || "primary"} compact />;
 }
 
 function ApprovalQueue({ title, emptyText, children }: any) {
@@ -680,13 +693,16 @@ function formatDate(dateValue: any) {
   }
 }
 
-function RecentRequestsTable({ requests }: { requests: any[] }) {
+function RecentRequestsTable({ requests, onViewDetails }: { requests: any[]; onViewDetails: (request: any) => void }) {
   const [filterQuery, setFilterQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
 
   const filtered = useMemo(() => {
-    if (!filterQuery.trim()) return requests;
+    const sorted = [...requests].sort((a, b) => new Date(b.updatedAt || b.updated_at || b.createdAt || b.created_at || 0).getTime() - new Date(a.updatedAt || a.updated_at || a.createdAt || a.created_at || 0).getTime());
+    const visible = showAll || filterQuery.trim() ? sorted : sorted.slice(0, 8);
+    if (!filterQuery.trim()) return visible;
     const q = filterQuery.toLowerCase();
-    return requests.filter((r) => {
+    return visible.filter((r) => {
       const num = String(
         r?.requestNumber || r?.request_number || r?.number || r?.id || "",
       ).toLowerCase();
@@ -708,7 +724,7 @@ function RecentRequestsTable({ requests }: { requests: any[] }) {
         status.includes(q)
       );
     });
-  }, [requests, filterQuery]);
+  }, [requests, filterQuery, showAll]);
 
   return (
     <Card className="border-border/40 shadow-soft overflow-hidden">
@@ -733,13 +749,13 @@ function RecentRequestsTable({ requests }: { requests: any[] }) {
             onChange={(e) => setFilterQuery(e.target.value)}
             className="h-8 rounded-lg border border-border/60 bg-muted/30 px-3 text-xs focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary w-48 sm:w-60"
           />
-          <Link
-            to="/procurement/material-requests"
-            search={{ module: "manager" } as any}
+          <button
+            type="button"
+            onClick={() => setShowAll((value) => !value)}
             className="text-xs font-bold text-primary hover:underline flex items-center gap-1 shrink-0"
           >
-            View all in Procurement <ArrowRight className="size-3.5" />
-          </Link>
+            {showAll ? "Show recent requests" : "View all requests"}
+          </button>
         </div>
       </CardHeader>
       <CardContent className="p-0">
@@ -862,13 +878,13 @@ function RecentRequestsTable({ requests }: { requests: any[] }) {
                         )}
                       </td>
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <Link
-                          to="/procurement/material-requests"
-                          search={{ module: "manager" } as any}
+                        <button
+                          type="button"
+                          onClick={() => onViewDetails(request)}
                           className="inline-flex items-center text-xs font-semibold text-primary hover:underline gap-1"
                         >
                           View details
-                        </Link>
+                        </button>
                       </td>
                     </tr>
                   );

@@ -16,6 +16,8 @@ class DispatchModel(Base):
     status = Column(String(32), nullable=False, default="DRAFT")
     driver_id = Column(String(36), nullable=True)
     vehicle_id = Column(String(36), nullable=True)
+    driver_name = Column(String(128), nullable=True)
+    vehicle_number = Column(String(64), nullable=True)
     route_code = Column(String(64), nullable=True)
     delivery_address = Column(Text, nullable=True)
     destination = Column(Text, nullable=True)

@@ -30,6 +30,7 @@ from app.modules.quarantine.infrastructure.persistence.models import (
 )
 from app.modules.receiving.infrastructure.persistence.models import (
     GrnBatchQrModel,
+    GrnLineModel,
     InventoryReceiptPostingModel,
 )
 from app.modules.storage.infrastructure.persistence.models import (
@@ -49,6 +50,7 @@ from app.modules.store.infrastructure.persistence.models import (
     StoreModel,
     StoreZoneModel,
 )
+from app.modules.store.infrastructure.location_codes import build_location_code
 from app.security.dependencies import CurrentUser, get_current_user, require_permission
 
 inventory_router = APIRouter(prefix="/api/storage/inventory", tags=["inventory"])
@@ -59,6 +61,12 @@ async def _resolve_user_store_context(uow: UnitOfWork, user: CurrentUser) -> tup
     claims = getattr(user, "raw_claims", {}) or {}
     store_id_str = claims.get("store_id")
     store_code = claims.get("store_code")
+
+    # Warehouse and admin reports are not store-scoped. Avoid querying the
+    # StoreManager ORM model for those users; older local schemas may not yet
+    # have every newer StoreManager column, and the lookup is unnecessary.
+    if not _is_store_scoped_role(user):
+        return None, store_code
 
     if store_id_str:
         try:
@@ -102,9 +110,12 @@ async def _resolve_user_store_context(uow: UnitOfWork, user: CurrentUser) -> tup
 
 
 def _is_store_scoped_role(user: CurrentUser) -> bool:
-    roles = getattr(user, "roles", []) or []
-    return any(r in ["STORE_MANAGER", "STORE_KEEPER"] for r in roles) and not any(
-        r in ["WAREHOUSE", "ADMIN", "SUPERADMIN", "SUPER_ADMIN"] for r in roles
+    roles = {
+        str(role).strip().upper().replace(" ", "_").replace("-", "_")
+        for role in (getattr(user, "roles", []) or [])
+    }
+    return bool(roles.intersection({"STORE_MANAGER", "STORE_KEEPER"})) and not bool(
+        roles.intersection({"WAREHOUSE", "WAREHOUSE_MANAGER", "ADMIN", "SUPERADMIN", "SUPER_ADMIN", "PROCUREMENT"})
     )
 
 
@@ -415,7 +426,11 @@ async def get_stock_ledger(
             "zone_name": z_obj.zone_name if z_obj else (loc.zone if loc else "Zone"),
             "reference_number": task.task_number,
             "source": task.source_location,
-            "destination": loc.location_code if loc else (z_obj.zone_code if z_obj else "STORE"),
+            "destination": (
+                build_location_code(s_obj.store_code, z_obj.zone_code, loc.bin)
+                if loc and s_obj and z_obj and loc.bin
+                else loc.location_code if loc else (z_obj.zone_code if z_obj else "STORE")
+            ),
             "stock_before": float(mov.inventory_available_before),
             "stock_after": float(mov.inventory_available_after),
             "performed_by": mov.confirmed_by,
@@ -671,6 +686,21 @@ async def get_warehouse_dashboard_metrics(
     active_quar = [q for q in all_quar if (q.status or "").upper() in ("PENDING_REVIEW", "QUARANTINED")]
     total_quar_qty = sum(float(q.damaged_quantity) for q in active_quar)
 
+    # GRN quality inspection is the source of truth for inbound damage. Some
+    # legacy GRNs have damaged quantities on their lines but no corresponding
+    # quarantine_record, so derive the dashboard damage KPI from GRN lines.
+    grn_line_res = await uow.session.execute(select(GrnLineModel))
+    damaged_grn_lines = []
+    grn_damaged_qty = 0.0
+    for line in grn_line_res.scalars().all():
+        damaged_qty = max(
+            float(line.damaged_quantity or 0),
+            float(line.rejected_quantity or 0),
+        )
+        if damaged_qty > 0:
+            damaged_grn_lines.append(line)
+            grn_damaged_qty += damaged_qty
+
     # 6. Material Stock
     stock_res = await uow.session.execute(select(MaterialStockModel))
     all_stocks = stock_res.scalars().all()
@@ -803,6 +833,8 @@ async def get_warehouse_dashboard_metrics(
             "pending_material_request_count": pending_mr_count,
             "active_quarantine_count": len(active_quar),
             "active_quarantine_qty": total_quar_qty,
+            "grn_damaged_line_count": len(damaged_grn_lines),
+            "grn_damaged_qty": grn_damaged_qty,
             "quarantine_records": [
                 {
                     "id": str(q.id),

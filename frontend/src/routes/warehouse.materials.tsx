@@ -261,7 +261,7 @@ function WarehouseMaterials() {
     return () => clearTimeout(timer);
   }, [searchTerm]);
 
-  // Keyboard shortcut: Pressing '/' focuses the search bar; Alt+N opens Add Material
+  // Pressing '/' focuses the search bar.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
@@ -271,10 +271,6 @@ function WarehouseMaterials() {
       ) {
         e.preventDefault();
         searchInputRef.current?.focus();
-      }
-      if (e.altKey && (e.key === "n" || e.key === "N")) {
-        e.preventDefault();
-        openCreateModal();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -882,9 +878,6 @@ function WarehouseMaterials() {
             onClick={openCreateModal}
           >
             <Plus className="mr-1.5 size-4" /> Add Material
-            <kbd className="hidden md:inline-flex ml-2 items-center rounded bg-primary-foreground/20 px-1.5 py-0.5 font-mono text-[9px] font-medium text-primary-foreground">
-              Alt+N
-            </kbd>
           </Button>
         </div>
       }
@@ -1597,15 +1590,17 @@ function WarehouseMaterials() {
 
       {/* CREATE MATERIAL & MULTI-SPECIFICATION MODAL */}
       <Dialog open={isAddModalOpen} onOpenChange={setIsAddModalOpen}>
-        <DialogContent className="w-[95vw] max-w-4xl max-h-[90vh] overflow-y-auto overflow-x-hidden rounded-3xl p-6 shadow-2xl">
-          <DialogHeader className="border-b pb-4 pr-10">
+        <DialogContent className="flex max-h-[90vh] w-[95vw] max-w-5xl flex-col overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl [&>button]:text-white [&>button]:hover:bg-white/10">
+          <DialogHeader className="shrink-0 bg-gradient-to-r from-[#0B2A55] via-[#123C70] to-[#1769E0] px-6 py-5 pr-12 text-left text-white">
             <div className="flex items-center gap-2.5">
-              <div className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary border border-primary/20">
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white">
                 <Plus className="size-5" />
               </div>
               <div>
-                <DialogTitle className="text-xl font-bold">Add Material Master</DialogTitle>
-                <p className="text-xs text-muted-foreground">
+                <DialogTitle className="text-xl font-bold text-white">
+                  Add Material Master
+                </DialogTitle>
+                <p className="mt-1 text-sm leading-relaxed text-blue-100">
                   Define canonical Material Code with initial specifications for warehouse
                   operations
                 </p>
@@ -1613,7 +1608,11 @@ function WarehouseMaterials() {
             </div>
           </DialogHeader>
 
-          <form onSubmit={handleCreateSubmit} className="space-y-6 pt-3">
+          <form
+            id="create-material-master-form"
+            onSubmit={handleCreateSubmit}
+            className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5"
+          >
             {/* Step 1: Base Material Master Fields */}
             <div className="rounded-2xl bg-muted/20 border border-border/70 p-4 space-y-4">
               <div className="flex items-center gap-2">
@@ -1908,29 +1907,30 @@ function WarehouseMaterials() {
               </div>
             )}
 
-            <DialogFooter className="sticky bottom-0 z-10 -mx-6 -mb-6 border-t bg-background/95 px-6 py-4 backdrop-blur-md flex items-center justify-end gap-3">
-              <Button
-                type="button"
-                variant="ghost"
-                className="rounded-xl text-xs font-semibold"
-                onClick={() => setIsAddModalOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                className="rounded-xl shadow-glow bg-primary hover:bg-primary/90 px-6 font-bold text-xs"
-                disabled={!canSaveMaterial}
-              >
-                {submitting ? (
-                  <Loader2 className="mr-2 size-4 animate-spin" />
-                ) : (
-                  <Save className="mr-2 size-4" />
-                )}
-                Save Material Master
-              </Button>
-            </DialogFooter>
           </form>
+          <DialogFooter className="shrink-0 justify-end gap-3 border-t border-[#DCE6F3] bg-[#F4F7FC] px-6 py-4">
+            <Button
+              type="button"
+              variant="ghost"
+              className="rounded-xl text-xs font-semibold"
+              onClick={() => setIsAddModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="create-material-master-form"
+              className="rounded-xl shadow-glow bg-primary hover:bg-primary/90 px-6 font-bold text-xs"
+              disabled={!canSaveMaterial}
+            >
+              {submitting ? (
+                <Loader2 className="mr-2 size-4 animate-spin" />
+              ) : (
+                <Save className="mr-2 size-4" />
+              )}
+              Save Material Master
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -2322,17 +2322,17 @@ function WarehouseMaterials() {
 
       {/* EDIT MATERIAL MASTER MODAL */}
       <Dialog open={isEditModalOpen} onOpenChange={setIsEditModalOpen}>
-        <DialogContent className="w-[95vw] max-w-lg rounded-3xl p-6 shadow-2xl">
-          <DialogHeader className="border-b pb-3 pr-10">
+        <DialogContent className="w-[95vw] max-w-lg overflow-hidden rounded-2xl p-0 shadow-2xl [&>button]:text-white/80 [&>button:hover]:text-white">
+          <DialogHeader className="bg-gradient-to-r from-[#0B2A55] via-[#123C70] to-[#1769E0] p-5 pr-12 text-left text-white">
             <div className="flex items-center gap-2">
-              <div className="grid size-9 place-items-center rounded-xl bg-primary/10 text-primary border border-primary/20">
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white">
                 <Edit className="size-4" />
               </div>
-              <div>
-                <DialogTitle className="text-base font-bold">Edit Material Master</DialogTitle>
-                <p className="text-xs text-muted-foreground">
+              <div className="min-w-0">
+                <DialogTitle className="text-base font-bold text-white">Edit Material Master</DialogTitle>
+                <p className="text-xs text-blue-100">
                   Update details for material code{" "}
-                  <span className="font-mono font-bold text-foreground">
+                  <span className="font-mono font-bold text-white">
                     {editingMaterial?.material_code}
                   </span>
                 </p>
@@ -2340,7 +2340,7 @@ function WarehouseMaterials() {
             </div>
           </DialogHeader>
 
-          <form onSubmit={handleEditMaterialSubmit} className="space-y-4 pt-2">
+          <form onSubmit={handleEditMaterialSubmit} className="space-y-4 bg-background p-5 sm:p-6">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label className="text-xs font-bold">Material Code</Label>

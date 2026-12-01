@@ -21,6 +21,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { AppShell } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -255,73 +256,15 @@ function MasterData() {
           </div>
         </div>
 
-        {/* 3. 4 KPI Stat Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1: Pending Requests */}
-          <Link
-            to="/procurement/material-requests"
-            search={{ status: "manager-approval" }}
-            className="block"
-          >
-            <div className="flex items-center gap-4 p-4 lg:p-5 rounded-2xl bg-white border border-[#DCE6F3] shadow-xs hover:border-[#F5A623] hover:shadow-md transition-all group cursor-pointer">
-              <div className="size-11 sm:size-12 rounded-2xl bg-[#FEF3C7] text-[#D97706] flex items-center justify-center shrink-0 shadow-2xs">
-                <ClipboardList className="size-6" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-2xl sm:text-3xl font-extrabold text-[#101D3A] leading-none tabular-nums">
-                  {loading ? "…" : pendingRequests}
-                </p>
-                <p className="text-xs font-semibold text-[#526580] mt-1 truncate">Pending Requests</p>
-                <span className="text-[11px] font-bold text-[#D97706] group-hover:underline inline-flex items-center gap-0.5 mt-0.5">
-                  View Requests <ArrowRight className="size-3" />
-                </span>
-              </div>
-            </div>
+        {/* Procurement overview KPIs */}
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <Link to="/procurement/material-requests" search={{ status: "manager-approval" }}>
+            <StatCard icon={ClipboardList} label="Pending Requests" value={loading ? "..." : String(pendingRequests)} delta="View requests awaiting approval" tone="warning" />
           </Link>
-
-          {/* Card 2: Total Suppliers */}
-          <div className="flex items-center gap-4 p-4 lg:p-5 rounded-2xl bg-white border border-[#DCE6F3] shadow-xs hover:border-[#0866FF]/40 transition-all">
-            <div className="size-11 sm:size-12 rounded-2xl bg-[#EBF3FF] text-[#0866FF] flex items-center justify-center shrink-0 shadow-2xs">
-              <Building2 className="size-6" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-2xl sm:text-3xl font-extrabold text-[#101D3A] leading-none tabular-nums">
-                {loading ? "…" : suppliers.length}
-              </p>
-              <p className="text-xs font-semibold text-[#526580] mt-1 truncate">Total Suppliers</p>
-              <span className="text-[11px] font-medium text-[#8FA3BF] block mt-0.5">Vendor master records</span>
-            </div>
-          </div>
-
-          {/* Card 3: Active Suppliers */}
-          <div className="flex items-center gap-4 p-4 lg:p-5 rounded-2xl bg-white border border-[#DCE6F3] shadow-xs hover:border-[#16C784]/40 transition-all">
-            <div className="size-11 sm:size-12 rounded-2xl bg-[#DCFCE7] text-[#16A34A] flex items-center justify-center shrink-0 shadow-2xs">
-              <ShieldCheck className="size-6" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-2xl sm:text-3xl font-extrabold text-[#101D3A] leading-none tabular-nums">
-                {loading ? "…" : activeSupplierCount}
-              </p>
-              <p className="text-xs font-semibold text-[#526580] mt-1 truncate">Active Suppliers</p>
-              <span className="text-[11px] font-medium text-[#16A34A] block mt-0.5">Available for sourcing</span>
-            </div>
-          </div>
-
-          {/* Card 4: Blocked Suppliers */}
-          <div className="flex items-center gap-4 p-4 lg:p-5 rounded-2xl bg-white border border-[#DCE6F3] shadow-xs hover:border-[#E5484D]/40 transition-all">
-            <div className="size-11 sm:size-12 rounded-2xl bg-[#FEE2E2] text-[#DC2626] flex items-center justify-center shrink-0 shadow-2xs">
-              <ShieldAlert className="size-6" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-2xl sm:text-3xl font-extrabold text-[#101D3A] leading-none tabular-nums">
-                {loading ? "…" : blockedSupplierCount}
-              </p>
-              <p className="text-xs font-semibold text-[#526580] mt-1 truncate">Blocked Suppliers</p>
-              <span className="text-[11px] font-medium text-[#E5484D] block mt-0.5">Excluded from procurement</span>
-            </div>
-          </div>
+          <StatCard icon={Building2} label="Total Suppliers" value={loading ? "..." : String(suppliers.length)} delta="Vendor master records" tone="primary" />
+          <StatCard icon={ShieldCheck} label="Active Suppliers" value={loading ? "..." : String(activeSupplierCount)} delta="Available for sourcing" tone="success" />
+          <StatCard icon={ShieldAlert} label="Blocked Suppliers" value={loading ? "..." : String(blockedSupplierCount)} delta="Excluded from procurement" tone="danger" />
         </div>
-
         {/* 4. Action Required Section (Only displayed when tasks exist; no zero-count urgent alerts) */}
         {hasActionRequired && (
           <div className="rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs">

@@ -10,8 +10,10 @@ from contextlib import asynccontextmanager
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.config.settings import get_settings
+from app.database.session import engine
 from app.kafka.producer import start_producer, stop_producer
 from app.logging.logger import configure_logging, get_logger
 from app.middleware.error_handler import register_exception_handlers
@@ -67,8 +69,6 @@ async def lifespan(app: FastAPI):
             raise _StartupSchemaTaskDisabled
 
         from app.database.base import Base
-        from app.database.session import engine
-
         # Import every model module so its tables are registered in metadata.
         from app.events import outbox_model  # noqa: F401
         from app.modules.gate.infrastructure.persistence import models as gate_models  # noqa: F401
@@ -89,6 +89,268 @@ async def lifespan(app: FastAPI):
         logger.exception("Failed to initialize ORM database schema: %s", exc)
         raise
 
+    # Preserve older warehouse issue history while supporting current store IDs.
+    from app.modules.dispatch.infrastructure.persistence.schema import ensure_dispatch_gate_defaults
+    async with engine.begin() as connection:
+        await ensure_dispatch_gate_defaults(connection)
+
+    from app.modules.storage.infrastructure.persistence.issue_schema import ensure_issue_store_schema, ensure_requisition_store_schema
+    async with engine.begin() as connection:
+        await ensure_issue_store_schema(connection)
+        await ensure_requisition_store_schema(connection)
+
+    # Finished-goods request creation validates against this managed UOM list.
+    # Local databases may have an older Alembic revision marker and run with
+    # ORM auto-creation disabled, so keep this small additive schema repair
+    # available independently of the optional legacy-schema repair setting.
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("""
+                CREATE TABLE IF NOT EXISTS finished_goods_uom_option (
+                    id UUID PRIMARY KEY,
+                    code VARCHAR(32) NOT NULL,
+                    normalized_code VARCHAR(32) NOT NULL,
+                    created_by VARCHAR(128) NOT NULL,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CONSTRAINT uq_finished_goods_uom_normalized_code UNIQUE (normalized_code)
+                )
+            """))
+            await connection.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_finished_goods_uom_option_normalized_code "
+                "ON finished_goods_uom_option (normalized_code)"
+            ))
+            await connection.execute(text("""
+                INSERT INTO finished_goods_uom_option
+                    (id, code, normalized_code, created_by, created_at)
+                SELECT gen_random_uuid(), defaults.code, defaults.code, 'SYSTEM', CURRENT_TIMESTAMP
+                FROM (VALUES ('PCS'), ('KG'), ('MTR'), ('LTR'), ('BOX'), ('SET'), ('TON'), ('PACK'))
+                    AS defaults(code)
+                ON CONFLICT (normalized_code) DO NOTHING
+            """))
+        logger.info("Ensured managed finished-goods UOM options exist")
+    except Exception as exc:
+        logger.exception("Unable to ensure finished-goods UOM schema: %s", exc)
+        raise
+
+    # Store-manager ORM fields were introduced by later migrations. Some local
+    # databases have the table but are missing those migrations, so ensure the
+    # mapped columns exist before any store-manager endpoint can query the row.
+    try:
+        store_manager_columns = [
+            ("role", "VARCHAR(64) NOT NULL DEFAULT 'Store Manager'"),
+            ("applications", "JSON NOT NULL DEFAULT '[\"WMS\"]'::json"),
+            ("shift_name", "VARCHAR(64) DEFAULT 'GENERAL'"),
+            ("assembly_unit_code", "VARCHAR(64)"),
+            ("page_permissions", "JSON NOT NULL DEFAULT '{}'::json"),
+            ("account_source", "VARCHAR(32) NOT NULL DEFAULT 'WAREHOUSE'"),
+            ("auth_token_hash", "VARCHAR(128)"),
+            ("last_login", "TIMESTAMP WITH TIME ZONE"),
+        ]
+        async with engine.begin() as connection:
+            for column_name, column_type in store_manager_columns:
+                await connection.execute(
+                    text(
+                        "ALTER TABLE IF EXISTS store_manager_user "
+                        f"ADD COLUMN IF NOT EXISTS {column_name} {column_type}"
+                    )
+                )
+            await connection.execute(text("""
+                CREATE TABLE IF NOT EXISTS admin_audit_log (
+                    id UUID PRIMARY KEY,
+                    actor VARCHAR(128) NOT NULL,
+                    action VARCHAR(64) NOT NULL,
+                    target_type VARCHAR(64) NOT NULL,
+                    target_id VARCHAR(128),
+                    target_name VARCHAR(128),
+                    details JSON NOT NULL DEFAULT '{}'::json,
+                    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """))
+            await connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_admin_audit_log_actor ON admin_audit_log (actor)"
+            ))
+            await connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_admin_audit_log_action ON admin_audit_log (action)"
+            ))
+            await connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_admin_audit_log_created_at ON admin_audit_log (created_at)"
+            ))
+            # GRN posting uses ON CONFLICT for idempotent receipt and batch
+            # putaway writes. Older local schemas created by the compatibility
+            # bootstrap did not include the matching unique constraints.
+            await connection.execute(text(
+                "ALTER TABLE IF EXISTS putaway_task "
+                "ADD COLUMN IF NOT EXISTS batch_number VARCHAR(128)"
+            ))
+            await connection.execute(text("""
+                DO $$
+                BEGIN
+                    IF to_regclass('public.inventory_receipt_posting') IS NOT NULL THEN
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_inventory_posting_grn_item
+                        ON inventory_receipt_posting (grn_id, item_code);
+                    END IF;
+                    IF to_regclass('public.putaway_task') IS NOT NULL THEN
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_putaway_task_grn_item_batch
+                        ON putaway_task (grn_id, item_code, batch_number);
+                    END IF;
+                END $$;
+            """))
+            # Older storage_location tables may still point zone_id/bin_id at
+            # the legacy warehouse_zone/warehouse_bin tables. Keep existing
+            # legacy rows, but enforce current store hierarchy IDs for new
+            # assignments using NOT VALID foreign keys.
+            await connection.execute(text("""
+                DO $$
+                DECLARE
+                    constraint_def TEXT;
+                BEGIN
+                    IF to_regclass('public.storage_location') IS NOT NULL THEN
+                        SELECT pg_get_constraintdef(oid) INTO constraint_def
+                        FROM pg_constraint
+                        WHERE conrelid = 'public.storage_location'::regclass
+                          AND conname = 'storage_location_store_id_fkey';
+                        IF constraint_def IS NOT NULL
+                           AND constraint_def NOT LIKE 'FOREIGN KEY (store_id) REFERENCES store(id)%' THEN
+                            IF constraint_def LIKE 'FOREIGN KEY (warehouse_ref_id)%'
+                               AND NOT EXISTS (
+                                   SELECT 1 FROM pg_constraint
+                                   WHERE conrelid = 'public.storage_location'::regclass
+                                     AND conname = 'storage_location_warehouse_ref_id_fkey'
+                               ) THEN
+                                ALTER TABLE storage_location RENAME CONSTRAINT
+                                    storage_location_store_id_fkey TO storage_location_warehouse_ref_id_fkey;
+                            ELSE
+                                ALTER TABLE storage_location DROP CONSTRAINT storage_location_store_id_fkey;
+                            END IF;
+                        END IF;
+
+                        SELECT pg_get_constraintdef(oid) INTO constraint_def
+                        FROM pg_constraint
+                        WHERE conrelid = 'public.storage_location'::regclass
+                          AND conname = 'storage_location_zone_id_fkey';
+                        IF constraint_def IS NOT NULL
+                           AND constraint_def NOT LIKE 'FOREIGN KEY (zone_id) REFERENCES store_zone(id)%' THEN
+                            ALTER TABLE storage_location DROP CONSTRAINT storage_location_zone_id_fkey;
+                        END IF;
+
+                        SELECT pg_get_constraintdef(oid) INTO constraint_def
+                        FROM pg_constraint
+                        WHERE conrelid = 'public.storage_location'::regclass
+                          AND conname = 'storage_location_bin_id_fkey';
+                        IF constraint_def IS NOT NULL
+                           AND constraint_def NOT LIKE 'FOREIGN KEY (bin_id) REFERENCES store_bin(id)%' THEN
+                            ALTER TABLE storage_location DROP CONSTRAINT storage_location_bin_id_fkey;
+                        END IF;
+
+                        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.storage_location'::regclass AND conname = 'storage_location_store_id_fkey') THEN
+                            ALTER TABLE storage_location ADD CONSTRAINT storage_location_store_id_fkey
+                                FOREIGN KEY (store_id) REFERENCES store(id) ON DELETE SET NULL NOT VALID;
+                        END IF;
+                        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.storage_location'::regclass AND conname = 'storage_location_zone_id_fkey') THEN
+                            ALTER TABLE storage_location ADD CONSTRAINT storage_location_zone_id_fkey
+                                FOREIGN KEY (zone_id) REFERENCES store_zone(id) ON DELETE SET NULL NOT VALID;
+                        END IF;
+                        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.storage_location'::regclass AND conname = 'storage_location_bin_id_fkey') THEN
+                            ALTER TABLE storage_location ADD CONSTRAINT storage_location_bin_id_fkey
+                                FOREIGN KEY (bin_id) REFERENCES store_bin(id) ON DELETE SET NULL NOT VALID;
+                        END IF;
+                    END IF;
+                END $$;
+            """))
+            # The legacy inventory movement table used warehouse_bin IDs and
+            # warehouse_ref_id, while current putaway writes store_bin/store
+            # identifiers. Preserve old rows but validate new references.
+            await connection.execute(text(
+                "ALTER TABLE IF EXISTS inventory_movement_history "
+                "ADD COLUMN IF NOT EXISTS store_id UUID, "
+                "ADD COLUMN IF NOT EXISTS store_code VARCHAR(64)"
+            ))
+            # Remove an obsolete trigger left by the abandoned store_rack
+            # schema. Current rack capacity is tracked on store_bin and is
+            # updated explicitly by the putaway handler.
+            await connection.execute(text("""
+                DO $$
+                BEGIN
+                    IF to_regclass('public.inventory_location_balance') IS NOT NULL THEN
+                        DROP TRIGGER IF EXISTS rack_balance_change ON inventory_location_balance;
+                    END IF;
+                END $$;
+            """))
+            await connection.execute(text("""
+                DO $$
+                DECLARE
+                    constraint_def TEXT;
+                BEGIN
+                    IF to_regclass('public.inventory_movement_history') IS NOT NULL THEN
+                        SELECT pg_get_constraintdef(oid) INTO constraint_def
+                        FROM pg_constraint
+                        WHERE conrelid = 'public.inventory_movement_history'::regclass
+                          AND conname = 'fk_inventory_movement_history_store_id_store';
+                        IF constraint_def LIKE 'FOREIGN KEY (warehouse_ref_id)%'
+                           AND NOT EXISTS (
+                               SELECT 1 FROM pg_constraint
+                               WHERE conrelid = 'public.inventory_movement_history'::regclass
+                                 AND conname = 'fk_inventory_movement_history_warehouse_ref_id_warehouse_configuration'
+                           ) THEN
+                            ALTER TABLE inventory_movement_history RENAME CONSTRAINT
+                                fk_inventory_movement_history_store_id_store TO
+                                fk_inventory_movement_history_warehouse_ref_id_warehouse_configuration;
+                        END IF;
+
+                        SELECT pg_get_constraintdef(oid) INTO constraint_def
+                        FROM pg_constraint
+                        WHERE conrelid = 'public.inventory_movement_history'::regclass
+                          AND conname = 'fk_inventory_movement_history_from_bin_id_store_bin';
+                        IF constraint_def IS NOT NULL
+                           AND constraint_def NOT LIKE 'FOREIGN KEY (from_bin_id) REFERENCES store_bin(id)%' THEN
+                            ALTER TABLE inventory_movement_history DROP CONSTRAINT
+                                fk_inventory_movement_history_from_bin_id_store_bin;
+                        END IF;
+
+                        SELECT pg_get_constraintdef(oid) INTO constraint_def
+                        FROM pg_constraint
+                        WHERE conrelid = 'public.inventory_movement_history'::regclass
+                          AND conname = 'fk_inventory_movement_history_to_bin_id_store_bin';
+                        IF constraint_def IS NOT NULL
+                           AND constraint_def NOT LIKE 'FOREIGN KEY (to_bin_id) REFERENCES store_bin(id)%' THEN
+                            ALTER TABLE inventory_movement_history DROP CONSTRAINT
+                                fk_inventory_movement_history_to_bin_id_store_bin;
+                        END IF;
+
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_constraint
+                            WHERE conrelid = 'public.inventory_movement_history'::regclass
+                              AND pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (from_bin_id) REFERENCES store_bin(id)%'
+                        ) THEN
+                            ALTER TABLE inventory_movement_history ADD CONSTRAINT
+                                fk_inventory_movement_history_from_bin_id_store_bin
+                                FOREIGN KEY (from_bin_id) REFERENCES store_bin(id) ON DELETE SET NULL NOT VALID;
+                        END IF;
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_constraint
+                            WHERE conrelid = 'public.inventory_movement_history'::regclass
+                              AND pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (to_bin_id) REFERENCES store_bin(id)%'
+                        ) THEN
+                            ALTER TABLE inventory_movement_history ADD CONSTRAINT
+                                fk_inventory_movement_history_to_bin_id_store_bin
+                                FOREIGN KEY (to_bin_id) REFERENCES store_bin(id) ON DELETE SET NULL NOT VALID;
+                        END IF;
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_constraint
+                            WHERE conrelid = 'public.inventory_movement_history'::regclass
+                              AND pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (store_id) REFERENCES store(id)%'
+                        ) THEN
+                            ALTER TABLE inventory_movement_history ADD CONSTRAINT
+                                fk_inventory_movement_history_store_id_store
+                                FOREIGN KEY (store_id) REFERENCES store(id) ON DELETE SET NULL NOT VALID;
+                        END IF;
+                    END IF;
+                END $$;
+            """))
+    except Exception as exc:
+        logger.exception("Unable to ensure store-manager compatibility schema: %s", exc)
+        raise
+
     # --- Development schema compatibility guard ---
     #
     # Older local databases can predate some of the fields now mapped by the
@@ -99,7 +361,6 @@ async def lifespan(app: FastAPI):
         if not settings.database_legacy_schema_repair:
             raise _StartupSchemaTaskDisabled
 
-        from sqlalchemy import text
         from app.database.session import session_scope
 
         # Helper to run DDL in its own transaction
@@ -405,6 +666,10 @@ async def lifespan(app: FastAPI):
         for col in [
             ("role", "VARCHAR(64) NOT NULL DEFAULT 'Store Manager'"),
             ("applications", "JSONB NOT NULL DEFAULT '[\"WMS\"]'::jsonb"),
+            ("shift_name", "VARCHAR(64) DEFAULT 'GENERAL'"),
+            ("assembly_unit_code", "VARCHAR(64)"),
+            ("page_permissions", "JSONB NOT NULL DEFAULT '{}'::jsonb"),
+            ("account_source", "VARCHAR(32) NOT NULL DEFAULT 'WAREHOUSE'"),
             ("auth_token_hash", "VARCHAR(128)"),
             ("last_login", "TIMESTAMP WITH TIME ZONE"),
         ]:
@@ -412,6 +677,18 @@ async def lifespan(app: FastAPI):
                 await run_ddl(f"ALTER TABLE store_manager_user ADD COLUMN IF NOT EXISTS {col[0]} {col[1]}")
             except Exception as exc:
                 logger.warning("Unable to ensure store_manager_user.%s: %s", col[0], exc)
+
+        for index_name, column_name in [
+            ("ix_store_manager_user_assembly_unit_code", "assembly_unit_code"),
+            ("ix_store_manager_user_account_source", "account_source"),
+        ]:
+            try:
+                await run_ddl(
+                    f"CREATE INDEX IF NOT EXISTS {index_name} "
+                    f"ON store_manager_user ({column_name})"
+                )
+            except Exception as exc:
+                logger.warning("Unable to ensure %s: %s", index_name, exc)
 
         try:
             await run_ddl("ALTER TABLE store ADD COLUMN IF NOT EXISTS store_type VARCHAR(64)")

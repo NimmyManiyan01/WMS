@@ -10,6 +10,7 @@ import uuid
 import hashlib
 import secrets
 import html
+import re
 import time
 from io import BytesIO
 from datetime import date, datetime, timezone
@@ -1981,6 +1982,7 @@ async def _notify_suppliers_rfq(rfq_id: str):
     failed = 0
     total = 0
     deliveries = []
+    delivery_errors = []
     async with session_scope() as session:
         clause = RfqModel.rfq_number == str(rfq_id)
         try:
@@ -2149,12 +2151,22 @@ async def _notify_suppliers_rfq(rfq_id: str):
             email = delivery[0]
             if isinstance(result, Exception) or result is not True:
                 logger.error(f"Failed to send RFQ notification to {email}: {result}")
+                # Return safe, actionable reasons rather than raw provider errors.
+                failure = str(result)
+                if "535" in failure or "Authentication failed" in failure:
+                    delivery_errors.append("Gmail rejected the sender login (535). Update the App Password for the configured sender account and restart the business service.")
+                elif "Connection unexpectedly closed" in failure:
+                    delivery_errors.append("The mail server closed the SMTP connection. Check the business-service SMTP log for the failed connection stage.")
+                elif result is False:
+                    delivery_errors.append("Email credentials are missing or contain placeholder values in the business-service configuration.")
+                else:
+                    delivery_errors.append("Supplier email could not be sent. Check the business-service SMTP log.")
                 failed += 1
             else:
                 logger.info(f"Successfully sent RFQ notification to {email}")
                 sent += 1
 
-    return {"total": total, "sent": sent, "failed": failed}
+    return {"total": total, "sent": sent, "failed": failed, "errors": list(dict.fromkeys(delivery_errors))}
 
 
 async def _send_email_logged(to_email: str, subject: str, body: str, html_body: str, context: str) -> None:
@@ -4724,17 +4736,22 @@ async def list_arrival_notifications(uow: UnitOfWork = Depends(get_uow)):
 
 
 def _canonical_notification_role(role: str) -> str:
-    normalized = str(role or "").strip().upper()
+    normalized = re.sub(r"[^A-Z0-9]+", "_", str(role or "").strip().upper()).strip("_")
     aliases = {
         "DISPATCH_MANAGER": "DISPATCH",
         "DISPATCH_OFFICER": "DISPATCH",
         "DISPATCH_OPERATOR": "DISPATCH",
+        "PROCUREMENT_MANAGER": "PROCUREMENT",
+        "PROCUREMENT_OFFICER": "PROCUREMENT",
         "GRN_MANAGER": "GRN",
+        "GRN_OPERATIONS_MANAGER": "GRN",
+        "GRN_OPERATIONS": "GRN",
         "RECEIVING": "GRN",
         "OPERATIONS": "GRN",
         "OPERATIONS_MANAGER": "GRN",
         "ASSEMBLY_MANAGER": "ASSEMBLY",
         "GATE_OPERATOR": "GATE_SECURITY",
+        "WAREHOUSE_MANAGER": "WAREHOUSE",
     }
     return aliases.get(normalized, normalized)
 
@@ -4764,8 +4781,28 @@ async def list_notifications(
     )
     res = await uow.session.execute(stmt)
     notifications = res.scalars().all()
-    return [
-        NotificationResponse(
+    responses = []
+    for n in notifications:
+        extra = {name: getattr(n, name, None) for name in NotificationResponse.model_fields
+                 if name not in {"id", "user_role", "title", "message", "link", "is_read", "created_at"}}
+        # Older dock notifications only stored the gate pass in their link.
+        # Enrich the response from that exact arrival without rewriting history.
+        if n.title == "Dock Allocated — Ready for GRN" and (not extra["po_number"] or not extra["asn_number"]):
+            from urllib.parse import parse_qs, urlsplit
+            gate_pass = parse_qs(urlsplit(n.link or "").query).get("gatePassId", [None])[0]
+            if gate_pass:
+                arrival = (await uow.session.execute(select(GateEntryModel).where(GateEntryModel.gate_entry_number == gate_pass))).scalars().first()
+                if arrival:
+                    extra["po_number"] = extra["po_number"] or arrival.po_number
+                    extra["gate_pass_number"] = gate_pass
+                    extra["vehicle_number"] = arrival.vehicle_number
+                    extra["supplier_name"] = extra["supplier_name"] or arrival.ocr_supplier_name
+                    if arrival.asn_id:
+                        asn = await uow.session.get(AsnModel, arrival.asn_id)
+                        if asn:
+                            extra["asn_number"] = extra["asn_number"] or asn.asn_number
+                            extra["po_number"] = extra["po_number"] or asn.po_number
+        responses.append(NotificationResponse(
             id=str(n.id),
             user_role=n.user_role,
             title=n.title,
@@ -4773,9 +4810,9 @@ async def list_notifications(
             link=n.link,
             is_read=n.is_read,
             created_at=n.created_at,
-        )
-        for n in notifications
-    ]
+            **extra,
+        ))
+    return responses
 
 
 
@@ -5037,6 +5074,36 @@ async def dev_login(
             detail="Development login is disabled outside local/test/development environments.",
         )
 
+    # Configured local accounts do not depend on the store-user database.
+    # Check them before querying it so the standard development login remains
+    # available when the local database is stopped or its schema is incomplete.
+    normalized_username = request.username.strip().lower()
+    configured_accounts = [
+        (settings.admin_username, settings.admin_password, "mock-jwt-admin-token", "ADMIN"),
+        (settings.procurement_username, settings.procurement_password, "mock-jwt-procurement-token", "PROCUREMENT"),
+        (settings.finance_username, settings.finance_password, "mock-jwt-finance-token", "FINANCE"),
+        (settings.warehouse_username, settings.warehouse_password, "mock-jwt-warehouse-token", "WAREHOUSE"),
+        (settings.approval_manager_username, settings.approval_manager_password, "mock-jwt-approval-manager-token", "MANAGER"),
+        (settings.gate_security_username, settings.gate_security_password, "mock-jwt-gate-entry-token", "GATE_SECURITY"),
+        (settings.gate_entry_username, settings.gate_entry_password, "mock-jwt-gate-entry-token", "GATE_SECURITY"),
+        (settings.assembly_manager_username, settings.assembly_manager_password, "mock-jwt-assembly-manager-token", "ASSEMBLY_MANAGER"),
+        (settings.supplier_username, settings.supplier_password, "mock-jwt-supplier-token", "SUPPLIER"),
+        (settings.grn_username, settings.grn_password, "mock-jwt-grn-token", "GRN"),
+        (settings.dispatch_username, settings.dispatch_password, "mock-jwt-dispatch-token", "DISPATCH"),
+    ]
+    for username, password, token, role in configured_accounts:
+        if normalized_username == username.strip().lower():
+            if request.password != password:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid username or password",
+                )
+            # This path is intentionally independent of the store-user DB.
+            # Avoid the UnitOfWork's normal success commit, which can otherwise
+            # acquire a database connection during dependency cleanup.
+            uow.commit_on_exit = False
+            return {"token": token, "username": username, "roles": [role]}
+
     account_result = await uow.session.execute(
         select(StoreManagerUserModel)
         .options(selectinload(StoreManagerUserModel.store))
@@ -5091,7 +5158,6 @@ async def dev_login(
             "applications": account.applications or [],
         }
 
-    normalized_username = request.username.strip().lower()
     if normalized_username == settings.admin_username.lower() and request.password == settings.admin_password:
         return {
             "token": "mock-jwt-admin-token",
@@ -5969,6 +6035,45 @@ async def get_finished_goods_request(
     if not req:
         raise HTTPException(status_code=404, detail="Finished Goods Request not found")
 
+    return await _serialize_finished_goods_request(req, uow)
+
+
+@router.post("/finished-goods-requests/{request_id}/ready-to-dispatch")
+async def mark_finished_goods_ready_to_dispatch(
+    request_id: str,
+    user: CurrentUser = Depends(verify_procurement_role),
+    uow: UnitOfWork = Depends(get_uow),
+):
+    """Procurement releases quality-approved assembly output to Dispatch."""
+    try:
+        request_uuid = uuid.UUID(request_id)
+        req = await uow.session.get(FinishedGoodsRequestModel, request_uuid)
+    except ValueError:
+        req = await uow.session.scalar(
+            select(FinishedGoodsRequestModel).where(FinishedGoodsRequestModel.request_number == request_id)
+        )
+    if not req:
+        raise HTTPException(status_code=404, detail="Finished Goods Request not found")
+    if req.status == "READY_FOR_DISPATCH":
+        return await _serialize_finished_goods_request(req, uow)
+    if req.status not in {"ASSEMBLY_COMPLETED", "COMPLETED"}:
+        raise HTTPException(status_code=409, detail="Only assembly-completed goods can be released for dispatch")
+
+    now = datetime.now()
+    req.status = "READY_FOR_DISPATCH"
+    req.updated_at = now
+    message = f"{req.request_number}: {req.quantity:g} {req.uom or 'PCS'} of {req.finished_goods_name} is ready for dispatch."
+    for role in ("DISPATCH", "WAREHOUSE"):
+        uow.session.add(NotificationModel(
+            id=uuid.uuid4(),
+            user_role=role,
+            title="Finished goods ready for dispatch",
+            message=message,
+            link=f"/dispatch?request={req.id}",
+            is_read=False,
+            created_at=now,
+        ))
+    await uow.commit()
     return await _serialize_finished_goods_request(req, uow)
 
 

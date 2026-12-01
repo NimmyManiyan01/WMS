@@ -1947,11 +1947,17 @@ export const api = {
   },
 
   async getFinishedGoodsRequests(): Promise<any[]> {
-    return request<any[]>(`${BUSINESS_API_URL}/api/v1/procurement/finished-goods-requests`);
+    return request<any[]>(`${BUSINESS_API_URL}/api/v1/procurement/finished-goods-requests`, { cache: "no-store" });
   },
 
   async getFinishedGoodsRequest(id: string): Promise<any> {
     return request<any>(`${BUSINESS_API_URL}/api/v1/procurement/finished-goods-requests/${encodeURIComponent(id)}`);
+  },
+
+  async markFinishedGoodsReadyForDispatch(id: string): Promise<any> {
+    return request<any>(`${BUSINESS_API_URL}/api/v1/procurement/finished-goods-requests/${encodeURIComponent(id)}/ready-to-dispatch`, {
+      method: "POST",
+    });
   },
 
   async createFinishedGoodsRequest(data: {
@@ -2187,6 +2193,7 @@ export const api = {
   },
   async createStore(data: {
     store_name: string;
+    store_type?: string;
     description?: string;
     warehouse_id?: string;
     store_manager_id?: string;
@@ -2288,6 +2295,11 @@ export const api = {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
+    });
+  },
+  async deleteZone(zoneId: string): Promise<any> {
+    return request<any>(`${BUSINESS_API_URL}/api/v1/zones/${encodeURIComponent(zoneId)}`, {
+      method: "DELETE",
     });
   },
   async createStoreManager(data: {
@@ -2410,6 +2422,11 @@ export const api = {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
+    });
+  },
+  async deleteBin(binId: string): Promise<any> {
+    return request<any>(`${BUSINESS_API_URL}/api/v1/bins/${encodeURIComponent(binId)}`, {
+      method: "DELETE",
     });
   },
   async getBinQR(binId: string): Promise<any> {
@@ -2714,12 +2731,31 @@ export const api = {
       body: JSON.stringify({ lines }),
     });
   },
-  async uploadDamageEvidence(grnLineId: string, formData: FormData): Promise<any> {
+  async uploadDamageEvidence(
+    grnLineId: string,
+    formData: FormData,
+    context?: { grnId?: string; itemCode?: string },
+  ): Promise<any> {
     const token = getAuthToken();
     const headers: Record<string, string> = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
+    let resolvedLineId = grnLineId;
+    if (context?.grnId && context.itemCode) {
+      const detail = await request<any>(
+        `${BUSINESS_API_URL}/api/receiving/grn/${encodeURIComponent(context.grnId)}`,
+      );
+      const matchingLine = (Array.isArray(detail?.lines) ? detail.lines : []).find(
+        (line: any) => (line.item_code || line.itemCode) === context.itemCode,
+      );
+      const currentLineId = matchingLine?.grn_line_id || matchingLine?.grnLineId || matchingLine?.id;
+      if (currentLineId) resolvedLineId = String(currentLineId);
+    }
+    const query = new URLSearchParams();
+    if (context?.grnId) query.set("grn_id", context.grnId);
+    if (context?.itemCode) query.set("item_code", context.itemCode);
+    const queryString = query.toString();
     const res = await fetch(
-      `${BUSINESS_API_URL}/api/receiving/grn/lines/${grnLineId}/damage-evidence`,
+      `${BUSINESS_API_URL}/api/receiving/grn/lines/${encodeURIComponent(resolvedLineId)}/damage-evidence${queryString ? `?${queryString}` : ""}`,
       {
         method: "POST",
         headers,
@@ -2739,8 +2775,16 @@ export const api = {
       body: JSON.stringify({ lines }),
     });
   },
-  async createGrnBatches(grnLineId: string, batches: { batch_quantity: number }[]): Promise<any[]> {
-    return request<any[]>(`${BUSINESS_API_URL}/api/receiving/grn/lines/${grnLineId}/batches`, {
+  async createGrnBatches(
+    grnLineId: string,
+    batches: { batch_quantity: number }[],
+    context?: { grnId?: string; itemCode?: string },
+  ): Promise<any[]> {
+    const query = new URLSearchParams();
+    if (context?.grnId) query.set("grn_id", context.grnId);
+    if (context?.itemCode) query.set("item_code", context.itemCode);
+    const queryString = query.toString();
+    return request<any[]>(`${BUSINESS_API_URL}/api/receiving/grn/lines/${encodeURIComponent(grnLineId)}/batches${queryString ? `?${queryString}` : ""}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(batches),
@@ -2749,9 +2793,14 @@ export const api = {
   async createGrnDamageBatches(
     grnLineId: string,
     batches: { batch_quantity: number }[],
+    context?: { grnId?: string; itemCode?: string },
   ): Promise<any[]> {
+    const query = new URLSearchParams();
+    if (context?.grnId) query.set("grn_id", context.grnId);
+    if (context?.itemCode) query.set("item_code", context.itemCode);
+    const queryString = query.toString();
     return request<any[]>(
-      `${BUSINESS_API_URL}/api/receiving/grn/lines/${encodeURIComponent(grnLineId)}/damage-batches`,
+      `${BUSINESS_API_URL}/api/receiving/grn/lines/${encodeURIComponent(grnLineId)}/damage-batches${queryString ? `?${queryString}` : ""}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2894,6 +2943,12 @@ export const api = {
   async createDispatch(data: any): Promise<any> {
     return request<any>(`${BUSINESS_API_URL}/api/dispatches`, {
       method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  async updateDispatchDetails(id: string, data: any): Promise<any> {
+    return request<any>(`${BUSINESS_API_URL}/api/dispatches/${encodeURIComponent(id)}`, {
+      method: "PATCH",
       body: JSON.stringify(data),
     });
   },

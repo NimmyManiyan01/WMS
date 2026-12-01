@@ -510,6 +510,7 @@ function CompactQrInput({
   disabled = false,
   showInfo = false,
   onViewQr,
+  shortBinValue = false,
 }: {
   label: string;
   placeholder: string;
@@ -519,7 +520,92 @@ function CompactQrInput({
   disabled?: boolean;
   showInfo?: boolean;
   onViewQr?: () => void;
+  shortBinValue?: boolean;
 }) {
+  let displayValue = value;
+  if (shortBinValue && value.trim().startsWith("{")) {
+    try {
+      const payload = JSON.parse(value);
+      if (typeof payload.bin_code === "string" && payload.bin_code.trim()) {
+        displayValue = payload.bin_code.trim();
+      }
+    } catch {
+      // Keep incomplete or manually entered QR data editable.
+    }
+  }
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const onScanRef = useRef(onScan);
+  const onValueChangeRef = useRef(onValueChange);
+  onScanRef.current = onScan;
+  onValueChangeRef.current = onValueChange;
+
+  const openCamera = async () => {
+    setCameraError(null);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Live camera access is unavailable. Use Upload QR Image instead.");
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      setCameraStream(stream);
+    } catch (error) {
+      setCameraError(error instanceof Error ? error.message : "Unable to access the camera.");
+    }
+  };
+
+  useEffect(() => {
+    if (!cameraStream) return;
+    const video = cameraVideoRef.current;
+    const canvas = cameraCanvasRef.current;
+    if (!video || !canvas) return;
+
+    let animationFrame = 0;
+    let stopped = false;
+    video.srcObject = cameraStream;
+
+    const scanFrame = () => {
+      if (stopped) return;
+      if (video.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA && video.videoWidth > 0) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (context) {
+          context.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const image = context.getImageData(0, 0, canvas.width, canvas.height);
+          const result = jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" });
+          if (result?.data.trim()) {
+            const code = result.data.trim();
+            setCameraStream(null);
+            setCameraError(null);
+            onValueChangeRef.current(code);
+            onScanRef.current(code);
+            return;
+          }
+        }
+      }
+      animationFrame = requestAnimationFrame(scanFrame);
+    };
+
+    void video.play().then(() => {
+      animationFrame = requestAnimationFrame(scanFrame);
+    }).catch(() => {
+      setCameraError("Could not start the camera preview. Check browser camera permissions and try again.");
+      setCameraStream(null);
+    });
+
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(animationFrame);
+      cameraStream.getTracks().forEach((track) => track.stop());
+      if (video.srcObject === cameraStream) video.srcObject = null;
+    };
+  }, [cameraStream]);
+
   const decodeImage = (file?: File) => {
     if (!file) return;
     const reader = new FileReader();
@@ -548,14 +634,14 @@ function CompactQrInput({
   };
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5 rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-sm">
       <div className="flex items-center gap-2">
-        <label className="text-base font-black text-slate-900">{label}</label>
-        {showInfo && <Info className="size-4 text-slate-700" />}
+        <label className="text-sm font-bold text-[#101D3A]">{label}</label>
+        {showInfo && <Info className="size-4 text-[#526580]" />}
       </div>
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
         <Input
-          value={value}
+          value={displayValue}
           onChange={(event) => onValueChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && value.trim()) {
@@ -565,29 +651,28 @@ function CompactQrInput({
           }}
           placeholder={placeholder}
           disabled={disabled}
-          className="h-12 rounded-xl border-slate-300 bg-white px-4 text-base font-bold text-slate-900"
+          className="h-11 min-w-0 rounded-xl border-[#DCE6F3] bg-[#F8FAFD] px-4 text-sm font-semibold text-[#101D3A] placeholder:text-[#8FA3BF] focus-visible:ring-2 focus-visible:ring-[#0866FF]/20"
         />
-        <label className={cn(
-          "flex h-12 cursor-pointer items-center justify-center gap-3 rounded-xl border border-blue-300 bg-[#e6eef9] px-6 text-base font-extrabold text-slate-900",
-          disabled && "pointer-events-none opacity-50",
-        )}>
-          <Camera className="size-5" /> Scan with Camera
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            disabled={disabled}
-            onChange={(event) => {
-              decodeImage(event.target.files?.[0]);
-              event.target.value = "";
-            }}
-          />
-        </label>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 gap-2 rounded-xl border-[#B8D2FF] bg-[#EEF4FF] px-4 text-sm font-bold text-[#0B2A55] transition-colors hover:bg-[#E2EDFF]"
+          disabled={disabled}
+          onClick={() => {
+            if (cameraStream) {
+              setCameraStream(null);
+              setCameraError(null);
+            } else {
+              void openCamera();
+            }
+          }}
+        >
+          <Camera className="size-5" /> {cameraStream ? "Stop Camera" : "Scan with Camera"}
+        </Button>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className={cn(
-          "inline-flex h-10 cursor-pointer items-center rounded-xl border border-blue-300 bg-white px-4 text-base font-bold text-slate-900",
+          "inline-flex h-10 cursor-pointer items-center rounded-xl border border-[#B8D2FF] bg-white px-4 text-sm font-bold text-[#0866FF] transition-colors hover:bg-blue-50",
           disabled && "pointer-events-none opacity-50",
         )}>
           Upload QR Image
@@ -602,15 +687,15 @@ function CompactQrInput({
             }}
           />
         </label>
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-2">
           {onViewQr && (
-            <Button type="button" variant="outline" className="h-10 rounded-xl border-blue-300 bg-white px-4 text-base font-bold" onClick={onViewQr}>
+            <Button type="button" variant="outline" className="h-10 rounded-xl border-[#B8D2FF] bg-white px-4 text-sm font-bold text-[#0B2A55] hover:bg-blue-50" onClick={onViewQr}>
               View QR
             </Button>
           )}
           <Button
             type="button"
-            className="h-10 rounded-xl bg-[#0d568d] px-5 text-base font-extrabold text-white hover:bg-[#0a4776]"
+            className="h-10 rounded-xl bg-[#0866FF] px-5 text-sm font-bold text-white shadow-sm hover:bg-[#0757D9]"
             disabled={disabled || !value.trim()}
             onClick={() => onScan(value.trim())}
           >
@@ -618,6 +703,17 @@ function CompactQrInput({
           </Button>
         </div>
       </div>
+      {cameraStream && (
+        <div className="relative overflow-hidden rounded-xl border border-[#DCE6F3] bg-black">
+          <video ref={cameraVideoRef} className="max-h-64 w-full object-cover" playsInline muted />
+          <canvas ref={cameraCanvasRef} className="hidden" />
+          <div className="pointer-events-none absolute inset-0 grid place-items-center">
+            <div className="size-44 max-w-[65%] rounded-xl border-2 border-dashed border-white/90 shadow-[0_0_0_999px_rgba(11,42,85,0.2)]" />
+          </div>
+          <p className="absolute inset-x-0 bottom-0 bg-[#0B2A55]/75 px-3 py-2 text-center text-xs font-semibold text-white">Point the camera at the QR code</p>
+        </div>
+      )}
+      {cameraError && <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">{cameraError}</p>}
     </div>
   );
 }
@@ -666,6 +762,7 @@ function WarehousePutawayTasksPage() {
     binCode: string;
     dataUrl: string;
   } | null>(null);
+  const [materialQrPreview, setMaterialQrPreview] = useState<{ value: string; dataUrl: string } | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -816,6 +913,20 @@ function WarehousePutawayTasksPage() {
       toast.error("Unable to generate the assigned BIN QR", {
         description: error instanceof Error ? error.message : undefined,
       });
+    }
+  };
+
+  const handleViewMaterialQr = async () => {
+    const value = executionTask?.material_qr || executionTask?.barcode_value || executionTask?.batch_number || executionTask?.item_code;
+    if (!value) {
+      toast.info("No material QR is recorded for this task.");
+      return;
+    }
+    try {
+      const dataUrl = await QRCode.toDataURL(value, { width: 480, margin: 4, errorCorrectionLevel: "M" });
+      setMaterialQrPreview({ value, dataUrl });
+    } catch {
+      toast.error("Unable to display the material QR.");
     }
   };
 
@@ -1103,14 +1214,14 @@ function WarehousePutawayTasksPage() {
             </Button>
           )}
 
-          <div className="flex items-center rounded-xl border bg-muted/30 matep-0.5">
+          <div className="flex items-center rounded-xl border border-white/25 bg-white/10 p-0.5">
             <button
               onClick={() => setViewMode("table")}
               className={cn(
                 "flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all",
                 viewMode === "table"
                   ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
+                  : "text-blue-100 hover:bg-white/10 hover:text-white",
               )}
             >
               <LayoutList className="size-3.5" /> Table
@@ -1121,27 +1232,27 @@ function WarehousePutawayTasksPage() {
                 "flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-all",
                 viewMode === "cards"
                   ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
+                  : "text-blue-100 hover:bg-white/10 hover:text-white",
               )}
             >
               <Grid3X3 className="size-3.5" /> Cards
             </button>
           </div>
-          <Button variant="outline" className="rounded-xl text-xs h-9" onClick={() => void load()}>
+          <Button variant="outline" className="h-9 rounded-xl border-white/30 bg-white text-xs text-[#0B2A55] hover:bg-blue-50" onClick={() => void load()}>
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} /> Refresh
           </Button>
         </div>
       }
     >
       {/* KPI Metrics Banner */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <Card className="rounded-xl p-3.5 shadow-sm border bg-card">
+      <div className="grid auto-rows-fr grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Card className="h-full rounded-xl border bg-card p-3.5 shadow-sm">
           <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
             <Boxes className="size-3.5 text-primary" /> Total Tasks
           </p>
           <p className="text-2xl font-black text-foreground mt-1">{metrics.total}</p>
         </Card>
-        <Card className="rounded-xl p-3.5 shadow-sm border bg-amber-500/5 border-amber-500/20">
+        <Card className="h-full rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5 shadow-sm">
           <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
             <Clock className="size-3.5" /> Ready for Putaway
           </p>
@@ -1149,7 +1260,7 @@ function WarehousePutawayTasksPage() {
             {metrics.ready + metrics.pending}
           </p>
         </Card>
-        <Card className="rounded-xl p-3.5 shadow-sm border bg-purple-500/5 border-purple-500/20">
+        <Card className="h-full rounded-xl border border-purple-500/20 bg-purple-500/5 p-3.5 shadow-sm">
           <p className="text-[11px] font-semibold text-purple-700 dark:text-purple-400 uppercase tracking-wider flex items-center gap-1.5">
             <Loader2 className="size-3.5 animate-spin" /> In Progress
           </p>
@@ -1157,7 +1268,7 @@ function WarehousePutawayTasksPage() {
             {metrics.inProgress}
           </p>
         </Card>
-        <Card className="rounded-xl p-3.5 shadow-sm border bg-emerald-500/5 border-emerald-500/20">
+        <Card className="h-full rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3.5 shadow-sm">
           <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
             <CheckCircle2 className="size-3.5" /> Completed
           </p>
@@ -1167,7 +1278,7 @@ function WarehousePutawayTasksPage() {
         </Card>
       </div>
       {/* Search and Filters Bar */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="my-4 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
           <Input
@@ -1177,9 +1288,9 @@ function WarehousePutawayTasksPage() {
             className="pl-9 text-xs rounded-xl h-9.5"
           />
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex flex-wrap items-center justify-end gap-3">
           {/* Status Filter */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
               <Filter className="size-3.5" /> Status:
             </span>
@@ -1201,7 +1312,7 @@ function WarehousePutawayTasksPage() {
 
           {/* Store Filter */}
           {stores.length > 0 && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
                 <Warehouse className="size-3.5" /> Store:
               </span>
@@ -1225,7 +1336,7 @@ function WarehousePutawayTasksPage() {
       {/* Main Task Content */}
       <Card className="overflow-hidden rounded-3xl border border-slate-300 bg-slate-50 shadow-sm">
         <div className="p-5 sm:p-6">
-          <h2 className="mb-5 text-xl font-black uppercase tracking-wide text-slate-950">
+          <h2 className="mb-5 border-b border-slate-200 pb-4 text-lg font-black uppercase tracking-wide text-slate-950 sm:text-xl">
             {isTrackingOnly
               ? "Putaway Tracking Queue"
               : "Putaway Work Queue (Assign Storage Locations & Confirm)"}
@@ -1243,16 +1354,16 @@ function WarehousePutawayTasksPage() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[980px] border-collapse text-left text-sm">
                 <thead>
-                  <tr className="bg-[#0d568d] text-white">
-                    <th className="border border-blue-200 px-4 py-4 text-sm font-extrabold">GRN / TASK NO</th>
-                    <th className="border border-blue-200 px-4 py-4 text-sm font-extrabold">MATERIAL</th>
-                    <th className="border border-blue-200 px-4 py-4 text-sm font-extrabold">BATCH</th>
-                    <th className="border border-blue-200 px-4 py-4 text-sm font-extrabold">REMAINING QTY</th>
-                    <th className="border border-blue-200 px-4 py-4 text-sm font-extrabold">ASSIGNED RACK</th>
-                    <th className="border border-blue-200 px-4 py-4 text-sm font-extrabold">
-                      <span className="flex items-center gap-2">STATUS <Info className="size-4" /></span>
+                  <tr className="bg-[#0d568d] text-white [&>th]:!text-white">
+                    <th className="whitespace-nowrap border border-blue-200 px-4 py-4 text-sm font-extrabold tracking-wide !text-white">GRN / TASK NO</th>
+                    <th className="whitespace-nowrap border border-blue-200 px-4 py-4 text-sm font-extrabold tracking-wide !text-white">MATERIAL</th>
+                    <th className="whitespace-nowrap border border-blue-200 px-4 py-4 text-center text-sm font-extrabold tracking-wide !text-white">BATCH</th>
+                    <th className="whitespace-nowrap border border-blue-200 px-4 py-4 text-center text-sm font-extrabold tracking-wide !text-white">REMAINING QTY</th>
+                    <th className="whitespace-nowrap border border-blue-200 px-4 py-4 text-center text-sm font-extrabold tracking-wide !text-white">ASSIGNED RACK</th>
+                    <th className="whitespace-nowrap border border-blue-200 px-4 py-4 text-center text-sm font-extrabold tracking-wide !text-white">
+                      <span className="flex items-center justify-center gap-2">STATUS <Info className="size-4" /></span>
                     </th>
-                    <th className="border border-blue-200 px-4 py-4 text-center text-sm font-extrabold">ACTIONS</th>
+                    <th className="whitespace-nowrap border border-blue-200 px-4 py-4 text-center text-sm font-extrabold tracking-wide !text-white">ACTIONS</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1262,20 +1373,20 @@ function WarehousePutawayTasksPage() {
                       <td className="border border-blue-200 px-4 py-4 font-bold">
                         {group.materialNames.join(", ")}
                       </td>
-                      <td className="border border-blue-200 px-4 py-4">
+                      <td className="border border-blue-200 px-4 py-4 text-center">
                         <Badge className="rounded-xl bg-slate-200 px-3 py-1.5 font-mono text-slate-950 hover:bg-slate-200">
                           {group.tasks.length} {group.tasks.length === 1 ? "batch" : "batches"}
                         </Badge>
                       </td>
-                      <td className="border border-blue-200 px-4 py-4 font-black">
+                      <td className="border border-blue-200 px-4 py-4 text-center font-black">
                         {group.remaining.toLocaleString()} {group.uom}
                       </td>
-                      <td className="border border-blue-200 px-4 py-4">
+                      <td className="border border-blue-200 px-4 py-4 text-center">
                         <Badge variant="outline" className="rounded-full border-green-700 bg-green-50 px-3 py-1 font-mono font-bold text-green-950">
                           {group.assignedRack}
                         </Badge>
                       </td>
-                      <td className="border border-blue-200 px-4 py-4">
+                      <td className="border border-blue-200 px-4 py-4 text-center">
                         <Badge className={cn(
                           "rounded-full px-3 py-1 font-extrabold",
                           group.completed
@@ -1285,8 +1396,8 @@ function WarehousePutawayTasksPage() {
                           {group.completed ? "COMPLETED" : "PENDING"}
                         </Badge>
                       </td>
-                      <td className="border border-blue-200 px-4 py-3">
-                        <div className="flex flex-col gap-2">
+                      <td className="border border-blue-200 px-4 py-3 text-center">
+                        <div className="flex flex-col items-stretch gap-2">
                           {!isTrackingOnly && !group.completed && (
                             <Button
                               variant="outline"
@@ -1654,10 +1765,10 @@ function WarehousePutawayTasksPage() {
       )}
 
       <Dialog open={!isTrackingOnly && !!assignRackTasks} onOpenChange={(open) => !open && !assigningRack && setAssignRackTasks(null)}>
-        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto rounded-3xl border-slate-300 bg-slate-50 p-7">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-black text-slate-900">Assign Rack</DialogTitle>
-            <DialogDescription className="text-base font-bold text-slate-800">
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-x-hidden overflow-y-auto rounded-3xl border-[#DCE6F3] bg-[#F5F8FF] p-0 sm:rounded-3xl [&>button:last-child]:text-white [&>button:last-child]:opacity-90">
+          <DialogHeader className="border-b border-white/15 bg-[#0B2A55] px-7 py-5 pr-14 text-left">
+            <DialogTitle className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">Assign Rack</DialogTitle>
+            <DialogDescription className="text-sm font-medium text-blue-100/85">
               Select an available storage rack for all unfinished batches in {assignRackTasks?.[0]?.grn_number}.
             </DialogDescription>
           </DialogHeader>
@@ -1673,28 +1784,28 @@ function WarehousePutawayTasksPage() {
               (location) => Number(location.available_capacity || 0) >= required,
             );
             return (
-              <div className="space-y-5 pt-2">
-                <div className="grid grid-cols-2 gap-4 rounded-2xl bg-[#e7f0fb] p-5 md:grid-cols-3">
+              <div className="space-y-5 p-6 sm:p-7">
+                <div className="grid grid-cols-1 gap-4 rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-sm sm:grid-cols-3">
                   <div>
-                    <p className="text-sm font-bold text-slate-700">GRN Number</p>
-                    <p className="font-mono text-base font-black text-slate-950">{assignRackTasks?.[0]?.grn_number}</p>
+                    <p className="text-xs font-semibold text-[#526580]">GRN Number</p>
+                    <p className="mt-0.5 font-mono text-sm font-bold text-[#101D3A]">{assignRackTasks?.[0]?.grn_number}</p>
                   </div>
                   <div>
-                    <p className="text-sm font-bold text-slate-700">Unfinished Batches</p>
-                    <p className="text-base font-black text-slate-950">{assignRackTasks?.length || 0}</p>
+                    <p className="text-xs font-semibold text-[#526580]">Unfinished Batches</p>
+                    <p className="mt-0.5 text-lg font-extrabold tabular-nums text-[#101D3A]">{assignRackTasks?.length || 0}</p>
                   </div>
                   <div>
-                    <p className="text-sm font-bold text-slate-700">Required Capacity</p>
-                    <p className="text-base font-black text-slate-950">{required.toLocaleString()} {assignRackTasks?.[0]?.uom}</p>
+                    <p className="text-xs font-semibold text-[#526580]">Required Capacity</p>
+                    <p className="mt-0.5 text-lg font-extrabold tabular-nums text-[#101D3A]">{required.toLocaleString()} {assignRackTasks?.[0]?.uom}</p>
                   </div>
                 </div>
 
                 {loadingLocations ? (
                   <div className="grid h-40 place-items-center">
-                    <Loader2 className="size-7 animate-spin text-[#0d568d]" />
+                    <Loader2 className="size-7 animate-spin text-[#0866FF]" />
                   </div>
                 ) : eligibleLocations.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center font-semibold text-slate-600">
+                  <div className="rounded-2xl border border-dashed border-[#DCE6F3] bg-white p-8 text-center text-sm font-medium text-[#526580]">
                     No active rack has enough available capacity for this GRN.
                   </div>
                 ) : (
@@ -1707,26 +1818,26 @@ function WarehousePutawayTasksPage() {
                           key={location.id}
                           onClick={() => setSelectedLocationId(location.id)}
                           className={cn(
-                            "rounded-2xl border-2 p-4 text-left transition-colors",
+                            "rounded-2xl border p-4 text-left transition-all",
                             selected
-                              ? "border-[#0d568d] bg-blue-50 shadow-sm"
-                              : "border-slate-200 bg-white hover:border-blue-300",
+                              ? "border-[#0866FF] bg-gradient-to-br from-blue-50 to-white shadow-sm ring-2 ring-[#0866FF]/10"
+                              : "border-[#DCE6F3] bg-white hover:border-[#B8D2FF] hover:shadow-sm",
                           )}
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div>
-                              <p className="font-mono text-base font-black text-slate-950">{location.rack || location.bin}</p>
-                              <p className="mt-1 font-mono text-sm font-semibold text-slate-600">{location.zone} / {location.bin}</p>
+                              <p className="font-mono text-sm font-extrabold text-[#101D3A]">{location.rack || location.bin}</p>
+                              <p className="mt-1 font-mono text-xs font-medium text-[#526580]">{location.zone} / {location.bin}</p>
                             </div>
-                            {selected && <CheckCircle2 className="size-5 text-[#0d568d]" />}
+                            {selected && <CheckCircle2 className="size-5 text-[#0866FF]" />}
                           </div>
-                          <div className="mt-4 flex justify-between text-sm font-bold text-slate-700">
+                          <div className="mt-4 flex justify-between text-xs font-semibold text-[#526580]">
                             <span>Available Capacity</span>
                             <span>{Number(location.available_capacity).toLocaleString()}</span>
                           </div>
                           <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
                             <div
-                              className="h-full rounded-full bg-[#0876bd]"
+                              className="h-full rounded-full bg-[#0866FF]"
                               style={{ width: `${Math.min(100, Number(location.utilization_percent || 0))}%` }}
                             />
                           </div>
@@ -1736,11 +1847,11 @@ function WarehousePutawayTasksPage() {
                   </div>
                 )}
 
-                <div className="flex justify-end gap-3 pt-2">
-                  <Button variant="outline" className="h-11 rounded-xl px-6 font-bold" onClick={() => setAssignRackTasks(null)} disabled={assigningRack}>
+                <div className="flex justify-end gap-3 border-t border-[#DCE6F3] pt-4">
+                  <Button variant="outline" className="h-10 rounded-xl border-[#DCE6F3] bg-white px-5 text-sm font-bold text-[#101D3A] hover:bg-blue-50" onClick={() => setAssignRackTasks(null)} disabled={assigningRack}>
                     Cancel
                   </Button>
-                  <Button className="h-11 rounded-xl bg-[#0d568d] px-6 font-extrabold hover:bg-[#0a4776]" onClick={() => void handleAssignRack()} disabled={!selectedLocationId || assigningRack}>
+                  <Button className="h-10 rounded-xl bg-[#0866FF] px-5 text-sm font-bold text-white shadow-sm hover:bg-[#0757D9]" onClick={() => void handleAssignRack()} disabled={!selectedLocationId || assigningRack}>
                     {assigningRack && <Loader2 className="size-4 animate-spin" />}
                     Assign Rack
                   </Button>
@@ -1752,12 +1863,12 @@ function WarehousePutawayTasksPage() {
       </Dialog>
 
       <Dialog open={!isTrackingOnly && !!selectedGrnTasks} onOpenChange={(open) => !open && setSelectedGrnTasks(null)}>
-        <DialogContent className="max-h-[90vh] max-w-5xl overflow-y-auto rounded-3xl border-slate-300 bg-slate-50 p-7">
-          <DialogHeader>
-            <DialogTitle className="text-2xl font-black text-slate-900">
+        <DialogContent className="max-h-[90vh] max-w-5xl overflow-hidden rounded-2xl border-[#DCE6F3] bg-[#F5F8FF] p-0 [&>button]:right-5 [&>button]:top-5 [&>button]:text-white/80 [&>button:hover]:text-white">
+          <DialogHeader className="shrink-0 bg-[#0B2A55] px-6 py-5 pr-14 text-left text-white sm:px-8">
+            <DialogTitle className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
               Scan QR / Select Assigned Batch
             </DialogTitle>
-            <DialogDescription className="text-base font-bold text-slate-800">
+            <DialogDescription className="mt-1 font-mono text-sm font-semibold text-blue-100 sm:text-base">
               {selectedGrnTasks?.[0]?.grn_number}
             </DialogDescription>
           </DialogHeader>
@@ -1773,45 +1884,45 @@ function WarehousePutawayTasksPage() {
               0,
             );
             return (
-              <div className="space-y-5">
-                <div className="grid grid-cols-2 gap-4 rounded-2xl border border-slate-300 bg-slate-50 p-5 md:grid-cols-4">
-                  <div><p className="font-bold">GRN Number</p><p className="font-mono text-base">{selectedGrnTasks[0].grn_number}</p></div>
-                  <div><p className="font-bold">Materials</p><p className="text-base font-black">{new Set(selectedGrnTasks.map((task) => task.item_code)).size}</p></div>
-                  <div><p className="font-bold">Batches</p><p className="text-base font-black">{unfinished.length}</p></div>
-                  <div><p className="font-bold">Remaining to Put Away</p><p className="text-base font-black">{remaining.toLocaleString()} {selectedGrnTasks[0].uom}</p></div>
+              <div className="max-h-[calc(90vh-5.5rem)] space-y-4 overflow-y-auto p-5 sm:p-7">
+                <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-sm md:grid-cols-4 md:gap-5">
+                  <div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">GRN Number</p><p className="mt-1 break-all font-mono text-sm font-bold text-[#101D3A]">{selectedGrnTasks[0].grn_number}</p></div>
+                  <div><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">Materials</p><p className="mt-1 text-base font-black text-[#101D3A]">{new Set(selectedGrnTasks.map((task) => task.item_code)).size}</p></div>
+                  <div><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">Batches</p><p className="mt-1 text-base font-black text-[#101D3A]">{unfinished.length}</p></div>
+                  <div><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">Remaining to Put Away</p><p className="mt-1 text-base font-black text-[#101D3A]">{remaining.toLocaleString()} {selectedGrnTasks[0].uom}</p></div>
                 </div>
 
-                <p className="text-base font-bold text-slate-900">
+                <p className="text-sm font-medium leading-6 text-[#526580]">
                   Only assigned, unfinished batches are shown. Select a batch to scan its material and rack QR and confirm putaway.
                 </p>
 
-                <div className="overflow-hidden rounded-2xl border border-blue-200">
-                  <table className="w-full border-collapse text-left">
+                <div className="overflow-x-auto rounded-2xl border border-[#DCE6F3] bg-white shadow-sm">
+                  <table className="w-full min-w-[720px] border-collapse text-left text-sm">
                     <thead className="bg-[#0d568d] text-white">
                       <tr>
-                        <th className="border-r border-blue-200 px-5 py-4 font-extrabold">Material / Batch</th>
-                        <th className="border-r border-blue-200 px-5 py-4 font-extrabold">Remaining to Put Away</th>
-                        <th className="border-r border-blue-200 px-5 py-4 font-extrabold">Assigned Rack</th>
-                        <th className="px-5 py-4 text-right font-extrabold">Action</th>
+                        <th className="border-r border-white/20 px-4 py-3 font-bold">Material / Batch</th>
+                        <th className="border-r border-white/20 px-4 py-3 font-bold">Remaining to Put Away</th>
+                        <th className="border-r border-white/20 px-4 py-3 font-bold">Assigned Rack</th>
+                        <th className="px-4 py-3 text-right font-bold">Action</th>
                       </tr>
                     </thead>
                     <tbody>
                       {unfinished.map((task) => (
-                        <tr key={task.id} className="bg-[#eef5ff] text-slate-950">
-                          <td className="border-r border-t border-blue-200 px-5 py-4">
-                            <p className="font-black">{task.material_name}</p>
-                            <p className="mt-2 font-mono font-bold">{task.batch_number || task.handling_unit_id || task.task_number}</p>
+                        <tr key={task.id} className="bg-[#F8FAFD] text-[#101D3A]">
+                          <td className="border-r border-t border-[#DCE6F3] px-4 py-3">
+                            <p className="font-bold">{task.material_name}</p>
+                            <p className="mt-1 font-mono text-xs font-semibold text-[#526580]">{task.batch_number || task.handling_unit_id || task.task_number}</p>
                           </td>
-                          <td className="border-r border-t border-blue-200 px-5 py-4 font-black">
+                          <td className="border-r border-t border-[#DCE6F3] px-4 py-3 font-bold">
                             {Math.max(0, Number(task.quantity || 0) - Number(task.putaway_quantity || 0)).toLocaleString()} {task.uom}
                           </td>
-                          <td className="border-r border-t border-blue-200 px-5 py-4">
-                            <Badge variant="outline" className="rounded-full px-3 py-1 font-mono font-bold">
+                          <td className="border-r border-t border-[#DCE6F3] px-4 py-3">
+                            <Badge variant="outline" className="rounded-full border-[#DCE6F3] bg-[#EEF4FF] px-3 py-1 font-mono text-xs font-semibold text-[#0B2A55]">
                               {task.destination_bin_code || task.destination_bin || task.destination_rack || "Not assigned"}
                             </Badge>
                           </td>
-                          <td className="border-t border-blue-200 px-5 py-4 text-right">
-                            <Button variant="outline" className="min-w-32 rounded-xl bg-slate-100 font-extrabold" onClick={() => handleOpenPutawayForTask(task)}>
+                          <td className="border-t border-[#DCE6F3] px-4 py-3 text-right">
+                            <Button variant="outline" className="h-9 min-w-28 rounded-xl border-[#DCE6F3] bg-white text-sm font-bold text-[#101D3A] shadow-sm hover:bg-blue-50" onClick={() => handleOpenPutawayForTask(task)}>
                               Scan QR
                             </Button>
                           </td>
@@ -1869,6 +1980,26 @@ function WarehousePutawayTasksPage() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={!!materialQrPreview} onOpenChange={(open) => !open && setMaterialQrPreview(null)}>
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-md [&>button]:right-5 [&>button]:top-5 [&>button]:text-white">
+          <DialogHeader className="shrink-0 bg-[#0B2A55] px-6 py-5 pr-14 text-left">
+            <DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white"><QrCode className="size-5" /> Material QR Code</DialogTitle>
+            <DialogDescription className="mt-2 text-xs text-blue-100/80">Existing material QR for this putaway task. Previewing does not validate or confirm putaway.</DialogDescription>
+          </DialogHeader>
+          {materialQrPreview && <>
+            <div className="min-h-0 space-y-4 overflow-y-auto bg-[#F8FAFD] p-6 text-center">
+              <div className="rounded-xl border border-[#DCE6F3] bg-white p-4"><img src={materialQrPreview.dataUrl} alt="Material QR code" className="mx-auto aspect-square w-full max-w-64 object-contain" /></div>
+              <p className="text-sm font-bold text-[#101D3A]">{executionTask?.material_name || executionTask?.item_code}</p>
+              <p className="break-all rounded-xl border border-[#DCE6F3] bg-white p-3 font-mono text-xs text-[#0866FF]">{materialQrPreview.value}</p>
+            </div>
+            <div className="flex shrink-0 justify-end gap-2 border-t border-[#DCE6F3] bg-white px-6 py-4">
+              <Button variant="outline" className="rounded-xl" onClick={() => setMaterialQrPreview(null)}>Close</Button>
+              <Button className="rounded-xl bg-[#0866FF] font-bold text-white hover:bg-[#0054D6]" asChild><a href={materialQrPreview.dataUrl} download={`Material-${(executionTask?.item_code || "QR").replace(/[^a-z0-9._-]+/gi, "-")}-QR.png`}><Download className="size-4" /> Download PNG</a></Button>
+            </div>
+          </>}
+        </DialogContent>
+      </Dialog>
+
       {/* ========================================================================= */}
       {/* 3-STEP QR PUTAWAY EXECUTION MODAL (PRIMARY REQUIREMENT)                  */}
       {/* ========================================================================= */}
@@ -1876,16 +2007,16 @@ function WarehousePutawayTasksPage() {
         open={!isTrackingOnly && isPutawayModalOpen}
         onOpenChange={(open) => !isExecuting && setIsPutawayModalOpen(open)}
       >
-        <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto rounded-3xl border-slate-300 bg-slate-50 p-7">
-          <DialogHeader>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="size-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-bold">
+        <DialogContent className="max-h-[90vh] max-w-4xl overflow-x-hidden overflow-y-auto rounded-2xl border-[#DCE6F3] bg-[#F5F8FF] p-5 [&>button:last-child]:text-white [&>button:last-child]:opacity-90 [&>button:last-child]:hover:opacity-100 sm:p-6">
+          <DialogHeader className="-mx-5 -mt-5 mb-1 rounded-t-2xl border-b border-white/15 bg-[#0B2A55] px-5 py-4 sm:-mx-6 sm:-mt-6 sm:px-6">
+            <div className="flex items-center">
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white">
                   <QrCode className="size-5" />
                 </div>
                 <div>
-                  <DialogTitle className="text-2xl font-black text-slate-900">Scan Material &amp; BIN</DialogTitle>
-                  <DialogDescription className="text-base font-bold text-slate-900">
+                  <DialogTitle className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">Scan Material &amp; BIN</DialogTitle>
+                  <DialogDescription className="mt-1 text-sm font-medium text-blue-100/85">
                     Scan the existing material QR first, then scan the assigned BIN QR.
                   </DialogDescription>
                 </div>
@@ -1894,21 +2025,21 @@ function WarehousePutawayTasksPage() {
           </DialogHeader>
 
           {executionTask && (
-            <div className="grid grid-cols-2 gap-4 rounded-2xl bg-[#e7f0fb] p-5 text-slate-950">
-              <div className="col-span-2 text-lg font-black">{executionTask.material_name}</div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl border border-[#DCE6F3] bg-white p-4 text-[#101D3A] shadow-sm sm:grid-cols-3">
+              <div className="col-span-2 text-base font-black sm:col-span-3">{executionTask.material_name}</div>
               <div>
-                <p className="font-bold">GRN</p>
-                <p className="font-mono text-base font-black">{executionTask.grn_number}</p>
+                <p className="text-xs font-bold uppercase tracking-wide text-[#526580]">GRN</p>
+                <p className="font-mono text-sm font-black">{executionTask.grn_number}</p>
               </div>
               <div>
-                <p className="font-bold">Pending quantity</p>
-                <p className="text-base font-black">
+                <p className="text-xs font-bold uppercase tracking-wide text-[#526580]">Pending quantity</p>
+                <p className="text-sm font-black">
                   {Math.max(0, Number(executionTask.quantity || 0) - Number(executionTask.putaway_quantity || 0)).toLocaleString()} {executionTask.uom}
                 </p>
               </div>
-              <div className="col-span-2">
-                <p className="font-bold">Batch</p>
-                <p className="font-mono text-base font-black">
+              <div className="col-span-2 sm:col-span-1">
+                <p className="text-xs font-bold uppercase tracking-wide text-[#526580]">Batch</p>
+                <p className="break-all font-mono text-sm font-black">
                   {executionTask.batch_number || executionTask.handling_unit_id || executionTask.task_number}
                 </p>
               </div>
@@ -1984,7 +2115,7 @@ function WarehousePutawayTasksPage() {
               </Button>
             </div>
           ) : (
-            <div className="space-y-7 py-3">
+            <div className="space-y-4 py-2">
               <CompactQrInput
                 label="Material QR"
                 placeholder="Scan material QR"
@@ -1992,11 +2123,13 @@ function WarehousePutawayTasksPage() {
                 onValueChange={setMaterialScanValue}
                 onScan={(value) => void handleResolveGrnQr(value)}
                 disabled={isResolvingGrn || isExecuting}
+                onViewQr={() => void handleViewMaterialQr()}
                 showInfo
               />
 
               <CompactQrInput
                 label="BIN QR"
+                shortBinValue
                 placeholder="Scan BIN QR"
                 value={binScanValue}
                 onValueChange={setBinScanValue}
@@ -2005,15 +2138,15 @@ function WarehousePutawayTasksPage() {
                 onViewQr={() => void handleViewAssignedBinQr()}
               />
               {!grnData && (
-                <p className="-mt-5 text-sm font-semibold text-amber-700">
+                <p className="-mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">
                   {isResolvingGrn
                     ? "Validating the material QR before enabling BIN scanning…"
                     : "Validate the Material QR first to enable BIN camera and image upload."}
                 </p>
               )}
 
-              <div className="space-y-2">
-                <label className="text-base font-black text-slate-900">
+              <div className="space-y-2 rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-sm">
+                <label className="text-sm font-bold text-[#101D3A]">
                   Stored quantity ({grnData?.uom || executionTask?.uom || "PCS"})
                 </label>
                 <Input
@@ -2023,20 +2156,20 @@ function WarehousePutawayTasksPage() {
                   value={putawayQuantity}
                   onChange={(event) => setPutawayQuantity(event.target.value)}
                   disabled={!grnData || isExecuting}
-                  className="h-12 rounded-xl border-slate-300 bg-white px-4 text-base font-bold"
+                  className="h-11 rounded-xl border-[#DCE6F3] bg-[#F8FAFD] px-4 text-sm font-semibold text-[#101D3A] focus-visible:ring-2 focus-visible:ring-[#0866FF]/20"
                 />
-                <p className="text-base font-bold text-slate-900">
+                <p className="text-sm font-semibold text-[#526580]">
                   Rack space available: {binData ? Number(binData.available_capacity).toLocaleString() : "—"} {grnData?.uom || executionTask?.uom || "PCS"}.
                 </p>
               </div>
 
-              <div className="flex justify-end gap-4 border-t border-slate-200 pt-5">
-                <Button type="button" variant="outline" className="h-11 rounded-xl bg-[#e6eef9] px-6 text-base font-extrabold" onClick={() => setIsPutawayModalOpen(false)} disabled={isExecuting}>
+              <div className="flex justify-end gap-3 border-t border-[#DCE6F3] pt-4">
+                <Button type="button" variant="outline" className="h-11 rounded-xl border-[#DCE6F3] bg-white px-6 text-sm font-bold text-[#101D3A] hover:bg-blue-50" onClick={() => setIsPutawayModalOpen(false)} disabled={isExecuting}>
                   Cancel
                 </Button>
                 <Button
                   type="button"
-                  className="h-11 rounded-xl border-2 border-slate-700 bg-[#1683c5] px-6 text-base font-extrabold text-white hover:bg-[#0d6fa9]"
+                  className="h-11 rounded-xl bg-[#0866FF] px-6 text-sm font-bold text-white shadow-sm hover:bg-[#0757D9]"
                   onClick={() => void handleConfirmPutaway()}
                   disabled={!grnData || !binData || !putawayQuantity || Number(putawayQuantity) <= 0 || isExecuting}
                 >
@@ -2553,31 +2686,29 @@ function WarehousePutawayTasksPage() {
       {/* TASK DETAILS DIALOG (READ-ONLY AUDIT VIEW)                               */}
       {/* ========================================================================= */}
       <Dialog open={!!selectedTaskDetails} onOpenChange={() => setSelectedTaskDetails(null)}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl p-6">
-          <DialogHeader>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="size-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold text-xs">
-                  <Package className="size-4" />
-                </div>
-                <div>
-                  <DialogTitle className="text-base font-bold">
-                    Task #{selectedTaskDetails?.task_number}
-                  </DialogTitle>
-                  <DialogDescription className="text-xs">
-                    Putaway lifecycle details, material trace, and dock-allocated Store Manager.
-                  </DialogDescription>
-                </div>
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-hidden rounded-2xl p-0 [&>button]:right-5 [&>button]:top-5 [&>button]:text-white/80 [&>button:hover]:text-white">
+          <DialogHeader className="shrink-0 bg-gradient-to-r from-[#0B2A55] via-[#123C70] to-[#1769E0] px-5 py-5 pr-12 text-left text-white sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white">
+                <Package className="size-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <DialogTitle className="break-all text-base font-bold text-white">
+                  Task #{selectedTaskDetails?.task_number}
+                </DialogTitle>
+                <DialogDescription className="mt-1 text-xs text-blue-100">
+                  Putaway lifecycle details, material trace, and dock-allocated Store Manager.
+                </DialogDescription>
               </div>
               {selectedTaskDetails && <StatusBadge status={selectedTaskDetails.status} />}
             </div>
           </DialogHeader>
 
           {selectedTaskDetails && (
-            <div className="space-y-4 pt-2">
+            <div className="max-h-[calc(90vh-5.5rem)] space-y-4 overflow-y-auto bg-[#F4F7FC] p-4 sm:p-6">
               {/* Material Details Card */}
-              <div className="rounded-2xl border bg-muted/20 p-4 space-y-3">
-                <div className="flex items-center justify-between border-b pb-2">
+              <div className="space-y-3 rounded-2xl border border-[#DCE6F3] bg-white p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DCE6F3] pb-3">
                   <div className="space-y-0.5">
                     <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                       Material Specification
@@ -2599,7 +2730,7 @@ function WarehousePutawayTasksPage() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
                   <div>
                     <span className="text-[10px] text-muted-foreground uppercase font-bold">
                       Item Code
@@ -2624,7 +2755,7 @@ function WarehousePutawayTasksPage() {
                   </div>
                 </div>
 
-                <div className="pt-2 border-t flex items-center justify-between text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE6F3] pt-3 text-xs">
                   <span className="text-[11px] text-muted-foreground flex items-center gap-1">
                     <QrCode className="size-3.5 text-primary" /> Material QR Code:
                   </span>
@@ -2654,14 +2785,14 @@ function WarehousePutawayTasksPage() {
               </div>
 
               {/* Logistics & Assignment Traceability */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {/* Dock & Transport */}
-                <div className="rounded-xl border p-3.5 space-y-2 text-xs">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                <div className="space-y-3 rounded-xl border border-[#DCE6F3] bg-white p-4 text-xs">
+                  <p className="flex items-center gap-2 border-b border-[#DCE6F3] pb-2 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                     <Truck className="size-3.5 text-blue-500" /> Inbound Logistics
                   </p>
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex justify-between">
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                       <span className="text-muted-foreground">Assigned Dock:</span>
                       <span className="font-mono font-bold text-foreground">
                         {selectedTaskDetails.assigned_dock ||
@@ -2669,7 +2800,7 @@ function WarehousePutawayTasksPage() {
                           "—"}
                       </span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                       <span className="text-muted-foreground">Truck Number:</span>
                       <span className="font-semibold text-foreground">
                         {selectedTaskDetails.truck_number ||
@@ -2677,7 +2808,7 @@ function WarehousePutawayTasksPage() {
                           "—"}
                       </span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                       <span className="text-muted-foreground">Gate Entry #:</span>
                       <span className="font-mono text-foreground">
                         {selectedTaskDetails.gate_entry_number || "—"}
@@ -2687,12 +2818,12 @@ function WarehousePutawayTasksPage() {
                 </div>
 
                 {/* Store Manager & Store */}
-                <div className="rounded-xl border p-3.5 space-y-2 text-xs">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                <div className="space-y-3 rounded-xl border border-[#DCE6F3] bg-white p-4 text-xs">
+                  <p className="flex items-center gap-2 border-b border-[#DCE6F3] pb-2 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                     <UserCheck className="size-3.5 text-emerald-600" /> Store Manager (Read-Only)
                   </p>
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex justify-between">
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                       <span className="text-muted-foreground">Assigned Store Manager:</span>
                       <span className="font-bold text-foreground">
                         {selectedTaskDetails.assigned_store_manager_name ||
@@ -2701,7 +2832,7 @@ function WarehousePutawayTasksPage() {
                           "Allocated via Dock"}
                       </span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                       <span className="text-muted-foreground">Destination Store:</span>
                       <span className="font-semibold text-foreground">
                         {selectedTaskDetails.assigned_store_name ||
@@ -2709,7 +2840,7 @@ function WarehousePutawayTasksPage() {
                           "Store"}
                       </span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                       <span className="text-muted-foreground">Target Zone / Bin:</span>
                       <span className="font-mono text-foreground">
                         {selectedTaskDetails.destination_bin_code ||
@@ -2723,7 +2854,7 @@ function WarehousePutawayTasksPage() {
               </div>
 
               {/* Document References */}
-              <div className="rounded-xl border bg-muted/10 p-3 text-xs grid grid-cols-3 gap-2 text-center font-mono">
+              <div className="grid grid-cols-1 gap-2 rounded-xl border border-[#DCE6F3] bg-white p-3 text-center font-mono text-xs sm:grid-cols-3">
                 <div>
                   <p className="text-[10px] text-muted-foreground uppercase font-sans">
                     GRN Number
@@ -2749,11 +2880,11 @@ function WarehousePutawayTasksPage() {
               </div>
 
               {/* Execution Audit Timeline */}
-              <div className="rounded-xl border p-3.5 space-y-2 text-xs">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+              <div className="space-y-3 rounded-xl border border-[#DCE6F3] bg-white p-4 text-xs">
+                <p className="flex items-center gap-2 border-b border-[#DCE6F3] pb-2 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                   <Clock className="size-3.5 text-primary" /> Execution Audit Trail
                 </p>
-                <div className="grid grid-cols-2 gap-3 pt-1 text-[11px]">
+                <div className="grid grid-cols-1 gap-3 pt-1 text-[11px] sm:grid-cols-2">
                   <div>
                     <span className="text-muted-foreground">Task Created:</span>
                     <p className="font-medium text-foreground">

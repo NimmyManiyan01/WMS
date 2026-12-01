@@ -59,6 +59,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api, resolveMediaUrl } from "@/lib/api-client";
 import { getUserInfo } from "@/lib/auth-utils";
+import { cn } from "@/lib/utils";
 import {
   QRScanResultModal,
   QrNotFoundModal,
@@ -285,6 +286,24 @@ function grnMaterialKey(item: GrnLineItem, index: number): string {
   return [item.grn_line_id, item.item_code, item.variant_code, index].filter(Boolean).join(":");
 }
 
+function remapGrnMaterialState<T>(
+  state: Record<string, T>,
+  previousMaterials: GrnLineItem[],
+  updatedMaterials: GrnLineItem[],
+): Record<string, T> {
+  const remapped = { ...state };
+  updatedMaterials.forEach((material, index) => {
+    const oldMaterial = previousMaterials[index];
+    const oldKey = oldMaterial ? grnMaterialKey(oldMaterial, index) : "";
+    const newKey = grnMaterialKey(material, index);
+    const value = (oldKey && state[oldKey] !== undefined ? state[oldKey] : undefined)
+      ?? state[material.item_code]
+      ?? state[newKey];
+    if (value !== undefined) remapped[newKey] = value;
+  });
+  return remapped;
+}
+
 function normalizeGrnRecord(r: any) {
   if (!r) return null;
   const isUnexpected = (r.receipt_type || r.receiptType) === "UNEXPECTED_DELIVERY";
@@ -458,7 +477,6 @@ function GrnPageWorkflow() {
   const [viewingDocumentModal, setViewingDocumentModal] = useState<UploadedDocument | null>(null);
 
   // Page 6 - QR Generation State
-  const [selectedQrMaterialCode, setSelectedQrMaterialCode] = useState<string>("ALL");
   const [enlargedQr, setEnlargedQr] = useState<{
     title: string;
     qr_id: string;
@@ -1656,7 +1674,7 @@ function GrnPageWorkflow() {
       });
       setMaterials(updated);
       setQualityApproved((prev) => {
-        const updatedQA = { ...prev };
+        const updatedQA = remapGrnMaterialState(prev, materials, updated);
         updated.forEach((m, idx) => {
           const rowKey = grnMaterialKey(m, idx);
           if (updatedQA[rowKey] === undefined) {
@@ -1665,6 +1683,9 @@ function GrnPageWorkflow() {
         });
         return updatedQA;
       });
+      setMaterialBatches((prev) => remapGrnMaterialState(prev, materials, updated));
+      setDamagedMaterialBatches((prev) => remapGrnMaterialState(prev, materials, updated));
+      setDamagePhotos((prev) => remapGrnMaterialState(prev, materials, updated));
       const nextStep = 3;
       setMaxCompletedStep((prev) => Math.max(prev, 2));
       setSaveStatus("saved");
@@ -1808,29 +1829,31 @@ function GrnPageWorkflow() {
         };
       });
 
-      const updateLinesRes = await api.updateGrnLines(savedGrnId, payloadLines).catch((e) => {
-        console.warn("Update lines during step 3:", e);
-        return null;
-      });
+      const updateLinesRes = await api.updateGrnLines(savedGrnId, payloadLines);
 
-      let currentMaterials = materials;
-      if (updateLinesRes && Array.isArray(updateLinesRes.lines)) {
-        currentMaterials = materials.map((m, idx) => {
-          const match =
-            updateLinesRes.lines[idx] ||
-            updateLinesRes.lines.find((l: any) => (l.item_code || l.itemCode) === m.item_code);
-          return match
-            ? { ...m, grn_line_id: match.grn_line_id || match.grnLineId || m.grn_line_id }
-            : m;
-        });
-        setMaterials(currentMaterials);
+      if (!Array.isArray(updateLinesRes?.lines)) {
+        throw new Error("Backend did not return saved GRN lines.");
       }
+      const currentMaterials = materials.map((m, idx) => {
+        const match =
+          updateLinesRes.lines[idx] ||
+          updateLinesRes.lines.find((l: any) => (l.item_code || l.itemCode) === m.item_code);
+        return match
+          ? { ...m, grn_line_id: match.grn_line_id || match.grnLineId || m.grn_line_id }
+          : m;
+      });
+      setMaterials(currentMaterials);
+      setQualityApproved((prev) => remapGrnMaterialState(prev, materials, currentMaterials));
+      setMaterialBatches((prev) => remapGrnMaterialState(prev, materials, currentMaterials));
+      setDamagedMaterialBatches((prev) => remapGrnMaterialState(prev, materials, currentMaterials));
+      setDamagePhotos((prev) => remapGrnMaterialState(prev, materials, currentMaterials));
 
       // Upload all pending damage photos to backend
       for (const [idx, m] of currentMaterials.entries()) {
         if ((m.damaged_quantity || 0) > 0) {
           const rowKey = grnMaterialKey(m, idx);
-          const p = damagePhotos[rowKey] || damagePhotos[m.item_code];
+          const previousRowKey = materials[idx] ? grnMaterialKey(materials[idx], idx) : "";
+          const p = damagePhotos[rowKey] || (previousRowKey && damagePhotos[previousRowKey]) || damagePhotos[m.item_code];
           const lineIdToUse = m.grn_line_id || m.item_code;
           if (p && Array.isArray(p.photos) && lineIdToUse) {
             for (const photo of p.photos) {
@@ -1840,20 +1863,21 @@ function GrnPageWorkflow() {
                   photo.evidenceId.startsWith("photo_") ||
                   !photo.evidenceId.includes("-"))
               ) {
-                try {
-                  const data = new FormData();
-                  data.append("file", photo.file);
-                  data.append("damaged_quantity", String(m.damaged_quantity || 1));
-                  if (m.damage_reason || p.reason) {
-                    data.append("reason", m.damage_reason || p.reason || "");
-                  }
-                  const uploadRes = await api.uploadDamageEvidence(lineIdToUse, data);
-                  if (uploadRes?.evidence_id || uploadRes?.evidenceId) {
-                    photo.evidenceId = uploadRes.evidence_id || uploadRes.evidenceId;
-                    photo.previewUrl = resolveMediaUrl(uploadRes.file_path) || photo.previewUrl;
-                  }
-                } catch (uploadErr) {
-                  console.warn(`Could not upload photo file for ${m.item_code}:`, uploadErr);
+                const data = new FormData();
+                data.append("file", photo.file);
+                data.append("damaged_quantity", String(m.damaged_quantity || 1));
+                if (m.damage_reason || p.reason) {
+                  data.append("reason", m.damage_reason || p.reason || "");
+                }
+                const uploadRes = await api.uploadDamageEvidence(lineIdToUse, data, {
+                  grnId: savedGrnId,
+                  itemCode: m.item_code,
+                });
+                if (uploadRes?.evidence_id || uploadRes?.evidenceId) {
+                  photo.evidenceId = uploadRes.evidence_id || uploadRes.evidenceId;
+                  photo.previewUrl = resolveMediaUrl(uploadRes.file_path) || photo.previewUrl;
+                } else {
+                  throw new Error(`Photo upload could not be confirmed for ${m.item_code}.`);
                 }
               }
             }
@@ -1861,17 +1885,18 @@ function GrnPageWorkflow() {
         }
       }
 
-      await api
-        .submitQualityInspection(
+      await api.submitQualityInspection(
           savedGrnId,
           currentMaterials.map((m, idx) => ({
             item_code: m.item_code,
-            good_quantity: qualityApproved[grnMaterialKey(m, idx)] ?? m.good_quantity,
+            good_quantity:
+              qualityApproved[grnMaterialKey(m, idx)] ??
+              (materials[idx] ? qualityApproved[grnMaterialKey(materials[idx], idx)] : undefined) ??
+              m.good_quantity,
             damaged_quantity: m.damaged_quantity,
             quality_result: m.damaged_quantity > 0 ? "PARTIALLY_ACCEPTED" : "ACCEPTED",
           })),
-        )
-        .catch((e) => console.warn("Quality submit:", e));
+        );
 
       const nextStep = 4;
       setMaxCompletedStep((prev) => Math.max(prev, 3));
@@ -1900,27 +1925,40 @@ function GrnPageWorkflow() {
     setBusyAction(true);
     setSaveStatus("saving");
     try {
+      const activeGrnId = grnId || localStorage.getItem("active_grn_id");
       for (const [idx, m] of materials.entries()) {
         const rowKey = grnMaterialKey(m, idx);
         const batchesForLine = materialBatches[rowKey] || materialBatches[m.item_code];
-        if (m.grn_line_id && batchesForLine) {
-          await api
-            .createGrnBatches(
-              m.grn_line_id,
-              batchesForLine.map((b) => ({
-                batch_quantity: Number(b.batch_quantity || 0),
-              })),
-            )
-            .catch((e) => console.warn("Batch save:", e));
+        if ((qualityApproved[rowKey] ?? m.good_quantity ?? 0) > 0) {
+          if (!m.grn_line_id) {
+            throw new Error(`Cannot save accepted batches for ${m.item_code}: GRN line ID is missing.`);
+          }
+          if (!batchesForLine?.length) {
+            throw new Error(`Create at least one accepted batch for ${m.item_code}.`);
+          }
+          await api.createGrnBatches(
+            m.grn_line_id,
+            batchesForLine.map((b) => ({
+              batch_quantity: Number(b.batch_quantity || 0),
+            })),
+            { grnId: activeGrnId || undefined, itemCode: m.item_code },
+          );
         }
         const damagedBatchesForLine =
           damagedMaterialBatches[rowKey] || damagedMaterialBatches[m.item_code];
-        if (m.grn_line_id && Number(m.damaged_quantity || 0) > 0 && damagedBatchesForLine) {
+        if (Number(m.damaged_quantity || 0) > 0) {
+          if (!m.grn_line_id) {
+            throw new Error(`Cannot save damaged batches for ${m.item_code}: GRN line ID is missing.`);
+          }
+          if (!damagedBatchesForLine?.length) {
+            throw new Error(`Create at least one damaged batch for ${m.item_code}.`);
+          }
           await api.createGrnDamageBatches(
             m.grn_line_id,
             damagedBatchesForLine.map((batch) => ({
               batch_quantity: Number(batch.batch_quantity || 0),
             })),
+            { grnId: activeGrnId || undefined, itemCode: m.item_code },
           );
         }
       }
@@ -1929,7 +1967,6 @@ function GrnPageWorkflow() {
       setSaveStatus("saved");
       toast.success("Step 4 Auto-Saved: Batch allocations saved to database.");
       setCurrentPage(nextStep);
-      const activeGrnId = grnId || localStorage.getItem("active_grn_id");
       if (activeGrnId) {
         localStorage.setItem("active_grn_id", activeGrnId);
         void api
@@ -3083,12 +3120,13 @@ function GrnPageWorkflow() {
           : (m.good_quantity ?? 0),
       );
       const existing = effectiveBatches[rowKey] || effectiveBatches[m.item_code];
-      if (!existing || existing.length === 0) {
+      const positiveBatches = existing?.filter((batch) => Number(batch.batch_quantity || 0) > 0) || [];
+      if (appQty > 0 && positiveBatches.length === 0) {
         effectiveBatches[rowKey] = [
           { batch_number: `BATCH-${m.item_code}-001`, batch_quantity: appQty },
         ];
         updated = true;
-      } else if (appQty === 0 && existing.length > 0 && (existing[0]?.batch_quantity ?? 0) > 0) {
+      } else if (appQty === 0 && existing && existing.length > 0 && (existing[0]?.batch_quantity ?? 0) > 0) {
         effectiveBatches[rowKey] = existing.map((b) => ({ ...b, batch_quantity: 0 }));
         updated = true;
       }
@@ -4325,16 +4363,24 @@ function GrnPageWorkflow() {
                 )
               ) : (
                 /* PO DELIVERY TABLE */
-                <div className="overflow-x-auto rounded-xl border">
-                  <table className="w-full text-sm text-left">
-                    <thead className="bg-muted/50 text-xs uppercase text-muted-foreground">
+                <div className="overflow-x-auto rounded-xl border bg-background">
+                  <table className="w-full min-w-[900px] table-fixed text-sm text-left">
+                    <colgroup>
+                      <col style={{ width: "21%" }} />
+                      <col style={{ width: "14%" }} />
+                      <col style={{ width: "16%" }} />
+                      <col style={{ width: "14%" }} />
+                      <col style={{ width: "21%" }} />
+                      <col style={{ width: "14%" }} />
+                    </colgroup>
+                    <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
                       <tr>
-                        <th className="px-4 py-3">Material</th>
-                        <th className="px-4 py-3">Material Code</th>
-                        <th className="px-4 py-3">Material Variant</th>
-                        <th className="px-4 py-3 text-right">PO Quantity</th>
-                        <th className="px-4 py-3 text-right">Received Quantity</th>
-                        <th className="px-4 py-3 text-center">Status</th>
+                        <th className="px-5 py-3.5 font-semibold">Material</th>
+                        <th className="px-5 py-3.5 font-semibold">Material Code</th>
+                        <th className="px-5 py-3.5 font-semibold">Material Variant</th>
+                        <th className="px-5 py-3.5 text-right font-semibold">PO Quantity</th>
+                        <th className="px-5 py-3.5 text-center font-semibold">Received Quantity</th>
+                        <th className="px-5 py-3.5 text-center font-semibold">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y font-medium">
@@ -4344,17 +4390,17 @@ function GrnPageWorkflow() {
                         const isCompleted = recQty === m.po_quantity;
 
                         return (
-                          <tr key={grnMaterialKey(m, idx)} className="hover:bg-muted/20">
-                            <td className="px-4 py-3 font-bold text-foreground">
+                          <tr key={grnMaterialKey(m, idx)} className="align-middle transition-colors hover:bg-muted/20">
+                            <td className="px-5 py-4 font-bold text-foreground">
                               <div>{m.material_name}</div>
                               <span className="text-[10px] text-emerald-600 font-medium block mt-0.5">
                                 Category: {m.material_category || "General"}
                               </span>
                             </td>
-                            <td className="px-4 py-3 font-mono text-xs text-primary">
+                            <td className="break-words px-5 py-4 font-mono text-xs text-primary">
                               {m.item_code}
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-5 py-4">
                               {m.variant_code ? (
                                 <div className="space-y-0.5">
                                   <div className="font-mono text-xs font-bold text-primary">
@@ -4370,7 +4416,7 @@ function GrnPageWorkflow() {
                                 <span className="text-xs text-muted-foreground">-</span>
                               )}
                             </td>
-                            <td className="px-4 py-3 text-right font-bold">
+                            <td className="px-5 py-4 text-right font-bold tabular-nums">
                               <div>
                                 {m.po_quantity.toLocaleString()}{" "}
                                 <span className="text-xs font-normal text-muted-foreground">
@@ -4378,8 +4424,8 @@ function GrnPageWorkflow() {
                                 </span>
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-right">
-                              <div className="flex flex-col items-end gap-1">
+                            <td className="px-5 py-4">
+                              <div className="flex flex-col items-center gap-1.5">
                                 <Input
                                   type="number"
                                   min={0}
@@ -4413,7 +4459,7 @@ function GrnPageWorkflow() {
                                       ),
                                     );
                                   }}
-                                  className="w-32 text-right font-bold text-foreground rounded-xl"
+                                  className="h-10 w-28 rounded-xl text-center font-bold tabular-nums text-foreground"
                                 />
                                 <button
                                   type="button"
@@ -4432,13 +4478,13 @@ function GrnPageWorkflow() {
                                       ),
                                     );
                                   }}
-                                  className="text-[10px] font-semibold text-primary hover:underline flex items-center gap-0.5"
+                                  className="rounded-md px-2 py-1 text-[11px] font-semibold text-primary hover:bg-primary/5 hover:underline"
                                 >
                                   Match PO Qty ({m.po_quantity})
                                 </button>
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-center">
+                            <td className="px-5 py-4 text-center">
                               <span
                                 className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${
                                   isCompleted
@@ -4457,17 +4503,17 @@ function GrnPageWorkflow() {
                       <tr>
                         <td
                           colSpan={3}
-                          className="px-4 py-3 uppercase text-xs text-muted-foreground"
+                          className="px-5 py-3.5 uppercase text-xs tracking-wide text-muted-foreground"
                         >
                           Totals
                         </td>
-                        <td className="px-4 py-3 text-right font-bold">
+                        <td className="px-5 py-3.5 text-right font-bold tabular-nums">
                           {totalPoQty.toLocaleString()}
                         </td>
-                        <td className="px-4 py-3 text-right font-bold">
+                        <td className="px-5 py-3.5 text-center font-bold tabular-nums">
                           {totalReceivedQty.toLocaleString()}
                         </td>
-                        <td className="px-4 py-3 text-center">
+                        <td className="px-5 py-3.5 text-center">
                           <span
                             className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${
                               step2OverallStatus === "COMPLETED"
@@ -4540,15 +4586,22 @@ function GrnPageWorkflow() {
                   <ShieldCheck className="size-4 text-emerald-600" /> Material Quality Inspection
                   Breakdown
                 </h4>
-                <div className="overflow-x-auto rounded-xl border">
-                  <table className="w-full text-sm text-left">
-                    <thead className="bg-muted/50 text-xs uppercase text-muted-foreground">
+                <div className="overflow-x-auto rounded-xl border bg-background">
+                  <table className="w-full min-w-[820px] table-fixed text-sm text-left">
+                    <colgroup>
+                      <col style={{ width: "26%" }} />
+                      <col style={{ width: "18%" }} />
+                      <col style={{ width: "18%" }} />
+                      <col style={{ width: "18%" }} />
+                      <col style={{ width: "20%" }} />
+                    </colgroup>
+                    <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
                       <tr>
-                        <th className="px-4 py-3">Material</th>
-                        <th className="px-4 py-3 text-right">Received Qty (Step 2)</th>
-                        <th className="px-4 py-3 text-right">Accepted Qty</th>
-                        <th className="px-4 py-3 text-right">Damaged Qty</th>
-                        <th className="px-4 py-3 text-center">Quality Status</th>
+                        <th className="px-5 py-3.5 font-semibold">Material</th>
+                        <th className="px-5 py-3.5 text-right font-semibold">Received Qty (Step 2)</th>
+                        <th className="px-5 py-3.5 text-center font-semibold">Accepted Qty</th>
+                        <th className="px-5 py-3.5 text-center font-semibold">Damaged Qty</th>
+                        <th className="px-5 py-3.5 text-center font-semibold">Quality Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y font-medium">
@@ -4567,14 +4620,14 @@ function GrnPageWorkflow() {
                         const isPartial = acceptedVal > 0 && !isSound;
 
                         return (
-                          <tr key={grnMaterialKey(m, idx)} className="hover:bg-muted/20">
-                            <td className="px-4 py-3 font-bold text-foreground">
+                          <tr key={grnMaterialKey(m, idx)} className="align-middle transition-colors hover:bg-muted/20">
+                            <td className="px-5 py-4 font-bold text-foreground">
                               <div>{m.material_name}</div>
                               <span className="font-mono text-xs text-primary font-normal">
                                 {m.item_code}
                               </span>
                             </td>
-                            <td className="px-4 py-3 text-right font-bold">
+                            <td className="px-5 py-4 text-right font-bold tabular-nums">
                               <div>
                                 {recQty.toLocaleString()}{" "}
                                 <span className="text-xs font-normal text-muted-foreground">
@@ -4582,7 +4635,7 @@ function GrnPageWorkflow() {
                                 </span>
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-right">
+                            <td className="px-5 py-4">
                               <Input
                                 type="number"
                                 min={0}
@@ -4608,10 +4661,10 @@ function GrnPageWorkflow() {
                                     ),
                                   );
                                 }}
-                                className="w-28 text-right font-bold text-emerald-600 rounded-xl ml-auto"
+                                className="mx-auto h-10 w-28 rounded-xl text-center font-bold tabular-nums text-emerald-600"
                               />
                             </td>
-                            <td className="px-4 py-3 text-right">
+                            <td className="px-5 py-4">
                               <Input
                                 type="number"
                                 min={0}
@@ -4640,10 +4693,10 @@ function GrnPageWorkflow() {
                                     ),
                                   );
                                 }}
-                                className="w-28 text-right font-bold text-rose-600 rounded-xl ml-auto"
+                                className="mx-auto h-10 w-28 rounded-xl text-center font-bold tabular-nums text-rose-600"
                               />
                             </td>
-                            <td className="px-4 py-3 text-center">
+                            <td className="px-5 py-4 text-center">
                               <span
                                 className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold border ${
                                   isSound
@@ -4680,34 +4733,41 @@ function GrnPageWorkflow() {
                     No damaged materials recorded. 100% of received items are accepted for batching.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border">
-                    <table className="w-full text-sm text-left">
-                      <thead className="bg-muted/50 text-xs uppercase text-muted-foreground">
+                  <div className="overflow-x-auto rounded-xl border bg-background">
+                    <table className="w-full min-w-[940px] table-fixed text-sm text-left">
+                      <colgroup>
+                        <col style={{ width: "16%" }} />
+                        <col style={{ width: "18%" }} />
+                        <col style={{ width: "12%" }} />
+                        <col style={{ width: "30%" }} />
+                        <col style={{ width: "24%" }} />
+                      </colgroup>
+                      <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
                         <tr>
-                          <th className="px-4 py-3">Material Code</th>
-                          <th className="px-4 py-3">Material Name</th>
-                          <th className="px-4 py-3 text-right">Damaged Qty</th>
-                          <th className="px-4 py-3">Damage Reason</th>
-                          <th className="px-4 py-3">Photo Evidence</th>
+                          <th className="px-5 py-3.5 font-semibold">Material Code</th>
+                          <th className="px-5 py-3.5 font-semibold">Material Name</th>
+                          <th className="px-5 py-3.5 text-right font-semibold">Damaged Qty</th>
+                          <th className="px-5 py-3.5 font-semibold">Damage Reason</th>
+                          <th className="px-5 py-3.5 font-semibold">Photo Evidence</th>
                         </tr>
                       </thead>
 
                       <tbody className="divide-y">
                         {damagedMaterialRows.map(({ material: m, materialIndex, rowKey }) => (
-                          <tr key={rowKey}>
-                            <td className="px-4 py-3 font-mono font-bold text-primary">
+                          <tr key={rowKey} className="align-middle transition-colors hover:bg-muted/20">
+                            <td className="break-words px-5 py-4 font-mono font-bold text-primary">
                               {m.item_code}
                             </td>
 
-                            <td className="px-4 py-3 font-bold text-foreground">
+                            <td className="px-5 py-4 font-bold text-foreground">
                               {m.material_name}
                             </td>
 
-                            <td className="px-4 py-3 text-right font-bold text-rose-600">
+                            <td className="px-5 py-4 text-right font-bold tabular-nums text-rose-600">
                               {m.damaged_quantity} {m.uom}
                             </td>
 
-                            <td className="px-4 py-3 min-w-[200px]">
+                            <td className="px-5 py-4">
                               <Input
                                 type="text"
                                 placeholder="Specify damage reason for this material..."
@@ -4726,10 +4786,12 @@ function GrnPageWorkflow() {
                               />
                             </td>
 
-                            <td className="px-4 py-3">
+                            <td className="px-5 py-4">
                               <DamagePhoto
                                 key={`${grnId || "draft"}:${m.grn_line_id || m.item_code}`}
                                 lineId={m.grn_line_id}
+                                grnId={grnId}
+                                itemCode={m.item_code}
                                 damagedQuantity={m.damaged_quantity}
                                 reason={m.damage_reason}
                                 initialPreviewUrl={damagePhotos[rowKey]?.previewUrl || damagePhotos[m.item_code]?.previewUrl}
@@ -4757,7 +4819,7 @@ function GrnPageWorkflow() {
                 )}
               </div>
 
-              <div className="flex justify-between pt-4 border-t">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                 <Button variant="outline" className="rounded-xl" onClick={() => handleStepClick(2)}>
                   <ArrowLeft className="mr-2 size-4" /> Back to Step 2
                 </Button>
@@ -5049,7 +5111,7 @@ function GrnPageWorkflow() {
 
           {/* PAGE 5 – DOCUMENT COMPLIANCE & ATTACHMENTS REPOSITORY */}
           {currentPage === 5 && (
-            <Card className="rounded-2xl p-6 space-y-6 shadow-sm">
+            <Card className="min-w-0 max-w-full space-y-6 rounded-2xl p-4 shadow-sm sm:p-6">
               <div className="flex flex-wrap items-center justify-between border-b pb-4 gap-3">
                 <div>
                   <h3 className="font-bold text-foreground text-base flex items-center gap-2">
@@ -5126,19 +5188,19 @@ function GrnPageWorkflow() {
               )}
 
               {/* + ADD DOCUMENT ACTION FORM */}
-              <div className="rounded-xl border bg-muted/20 p-4 space-y-3">
+              <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
                 <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                   <Plus className="size-4 text-primary" /> Add Document / Attach File
                 </span>
-                <div className="flex flex-wrap items-end gap-3">
-                  <div className="w-64">
-                    <label className="text-[11px] font-bold text-muted-foreground block mb-1">
+                <div className="grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-[11px] font-bold text-muted-foreground">
                       Select Document Category
                     </label>
                     <select
                       value={selectedDocCategory}
                       onChange={(e) => setSelectedDocCategory(e.target.value)}
-                      className="w-full rounded-xl border bg-background px-3 py-2 text-xs font-bold text-foreground"
+                      className="h-11 w-full rounded-xl border bg-background px-3 py-2 text-xs font-bold text-foreground"
                     >
                       {customDocTypes.map((cat) => (
                         <option key={cat} value={cat}>
@@ -5151,14 +5213,14 @@ function GrnPageWorkflow() {
                     </select>
                   </div>
 
-                  <div className="flex-1 min-w-[220px]">
-                    <label className="text-[11px] font-bold text-muted-foreground block mb-1">
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-[11px] font-bold text-muted-foreground">
                       Select File
                     </label>
                     <Input
                       type="file"
                       onChange={(e) => setPendingDocFile(e.target.files?.[0] || null)}
-                      className="rounded-xl text-xs cursor-pointer bg-background"
+                      className="h-11 w-full min-w-0 max-w-full cursor-pointer overflow-hidden rounded-xl bg-background text-xs file:mr-3 file:rounded-md file:border-0 file:bg-[#EBF3FF] file:px-3 file:py-1 file:font-semibold file:text-[#0866FF]"
                     />
                   </div>
 
@@ -5187,7 +5249,7 @@ function GrnPageWorkflow() {
                       setPendingDocFile(null);
                       toast.success(`Attached ${pendingDocFile.name} under ${selectedDocCategory}`);
                     }}
-                    className="rounded-xl font-bold"
+                    className="h-11 w-full whitespace-nowrap rounded-xl font-bold sm:col-span-2 xl:col-span-1 xl:w-auto"
                   >
                     <Upload className="mr-1.5 size-4" /> Attach Document
                   </Button>
@@ -5195,14 +5257,20 @@ function GrnPageWorkflow() {
               </div>
 
               {/* DOCUMENT TABLE (PO IS COMPULSORY + ATTACHED DOCUMENTS) */}
-              <div className="overflow-x-auto rounded-xl border shadow-sm">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-muted/60 text-muted-foreground uppercase font-mono border-b">
+              <div className="min-w-0 max-w-full overflow-x-auto rounded-xl border bg-background shadow-sm">
+                <table className="w-full min-w-[640px] table-fixed text-left text-xs [&_td]:break-words [&_td:last-child>div]:flex-wrap [&_td:last-child>div]:gap-2 [&_td:last-child_button]:max-w-full [&_td:last-child_button]:shrink-0">
+                  <colgroup>
+                    <col style={{ width: "34%" }} />
+                    <col style={{ width: "16%" }} />
+                    <col style={{ width: "24%" }} />
+                    <col style={{ width: "26%" }} />
+                  </colgroup>
+                  <thead className="border-b bg-muted/60 font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
                     <tr>
-                      <th className="px-4 py-3">Document Category / Name</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Attached File</th>
-                      <th className="px-4 py-3 text-right">Actions</th>
+                      <th className="px-5 py-3.5 font-semibold">Document Category / Name</th>
+                      <th className="px-5 py-3.5 text-center font-semibold">Status</th>
+                      <th className="px-5 py-3.5 font-semibold">Attached File</th>
+                      <th className="px-5 py-3.5 text-right font-semibold">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y font-medium">
@@ -5214,8 +5282,8 @@ function GrnPageWorkflow() {
                           d.category.toLowerCase().includes("purchase order"),
                       );
                       return (
-                        <tr className={!poDoc ? "bg-rose-50/30" : "hover:bg-muted/10"}>
-                          <td className="px-4 py-3.5">
+                        <tr className={`align-middle transition-colors ${!poDoc ? "bg-rose-50/30" : "hover:bg-muted/10"}`}>
+                          <td className="px-5 py-4">
                             <div className="flex items-center gap-2.5">
                               <FileText className="size-4 text-rose-600 shrink-0" />
                               <div>
@@ -5228,7 +5296,7 @@ function GrnPageWorkflow() {
                               </div>
                             </div>
                           </td>
-                          <td className="px-4 py-3.5">
+                          <td className="px-5 py-4 text-center">
                             {poDoc ? (
                               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1 w-fit">
                                 ATTACHED ✓
@@ -5239,7 +5307,7 @@ function GrnPageWorkflow() {
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 font-mono text-xs">
+                          <td className="break-words px-5 py-4 font-mono text-xs">
                             {poDoc ? (
                               <span className="font-bold text-foreground line-clamp-1">
                                 {poDoc.file_name}
@@ -5250,7 +5318,7 @@ function GrnPageWorkflow() {
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 text-right">
+                          <td className="px-5 py-4 text-right">
                             {poDoc ? (
                               <div className="flex items-center justify-end gap-2">
                                 <Button
@@ -5323,9 +5391,9 @@ function GrnPageWorkflow() {
                       .map((optDoc, idx) => (
                         <tr
                           key={optDoc.file_name || `opt_doc_${idx}`}
-                          className="hover:bg-muted/10"
+                          className="align-middle transition-colors hover:bg-muted/10"
                         >
-                          <td className="px-4 py-3.5">
+                          <td className="px-5 py-4">
                             <div className="flex items-center gap-2.5">
                               <FileText className="size-4 text-primary shrink-0" />
                               <div>
@@ -5338,17 +5406,17 @@ function GrnPageWorkflow() {
                               </div>
                             </div>
                           </td>
-                          <td className="px-4 py-3.5">
+                          <td className="px-5 py-4 text-center">
                             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1 w-fit">
                               ATTACHED ✓
                             </span>
                           </td>
-                          <td className="px-4 py-3.5 font-mono text-xs">
+                          <td className="break-words px-5 py-4 font-mono text-xs">
                             <span className="font-bold text-foreground line-clamp-1">
                               {optDoc.file_name}
                             </span>
                           </td>
-                          <td className="px-4 py-3.5 text-right">
+                          <td className="px-5 py-4 text-right">
                             <div className="flex items-center justify-end gap-2">
                               <Button
                                 size="sm"
@@ -5403,46 +5471,10 @@ function GrnPageWorkflow() {
                 </h3>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/20 p-4 rounded-xl border">
-                <div className="flex-1 min-w-[280px]">
-                  <label className="text-xs font-bold text-foreground mb-1 block">
-                    Filter Material / View Option
-                  </label>
-                  <select
-                    value={selectedQrMaterialCode}
-                    onChange={(e) => setSelectedQrMaterialCode(e.target.value)}
-                    className="w-full rounded-xl border bg-background px-3 py-2 text-sm font-bold text-primary"
-                  >
-                    <option value="ALL">
-                      📦 All Materials in PO ({materials.length} Materials)
-                    </option>
-                    {materials.map((m, idx) => (
-                      <option key={grnMaterialKey(m, idx)} value={m.item_code}>
-                        {m.item_code} – {m.material_name} ({m.material_category || "General"})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    onClick={() => printAllPoQrLabels()}
-                    className="rounded-xl font-bold bg-primary text-white shadow-sm"
-                  >
-                    <Printer className="mr-2 size-4" /> Print All PO Batch QR Labels
-                  </Button>
-                </div>
-              </div>
-
               {/* Material-wise Batch QR Labels Grid (Good Stock) */}
               <div className="space-y-8">
                 {(() => {
-                  const goodMaterials =
-                    selectedQrMaterialCode === "ALL"
-                      ? materials.filter((m) => (m.good_quantity || 0) > 0)
-                      : materials.filter(
-                          (m) =>
-                            m.item_code === selectedQrMaterialCode && (m.good_quantity || 0) > 0,
-                        );
+                  const goodMaterials = materials.filter((m) => (m.good_quantity || 0) > 0);
                   if (goodMaterials.length === 0) {
                     return (
                       <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/50 text-center text-xs text-blue-800 font-medium">
@@ -5455,22 +5487,23 @@ function GrnPageWorkflow() {
                     const rowKey =
                       materialIndex >= 0 ? grnMaterialKey(mat, materialIndex) : grnMaterialKey(mat, matIdx);
                     const matBatches = materialBatches[rowKey] || materialBatches[mat.item_code];
-                    const bList =
-                      matBatches && matBatches.length > 0
-                        ? matBatches.filter((b) => (b.batch_quantity || 0) > 0)
-                        : [
-                            {
-                              batch_number: `BATCH-${mat.item_code}-001`,
-                              batch_quantity: mat.good_quantity,
-                            },
-                          ];
+                    const positiveBatches =
+                      matBatches?.filter((b) => Number(b.batch_quantity || 0) > 0) || [];
+                    const approvedQty = Number(
+                      qualityApproved[rowKey] !== undefined
+                        ? qualityApproved[rowKey]
+                        : mat.good_quantity || 0,
+                    );
+                    const bList = positiveBatches.length > 0
+                      ? positiveBatches
+                      : [{ batch_number: `BATCH-${mat.item_code}-001`, batch_quantity: approvedQty }];
                     return (
                       <div
                         key={rowKey}
-                        className="space-y-4 rounded-2xl border p-4 bg-muted/10"
+                        className="space-y-4 rounded-2xl border bg-muted/10 p-4 sm:p-5"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-                          <div>
+                        <div className="grid gap-3 border-b pb-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+                          <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="grid size-6 place-items-center rounded-full bg-primary text-primary-foreground font-mono text-xs font-bold">
                                 {matIdx + 1}
@@ -5482,19 +5515,18 @@ function GrnPageWorkflow() {
                                 </span>
                               </h4>
                             </div>
-                            <p className="text-xs text-muted-foreground mt-0.5">
-                              Category: <b>{mat.material_category || "General"}</b> | Total Batches:{" "}
-                              <b>{bList.length}</b> | UOM: <b>{mat.uom}</b> | Approved Qty:{" "}
-                              <b>
-                                {mat.good_quantity} {mat.uom}
-                              </b>
+                            <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                              <span>Category: <b className="text-foreground">{mat.material_category || "General"}</b></span>
+                              <span>Total Batches: <b className="text-foreground">{bList.length}</b></span>
+                              <span>UOM: <b className="text-foreground">{mat.uom}</b></span>
+                              <span>Approved Qty: <b className="text-foreground">{approvedQty} {mat.uom}</b></span>
                             </p>
                           </div>
 
                           <Button
                             size="sm"
                             variant="outline"
-                            className="rounded-xl text-xs font-bold"
+                            className="w-full whitespace-nowrap rounded-xl text-xs font-bold md:w-auto"
                             onClick={() => printAllPoQrLabels(mat.item_code)}
                           >
                             <Printer className="mr-1.5 size-3.5" /> Print {mat.material_name} Labels
@@ -5503,7 +5535,7 @@ function GrnPageWorkflow() {
                         </div>
 
                         {bList.length === 0 ? (
-                          <p className="text-xs text-muted-foreground italic p-4 text-center">
+                          <p className="flex min-h-28 items-center justify-center rounded-xl border border-dashed bg-background/70 p-4 text-center text-xs italic text-muted-foreground">
                             No batches created for this material yet.
                           </p>
                         ) : (
@@ -5790,7 +5822,7 @@ function GrnPageWorkflow() {
                   </div>
                 )}
               </div>
-              <div className="flex justify-between pt-6 border-t">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-6">
                 <Button variant="outline" className="rounded-xl" onClick={() => handleStepClick(5)}>
                   <ArrowLeft className="mr-2 size-4" /> Back to Step 5
                 </Button>
@@ -5968,17 +6000,18 @@ function GrnPageWorkflow() {
         open={batchQrPreviewLabels.length > 0}
         onOpenChange={(open) => !open && setBatchQrPreviewLabels([])}
       >
-        <DialogContent className="max-h-[92vh] max-w-6xl overflow-y-auto rounded-3xl border-slate-300 bg-slate-50 p-0">
-          <DialogHeader className="border-b border-slate-200 px-8 py-6 text-left">
-            <DialogTitle className="flex items-center gap-3 text-2xl font-black text-slate-900">
-              <QrCode className="size-7 text-[#075a93]" /> Batch QR Labels ({batchQrPreviewLabels.length})
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-4xl [&>button]:right-5 [&>button]:top-5 [&>button]:text-white [&>button]:opacity-80 [&>button:hover]:bg-white/10">
+          <DialogHeader className="shrink-0 bg-[#0B2A55] px-5 py-5 pr-14 text-left sm:px-6 sm:pr-14">
+            <DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10"><QrCode className="size-5 text-blue-100" /></span> Batch QR Labels ({batchQrPreviewLabels.length})
             </DialogTitle>
-            <DialogDescription className="pt-1 text-base font-bold text-slate-800">
+            <DialogDescription className="pt-2 text-xs leading-5 text-blue-100/80">
               {batchQrPreviewLabels.length} batch QR label{batchQrPreviewLabels.length === 1 ? "" : "s"} generated for this GRN. Download any label when needed.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid gap-6 p-8 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="min-h-0 flex-1 overflow-y-auto bg-[#F8FAFD] p-4 sm:p-6">
+          <div className={cn("grid gap-4 sm:grid-cols-2", batchQrPreviewLabels.length === 1 && "mx-auto max-w-sm sm:grid-cols-1")}>
             {batchQrPreviewLabels.map((label, index) => {
               const fileName = `${label.qrId || `batch-qr-${index + 1}`}`
                 .replace(/[^a-z0-9._-]+/gi, "-")
@@ -5986,44 +6019,50 @@ function GrnPageWorkflow() {
               return (
                 <Card
                   key={`${label.qrId}-${index}`}
-                  className="flex flex-col rounded-3xl border-slate-300 bg-white p-6 shadow-md"
+                  className="flex min-w-0 flex-col gap-0 overflow-hidden rounded-xl border-[#DCE6F3] bg-white p-0 shadow-xs"
                 >
-                  <div className="min-h-28 border-b border-slate-200 pb-4 text-slate-900">
-                    <h3 className="break-words text-lg font-black leading-7">{label.title}</h3>
-                    <p className="mt-2 text-base font-black">
+                  <div className="space-y-2 border-b border-[#DCE6F3] bg-[#F5F8FF] p-4 text-[#101D3A]">
+                    <h3 className="break-all font-mono text-xs font-extrabold leading-5 text-[#0866FF]">{label.title}</h3>
+                    <p className="break-words text-sm font-bold">
                       {label.materialCode} · {label.materialName}
                     </p>
-                    <p className="text-sm font-bold">
+                    <p className="text-xs font-semibold text-[#526580]">
                       Quantity: {Number(label.quantity || 0).toLocaleString()} {label.uom || "PCS"}
                     </p>
                   </div>
 
-                  <div className="flex flex-1 items-center justify-center bg-white py-3">
+                  <div className="flex flex-1 items-center justify-center bg-white p-4">
                     {label.dataUrl ? (
                       <img
                         src={label.dataUrl}
                         alt={`QR code for ${label.title}`}
-                        className="aspect-square w-full max-w-[340px] object-contain"
+                        className="aspect-square w-full max-w-[220px] object-contain"
                       />
                     ) : (
-                      <div className="grid aspect-square w-full max-w-[340px] place-items-center text-sm font-bold text-muted-foreground">
+                      <div className="grid aspect-square w-full max-w-[220px] place-items-center text-xs text-muted-foreground">
                         QR code unavailable
                       </div>
                     )}
                   </div>
 
+                  <div className="border-t border-[#DCE6F3] p-3">
                   <Button
                     type="button"
                     variant="outline"
-                    className="h-12 w-full rounded-2xl border-blue-300 text-base font-black text-[#075a93] hover:bg-blue-50"
+                    className="h-10 w-full rounded-xl border-[#B8D2FF] bg-white text-xs font-bold text-[#0866FF] hover:bg-[#EBF3FF]"
                     disabled={!label.dataUrl}
                     onClick={() => void downloadQrPng(label.dataUrl, fileName)}
                   >
-                    <Download className="mr-2 size-5" /> Download QR
+                    <Download className="mr-2 size-4" /> Download QR
                   </Button>
+                  </div>
                 </Card>
               );
             })}
+          </div>
+          </div>
+          <div className="flex shrink-0 justify-end border-t border-[#DCE6F3] bg-white px-6 py-4">
+            <Button className="rounded-xl bg-[#0866FF] px-6 font-bold text-white hover:bg-[#0054D6]" onClick={() => setBatchQrPreviewLabels([])}>Close</Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -6306,19 +6345,18 @@ function GrnPageWorkflow() {
       {/* 📧 NOTIFY VENDOR & PROCUREMENT MODAL */}
       {showNotifyVendorModal && (
         <Dialog open={showNotifyVendorModal} onOpenChange={() => setShowNotifyVendorModal(false)}>
-          <DialogContent className="sm:max-w-xl rounded-2xl p-6 space-y-4">
-            <DialogHeader>
-              <DialogTitle className="text-lg font-bold flex items-center gap-2 text-rose-700">
-                <Mail className="size-6 text-rose-600" /> Send Damaged Goods Notice to Vendor &
-                Procurement
+          <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-2xl [&>button]:right-5 [&>button]:top-5 [&>button]:text-white [&>button]:opacity-80 [&>button:hover]:bg-white/10">
+            <DialogHeader className="shrink-0 bg-[#0B2A55] px-5 py-5 pr-14 text-left sm:px-6 sm:pr-14">
+              <DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10"><Mail className="size-5 text-blue-100" /></span>
+                Damaged Goods Notice
               </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground">
-                Dispatches an official damage report email to the supplier ({header.supplier_name})
-                and alerts the internal Procurement team in Warehub 360 degree.
+              <DialogDescription className="mt-2 text-xs leading-5 text-blue-100/80">
+                Send a damage report to {header.supplier_name || "the supplier"} and notify the Procurement team.
               </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-4">
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto bg-[#F8FAFD] px-5 py-5 sm:px-6 [&_label]:flex-wrap [&_label]:gap-2 [&_label]:text-[11px] [&_label]:tracking-wide [&_label]:text-[#526580]">
               <div>
                 <label className="text-xs font-bold uppercase text-muted-foreground flex items-center justify-between">
                   <span>Supplier Email Address (Auto-Fetched)</span>
@@ -6353,7 +6391,7 @@ function GrnPageWorkflow() {
                       selectedGrnDetail?.supplierEmail
                     )
                   }
-                  className="rounded-xl mt-1 font-mono text-sm bg-muted/30 cursor-default"
+                  className="mt-2 h-11 cursor-default rounded-xl border-[#DCE6F3] bg-white font-mono text-sm text-[#101D3A] shadow-none"
                 />
               </div>
 
@@ -6364,7 +6402,7 @@ function GrnPageWorkflow() {
                     System Auto-Delivery
                   </span>
                 </label>
-                <div className="text-xs font-mono text-muted-foreground bg-muted/20 border rounded-xl p-2.5 mt-1">
+                <div className="mt-2 rounded-xl border border-[#DCE6F3] bg-white p-3 text-xs leading-5 text-[#526580]">
                   Internal Procurement Team will automatically receive this damage notice and in-app
                   notification.
                 </div>
@@ -6374,7 +6412,7 @@ function GrnPageWorkflow() {
                 <label className="text-xs font-bold uppercase text-muted-foreground">
                   Damaged & Rejected Items Breakdown
                 </label>
-                <div className="max-h-40 overflow-y-auto border rounded-xl p-3 bg-muted/20 space-y-2 mt-1">
+                <div className="mt-2 max-h-48 space-y-3 overflow-y-auto rounded-xl border border-[#DCE6F3] bg-white p-4">
                   {(() => {
                     const activeDamageList =
                       selectedGrnDetail &&
@@ -6414,7 +6452,7 @@ function GrnPageWorkflow() {
                       return (
                         <div
                           key={d.damage_lot_number || `${code}-${idx}`}
-                          className="text-xs font-mono flex items-center justify-between border-b pb-1"
+                          className="flex items-start justify-between gap-3 border-b border-[#DCE6F3] pb-3 text-xs last:border-b-0 last:pb-0 [&>div]:min-w-0 [&>div]:break-words"
                         >
                           <div>
                             <span className="font-bold text-foreground">
@@ -6424,7 +6462,7 @@ function GrnPageWorkflow() {
                               {lot ? `Lot: ${lot} | ` : ""}Reason: {reason}
                             </p>
                           </div>
-                          <span className="font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                          <span className="shrink-0 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-bold text-rose-600">
                             {qty} {uom}
                           </span>
                         </div>
@@ -6442,23 +6480,23 @@ function GrnPageWorkflow() {
                   value={notifyVendorRemarks}
                   onChange={(e) => setNotifyVendorRemarks(e.target.value)}
                   placeholder="Specify damage notes or instructions for return / replacement debit note..."
-                  className="rounded-xl mt-1 text-xs"
+                  className="mt-2 rounded-xl border-[#DCE6F3] bg-white text-sm text-[#101D3A] shadow-none focus-visible:ring-[#0866FF]/20"
                   rows={3}
                 />
               </div>
             </div>
 
-            <div className="flex gap-2 pt-3 border-t">
+            <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-[#DCE6F3] bg-white px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
               <Button
                 variant="outline"
-                className="w-1/2 rounded-xl"
+                className="rounded-xl border-[#DCE6F3] px-6 font-semibold text-[#101D3A] hover:bg-[#F5F8FF]"
                 onClick={() => setShowNotifyVendorModal(false)}
               >
                 Cancel
               </Button>
               <Button
                 disabled={sendingVendorNotify}
-                className="w-1/2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                className="rounded-xl bg-[#0866FF] px-6 font-bold text-white hover:bg-[#0054D6]"
                 onClick={async () => {
                   setSendingVendorNotify(true);
                   try {

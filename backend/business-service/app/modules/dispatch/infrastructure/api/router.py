@@ -1,14 +1,16 @@
 import uuid
 import datetime
+from decimal import Decimal
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import String, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.modules.procurement.infrastructure.persistence.models import NotificationModel
+from app.modules.procurement.infrastructure.persistence.models import FinishedGoodsRequestModel, NotificationModel
 from app.modules.dispatch.application.commands import (
     CreateDispatchCommand,
+    UpdateDispatchDetailsCommand,
     PickItemsCommand,
     PackItemsCommand,
     AllocateDriverCommand,
@@ -23,7 +25,7 @@ from app.modules.dispatch.infrastructure.persistence.repository_impl import (
     SQLAlchemyDriverRepository,
     SQLAlchemyVehicleRepository,
 )
-from app.modules.dispatch.infrastructure.persistence.models import DriverModel, VehicleModel
+from app.modules.dispatch.infrastructure.persistence.models import DispatchModel, DriverModel, VehicleModel
 from app.modules.dispatch.infrastructure.api.schemas import (
     DispatchOrderResponse,
     DispatchItemResponse,
@@ -65,9 +67,9 @@ def _to_dispatch_dto(o, *, driver_name: str | None = None, vehicle_number: str |
         status=o.status.value if hasattr(o.status, "value") else str(o.status),
         items=items,
         driver_id=o.driver_id,
-        driver_name=driver_name,
+        driver_name=driver_name or o.driver_name,
         vehicle_id=o.vehicle_id,
-        vehicle_number=vehicle_number,
+        vehicle_number=vehicle_number or o.vehicle_number,
         route_code=o.route_code,
         delivery_address=o.delivery_address,
         destination=o.destination,
@@ -238,7 +240,58 @@ async def create_dispatch(
 ):
     uc = _get_use_cases(db)
     try:
+        source_request = await db.scalar(select(FinishedGoodsRequestModel).where(
+            FinishedGoodsRequestModel.request_number == cmd.order_number
+        ).with_for_update())
+        if source_request and source_request.status != "READY_FOR_DISPATCH":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This finished goods request is not ready for dispatch")
+        if source_request:
+            active_dispatch = await db.scalar(select(DispatchModel.id).where(
+                DispatchModel.order_number == source_request.request_number,
+                DispatchModel.status != "CANCELLED",
+            ).limit(1))
+            if active_dispatch:
+                raise HTTPException(status_code=409, detail="An active dispatch already exists for this finished goods request")
+            expected_code = (source_request.finished_goods_code or source_request.request_number).strip().upper()
+            submitted_codes = {str(item.material_code or "").strip().upper() for item in cmd.items}
+            submitted_quantity = sum((Decimal(str(item.quantity_ordered)) for item in cmd.items), Decimal("0"))
+            if submitted_codes != {expected_code} or submitted_quantity != Decimal(str(source_request.quantity)):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Dispatch items and quantity must match the released finished goods request",
+                )
+        assigned_driver = None
+        assigned_vehicle = None
+        for selected_id, model_type, label in ((cmd.driver_id, DriverModel, "Driver"), (cmd.vehicle_id, VehicleModel, "Vehicle")):
+            if not selected_id:
+                continue
+            try:
+                party_id = uuid.UUID(selected_id)
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"Invalid {label.lower()} ID")
+            party = await db.scalar(select(model_type).where(model_type.id == party_id).with_for_update())
+            if not party or not party.is_active or str(party.status).upper() != "AVAILABLE":
+                raise HTTPException(status_code=409, detail=f"{label} is not active and available")
+            if label == "Driver":
+                if not party.license_number:
+                    raise HTTPException(status_code=400, detail="Driver licence is required")
+                assigned_driver = party
+            else:
+                assigned_vehicle = party
         order = await uc.create_dispatch(cmd)
+        # Set transport assignments atomically without advancing the draft's
+        # picking/packing lifecycle through the separate allocation endpoints.
+        dispatch_model = await db.get(DispatchModel, uuid.UUID(order.id))
+        if assigned_driver:
+            order.driver_id = dispatch_model.driver_id = str(assigned_driver.id)
+            assigned_driver.status = "ASSIGNED"
+            assigned_driver.assigned_vehicle_id = str(assigned_vehicle.id) if assigned_vehicle else None
+        if assigned_vehicle:
+            order.vehicle_id = dispatch_model.vehicle_id = str(assigned_vehicle.id)
+            assigned_vehicle.status = "ASSIGNED"
+        if source_request:
+            source_request.status = "DISPATCH_CREATED"
+            source_request.updated_at = datetime.datetime.now()
         db.add(NotificationModel(
             id=uuid.uuid4(),
             user_role="DISPATCH",
@@ -248,10 +301,43 @@ async def create_dispatch(
             created_at=datetime.datetime.now(),
         ))
         await db.commit()
-        return _to_dispatch_dto(order)
+        return _to_dispatch_dto(order, driver_name=assigned_driver.driver_name if assigned_driver else None, vehicle_number=assigned_vehicle.vehicle_number if assigned_vehicle else None)
+    except HTTPException:
+        await db.rollback()
+        raise
     except ValueError as e:
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.patch("/api/dispatches/{dispatch_id}", response_model=DispatchOrderResponse)
+async def update_dispatch_details(
+    dispatch_id: str,
+    cmd: UpdateDispatchDetailsCommand,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: CurrentUser = Depends(get_current_user),
+):
+    if not set(user.roles or []) & {"DISPATCH", "DISPATCH_MANAGER", "ADMIN", "SUPERUSER"}:
+        raise HTTPException(status_code=403, detail="Only Dispatch personnel can edit dispatch details")
+    try:
+        target_id = uuid.UUID(dispatch_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid dispatch ID")
+    model = await db.scalar(select(DispatchModel).where(DispatchModel.id == target_id).with_for_update())
+    if not model:
+        raise HTTPException(status_code=404, detail="Dispatch order not found")
+    if model.status not in {"DRAFT", "CANCELLED"}:
+        raise HTTPException(status_code=409, detail="Only draft or cancelled dispatch details can be edited")
+    if not cmd.customer_name.strip():
+        raise HTTPException(status_code=400, detail="Customer name is required")
+    for name, value in cmd.model_dump().items():
+        setattr(model, name, value.strip() if isinstance(value, str) else value)
+    model.updated_at = datetime.datetime.now(datetime.timezone.utc)
+    await db.flush()
+    order = await _get_use_cases(db).get_dispatch(dispatch_id)
+    response = _to_dispatch_dto(order)
+    await db.commit()
+    return response
 
 
 @router.get("/api/dispatches/{dispatch_id}", response_model=DispatchOrderResponse)
@@ -474,6 +560,12 @@ async def dispatch_order(
     uc = _get_use_cases(db)
     try:
         order = await uc.dispatch_order(dispatch_id)
+        source_request = await db.scalar(select(FinishedGoodsRequestModel).where(
+            FinishedGoodsRequestModel.request_number == order.order_number
+        ).with_for_update())
+        if source_request:
+            source_request.status = "DISPATCHED"
+            source_request.updated_at = datetime.datetime.now()
         db.add(NotificationModel(
             id=uuid.uuid4(),
             user_role="DISPATCH",
@@ -561,7 +653,25 @@ async def cancel_order(
 ):
     uc = _get_use_cases(db)
     try:
+        existing = await uc.get_dispatch(dispatch_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail="Dispatch order not found")
+        existing_status = existing.status.value if hasattr(existing.status, "value") else str(existing.status)
+        if existing_status in {"DISPATCHED", "GATE_OUT", "EXIT_COMPLETED", "IN_TRANSIT", "DELIVERED", "CLOSED", "RETURNED"}:
+            raise HTTPException(status_code=409, detail="A dispatch that has left the warehouse cannot be cancelled")
+        source_request = await db.scalar(select(FinishedGoodsRequestModel).where(
+            FinishedGoodsRequestModel.request_number == existing.order_number
+        ).with_for_update())
         order = await uc.cancel_order(dispatch_id)
+        if source_request and source_request.status == "DISPATCH_CREATED":
+            other_dispatch = await db.scalar(select(DispatchModel.id).where(
+                DispatchModel.order_number == existing.order_number,
+                DispatchModel.id != uuid.UUID(order.id),
+                DispatchModel.status != "CANCELLED",
+            ).limit(1))
+            if not other_dispatch:
+                source_request.status = "READY_FOR_DISPATCH"
+                source_request.updated_at = datetime.datetime.now()
         await db.commit()
         return _to_dispatch_dto(order)
     except ValueError as e:

@@ -1,5 +1,5 @@
 from __future__ import annotations
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
 
 class DispatchItemDTO(BaseModel):
@@ -17,6 +17,10 @@ class DispatchItemDTO(BaseModel):
     bin: str | None = None
 
 class CreateDispatchCommand(BaseModel):
+    driver_name: str | None = Field(default=None, max_length=128)
+    vehicle_number: str | None = Field(default=None, max_length=64)
+    driver_id: str | None = None
+    vehicle_id: str | None = None
     order_number: str
     customer_name: str
     warehouse_id: str = "WH-01"
@@ -34,6 +38,17 @@ class CreateDispatchCommand(BaseModel):
     transport_mode: str | None = "Road"
     transport_type: str | None = "Full Truckload"
     transporter: str | None = None
+    notes: str | None = None
+
+
+class UpdateDispatchDetailsCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    customer_name: str = Field(min_length=1, max_length=255)
+    delivery_address: str | None = None
+    destination: str | None = None
+    priority: str = Field(pattern="^(Normal|High|Urgent)$")
+    scheduled_date: datetime | None = None
+    expected_delivery_date: datetime | None = None
     notes: str | None = None
 
 class PickItemEntry(BaseModel):

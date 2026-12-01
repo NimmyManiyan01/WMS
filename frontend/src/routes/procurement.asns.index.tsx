@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -388,73 +389,13 @@ function Asns() {
           </div>
         </div>
 
-        {/* 3. 4 KPI Summary Cards with Amber Highlight on Awaiting Dock */}
+        {/* 3. 4 KPI Summary Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {/* Total ASNs */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#0866FF]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Total Inbound ASNs</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-[#EBF3FF] text-[#0866FF]">
-                <Truck className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {totalCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">All recorded shipments</p>
-          </div>
-
-          {/* In Transit */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#00D4FF]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">In Transit</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-cyan-50 text-[#00A3C4]">
-                <Clock className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {inTransitCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">On the road to warehouse</p>
-          </div>
-
-          {/* Awaiting Dock — Highlighted in Amber per requirements */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#F5A623]/50 bg-white p-5 shadow-xs transition-all hover:border-[#F5A623] hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-extrabold text-[#B45309]">Awaiting Dock</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-amber-100 text-[#F5A623]">
-                <AlertTriangle className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#B45309] tabular-nums">
-                {awaitingDockCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-bold text-[#B45309]">Vehicles ready for gate/docking</p>
-          </div>
-
-          {/* Delivered / Completed */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#16C784]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Received & Completed</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-emerald-50 text-[#16C784]">
-                <CheckCircle2 className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {deliveredCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">Unloaded at warehouse</p>
-          </div>
+          <StatCard label="Total Inbound ASNs" value={String(totalCount)} delta="All recorded shipments" icon={Truck} tone="primary" />
+          <StatCard label="In Transit" value={String(inTransitCount)} delta="On the road to warehouse" icon={Clock} tone="teal" />
+          <StatCard label="Awaiting Dock" value={String(awaitingDockCount)} delta="Vehicles ready for gate/docking" icon={AlertTriangle} tone="warning" />
+          <StatCard label="Received & Completed" value={String(deliveredCount)} delta="Unloaded at warehouse" icon={CheckCircle2} tone="success" />
         </div>
-
         {/* 4. Search and Filter Toolbar */}
         <div className="rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-xs">
           <div className="grid gap-3 xl:grid-cols-[minmax(320px,1fr)_auto] xl:items-center">

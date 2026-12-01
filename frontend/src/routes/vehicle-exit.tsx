@@ -375,9 +375,6 @@ function VehicleExit() {
       subtitle="Security verification and gate exit confirmation for outbound vehicles (Warehouse → Customer)"
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" className="rounded-xl shadow-sm border-primary/30 text-primary hover:bg-primary-soft/50" onClick={() => void handleSeedTestData()}>
-            <PlusCircle className="size-4 text-primary" /> Seed Test Data
-          </Button>
           <Button className="rounded-xl bg-[#0866FF] text-white hover:bg-[#0054D6]" disabled={loading} onClick={() => void loadQueue()}>
             <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} /> Refresh Queue
           </Button>
@@ -621,20 +618,20 @@ function VehicleExit() {
       {/* Security Verification & Gate Exit Modal */}
       <Dialog open={Boolean(selectedDispatch && !reportModalOpen && !resolveModalOpen)} onOpenChange={(open) => !open && setSelectedDispatch(null)}>
         {selectedDispatch && (
-          <DialogContent className="max-w-xl rounded-2xl p-6">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-lg font-bold">
-                <ShieldCheck className="size-5 text-primary" />
+          <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-2xl [&>button]:right-5 [&>button]:top-5 [&>button]:text-white [&>button]:opacity-80 [&>button:hover]:bg-white/10">
+            <DialogHeader className="shrink-0 bg-[#0B2A55] px-5 py-5 pr-14 text-left sm:px-6 sm:pr-14">
+              <DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10"><ShieldCheck className="size-5 text-blue-100" /></span>
                 Security Verification & Gate Exit
               </DialogTitle>
-              <DialogDescription>
+              <DialogDescription className="mt-2 text-xs leading-5 text-blue-100/80">
                 Physically verify the vehicle plate and driver identity against the dispatch manifest before authorizing gate exit.
               </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-4 py-2">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#F8FAFD] px-4 py-5 sm:px-6 [&_.grid>div]:min-w-0 [&_.grid_p]:break-words [&_textarea]:border-[#DCE6F3] [&_textarea]:bg-white [&_textarea]:shadow-none">
               {/* Read-Only Dispatch Manifest Details */}
-              <div className="rounded-xl border border-border/80 bg-muted/20 p-4 text-xs space-y-2.5">
+              <div className="space-y-4 rounded-xl border border-[#DCE6F3] bg-white p-4 text-xs [&_.uppercase]:text-[10px] [&_.uppercase]:font-bold [&_.uppercase]:text-[#526580] [&_.grid]:gap-4">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <span className="text-muted-foreground uppercase tracking-wide">Dispatch Number</span>
@@ -659,7 +656,7 @@ function VehicleExit() {
 
                 <div className="grid grid-cols-2 gap-2 border-t pt-2">
                   <div>
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-muted-foreground uppercase tracking-wide">Expected Vehicle</span>
                       <Button
                         type="button"
@@ -803,12 +800,12 @@ function VehicleExit() {
                 </div>
               ) : (
                 /* Security Verification Checklist */
-                <div className="space-y-3 rounded-xl border p-4 bg-card">
-                  <div className="flex items-center justify-between">
+                <div className="space-y-4 rounded-xl border border-[#DCE6F3] bg-white p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                       Required Security Physical Verification
                     </h4>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button
                         type="button"
                         variant="outline"
@@ -940,13 +937,13 @@ function VehicleExit() {
               )}
             </div>
 
-            <DialogFooter className="gap-2">
-              <Button variant="outline" className="rounded-xl" onClick={() => setSelectedDispatch(null)}>
+            <DialogFooter className="shrink-0 gap-2 border-t border-[#DCE6F3] bg-white px-5 py-4 sm:px-6">
+              <Button variant="outline" className="rounded-xl border-[#DCE6F3] px-5 text-xs font-semibold text-[#101D3A] hover:bg-[#F5F8FF]" onClick={() => setSelectedDispatch(null)}>
                 Close
               </Button>
               {selectedDispatch.status === "READY_FOR_GATE_EXIT" && (
                 <Button
-                  className="rounded-xl shadow-glow"
+                  className="rounded-xl bg-[#0866FF] px-5 text-xs font-bold text-white hover:bg-[#0054D6]"
                   disabled={!vehicleVerified || !driverVerified || submitting}
                   onClick={() => void handleConfirmExit()}
                 >

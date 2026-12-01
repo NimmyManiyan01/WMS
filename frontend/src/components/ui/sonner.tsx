@@ -2,10 +2,16 @@ import { Toaster as Sonner } from "sonner";
 
 type ToasterProps = React.ComponentProps<typeof Sonner>;
 
-const Toaster = ({ ...props }: ToasterProps) => {
+const Toaster = ({
+  offset = { top: "84px", right: "24px" },
+  mobileOffset = { top: "76px", right: "16px", left: "16px" },
+  ...props
+}: ToasterProps) => {
   return (
     <Sonner
       className="toaster group"
+      offset={offset}
+      mobileOffset={mobileOffset}
       toastOptions={{
         classNames: {
           toast:

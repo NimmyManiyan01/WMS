@@ -500,7 +500,7 @@ class DockAllocationService:
         driver_name = None
         driver_phone = None
         asn_number = None
-        po_number = req.material_reference
+        po_number = None
 
         # Fetch Gate Entry for additional details (driver, ASN, PO)
         try:
@@ -510,10 +510,7 @@ class DockAllocationService:
 
             ge_res = await session.execute(
                 select(GateEntryModel).where(
-                    or_(
-                        GateEntryModel.gate_entry_number == req.existing_gate_pass_id,
-                        GateEntryModel.vehicle_number == req.vehicle_number,
-                    )
+                    GateEntryModel.gate_entry_number == req.existing_gate_pass_id
                 )
             )
             ge = ge_res.scalars().first()
@@ -546,7 +543,13 @@ class DockAllocationService:
             NotificationModel(
                 user_role="GRN",
                 title="Dock Allocated — Ready for GRN",
-                message=f"Dock {dock.dock_code} allocated for vehicle {req.vehicle_number} (Gate Pass {req.existing_gate_pass_id}). Inbound goods are ready for receiving and GRN creation.",
+                message=f"Dock {dock.dock_code} allocated for vehicle {req.vehicle_number} (Gate Pass {req.existing_gate_pass_id}). PO: {po_number or 'N/A'} | ASN: {asn_number or 'N/A'}\nInbound goods are ready for receiving and GRN creation.",
+                po_number=po_number,
+                asn_number=asn_number,
+                gate_pass_number=req.existing_gate_pass_id,
+                vehicle_number=req.vehicle_number,
+                supplier_name=req.vendor_reference,
+                dock_code=dock.dock_code,
                 link=f"/grn?tab=wizard&gatePassId={req.existing_gate_pass_id}&dock={dock.dock_code}",
             )
         )

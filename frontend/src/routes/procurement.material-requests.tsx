@@ -24,6 +24,7 @@ import {
   FileText,
 } from "lucide-react";
 import { AppShell } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -35,7 +36,7 @@ import {
 } from "@/components/ui/tooltip";
 import { api } from "@/lib/api-client";
 import { toast } from "sonner";
-import { requireRole } from "@/lib/auth-utils";
+import { hasRole, requireRole } from "@/lib/auth-utils";
 import { cn } from "@/lib/utils";
 
 function formatDisplayDate(dateStr: string | null | undefined): string {
@@ -259,6 +260,7 @@ const sampleMaterialRequests = [
 ];
 
 function MaterialRequests() {
+  const canCreateRfq = hasRole("PROCUREMENT");
   const location = useRouterState({ select: (state) => state.location });
   const routeParams = new URLSearchParams(location.searchStr || "");
   const routeStatus = routeParams.get("status");
@@ -553,53 +555,10 @@ function MaterialRequests() {
 
         {/* 3. 4 KPI Summary Stat Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="flex min-h-[104px] items-center gap-4 p-4 lg:p-5 rounded-2xl bg-white border border-[#DCE6F3] shadow-xs hover:border-[#0866FF]/30 transition-all">
-            <div className="size-11 sm:size-12 rounded-2xl bg-[#EBF3FF] text-[#0866FF] flex items-center justify-center shrink-0 shadow-2xs">
-              <ClipboardList className="size-6" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-2xl sm:text-3xl font-extrabold text-[#101D3A] leading-none tabular-nums">
-                {loading ? "..." : stats.total}
-              </p>
-              <p className="text-xs font-semibold text-[#526580] mt-1 truncate">Total Requisitions</p>
-            </div>
-          </div>
-
-          <div className="flex min-h-[104px] items-center gap-4 p-4 lg:p-5 rounded-2xl bg-white border border-[#DCE6F3] shadow-xs hover:border-amber-400/40 transition-all">
-            <div className="size-11 sm:size-12 rounded-2xl bg-[#FEF3C7] text-[#D97706] flex items-center justify-center shrink-0 shadow-2xs">
-              <Clock className="size-6" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-2xl sm:text-3xl font-extrabold text-[#101D3A] leading-none tabular-nums">
-                {loading ? "..." : stats.managerApproval}
-              </p>
-              <p className="text-xs font-semibold text-[#526580] mt-1 truncate">Manager Approval</p>
-            </div>
-          </div>
-
-          <div className="flex min-h-[104px] items-center gap-4 p-4 lg:p-5 rounded-2xl bg-white border border-[#DCE6F3] shadow-xs hover:border-purple-400/40 transition-all">
-            <div className="size-11 sm:size-12 rounded-2xl bg-[#F3E8FF] text-[#7C4DFF] flex items-center justify-center shrink-0 shadow-2xs">
-              <Layers className="size-6" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-2xl sm:text-3xl font-extrabold text-[#101D3A] leading-none tabular-nums">
-                {loading ? "..." : stats.rfqCreated}
-              </p>
-              <p className="text-xs font-semibold text-[#526580] mt-1 truncate">RFQ Created</p>
-            </div>
-          </div>
-
-          <div className="flex min-h-[104px] items-center gap-4 p-4 lg:p-5 rounded-2xl bg-white border border-[#DCE6F3] shadow-xs hover:border-emerald-400/40 transition-all">
-            <div className="size-11 sm:size-12 rounded-2xl bg-[#DCFCE7] text-[#16A34A] flex items-center justify-center shrink-0 shadow-2xs">
-              <CheckCircle2 className="size-6" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-2xl sm:text-3xl font-extrabold text-[#101D3A] leading-none tabular-nums">
-                {loading ? "..." : stats.poCreated + stats.fulfilled}
-              </p>
-              <p className="text-xs font-semibold text-[#526580] mt-1 truncate">PO / Fulfilled</p>
-            </div>
-          </div>
+          <StatCard icon={ClipboardList} label="Total Requisitions" value={loading ? "..." : String(stats.total)} tone="primary" compact />
+          <StatCard icon={Clock} label="Manager Approval" value={loading ? "..." : String(stats.managerApproval)} tone="warning" compact />
+          <StatCard icon={Layers} label="RFQ Created" value={loading ? "..." : String(stats.rfqCreated)} tone="purple" compact />
+          <StatCard icon={CheckCircle2} label="PO / Fulfilled" value={loading ? "..." : String(stats.poCreated + stats.fulfilled)} tone="success" compact />
         </div>
 
         {/* 4. Compact Search & Filter Toolbar */}
@@ -749,7 +708,7 @@ function MaterialRequests() {
                       View Details
                     </Button>
 
-                    {req.status === "Approved" && hasMatchingSuppliers(req) && (
+                    {canCreateRfq && req.status === "Approved" && hasMatchingSuppliers(req) && (
                       <Button
                         size="sm"
                         className="h-8 rounded-xl bg-[#0866FF] hover:bg-[#0054D6] text-white text-xs font-bold shadow-xs gap-1.5"
@@ -762,14 +721,14 @@ function MaterialRequests() {
                       </Button>
                     )}
 
-                    {req.status === "Approved" && categoryRfqOptions[req.id]?.map(({ key, label }) => (
+                    {canCreateRfq && req.status === "Approved" && categoryRfqOptions[req.id]?.map(({ key, label }) => (
                       <Button key={key} size="sm" asChild>
                         <Link to="/procurement/new-rfq" search={{ fromRequestId: req.id, category: key }}>
                           Create RFQ · {label}
                         </Link>
                       </Button>
                     ))}
-                    {req.status === "Approved" && supplierWarning(req) && (
+                    {canCreateRfq && req.status === "Approved" && supplierWarning(req) && (
                       <span className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-300 bg-[#FFFBEB] px-2.5 text-[11px] font-bold text-[#B45309]">
                         <AlertCircle className="size-3.5 text-[#D97706]" />
                         {supplierWarning(req)}
@@ -1060,7 +1019,7 @@ function MaterialRequests() {
                     Close
                   </Button>
                   <div className="flex flex-wrap items-center gap-3">
-                    {selectedRequest.status === "Approved" && hasMatchingSuppliers(selectedRequest) && (
+                    {canCreateRfq && selectedRequest.status === "Approved" && hasMatchingSuppliers(selectedRequest) && (
                       <Button
                         className="rounded-xl h-10 px-6 font-bold text-xs bg-[#0866FF] hover:bg-[#0054D6] text-white shadow-xs"
                         asChild
@@ -1070,14 +1029,14 @@ function MaterialRequests() {
                         </Link>
                       </Button>
                     )}
-                    {selectedRequest.status === "Approved" && categoryRfqOptions[selectedRequest.id]?.map(({ key, label }) => (
+                    {canCreateRfq && selectedRequest.status === "Approved" && categoryRfqOptions[selectedRequest.id]?.map(({ key, label }) => (
                       <Button key={key} size="sm" asChild>
                         <Link to="/procurement/new-rfq" search={{ fromRequestId: selectedRequest.id, category: key }}>
                           Create RFQ · {label}
                         </Link>
                       </Button>
                     ))}
-                    {selectedRequest.status === "Approved" && supplierWarning(selectedRequest) && (
+                    {canCreateRfq && selectedRequest.status === "Approved" && supplierWarning(selectedRequest) && (
                       <span className="flex h-10 items-center rounded-xl border border-amber-300 bg-[#FFFBEB] px-3.5 text-xs font-bold text-[#B45309]">
                         <AlertCircle className="mr-2 size-4 text-[#D97706]" /> {supplierWarning(selectedRequest)}
                       </span>

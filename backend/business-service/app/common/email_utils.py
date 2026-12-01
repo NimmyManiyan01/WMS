@@ -1,4 +1,5 @@
 import smtplib
+import ssl
 import anyio
 import os
 import socket
@@ -174,13 +175,25 @@ def _send_sync(
         try:
             logger.info(f"SMTP CONNECT: Host={settings.email_host}:{port} (SSL={use_ssl}) | Recipient={to_email}")
             if use_ssl:
-                server = smtplib.SMTP_SSL(settings.email_host, port, timeout=settings.email_timeout_seconds)
+                server = smtplib.SMTP_SSL(settings.email_host, port, timeout=settings.email_timeout_seconds, context=ssl.create_default_context())
+                server.ehlo()
             else:
                 server = smtplib.SMTP(settings.email_host, port, timeout=settings.email_timeout_seconds)
                 server.ehlo()
-                server.starttls()
+                server.starttls(context=ssl.create_default_context())
                 server.ehlo()
-            server.login(host_user, host_password)
+            # Gmail may disconnect after smtplib.login retries another mechanism
+            # on a connection whose credentials it already rejected. Authenticate
+            # once so the original 535 response survives for diagnosis.
+            methods = server.esmtp_features.get("auth", "").upper().split()
+            if "LOGIN" in methods or "PLAIN" in methods:
+                server.user = host_user
+                server.password = host_password
+                method = "LOGIN" if "LOGIN" in methods else "PLAIN"
+                callback = server.auth_login if method == "LOGIN" else server.auth_plain
+                server.auth(method, callback, initial_response_ok=False)
+            else:
+                server.login(host_user, host_password, initial_response_ok=False)
             logger.info(f"SMTP AUTH SUCCESS: Host={settings.email_host}:{port} | Authenticated as={host_user}")
             logger.info(f"SMTP SENDMAIL CALLED: Dispatching message ID {msg_id} to {to_email}")
             refused = server.send_message(msg)
@@ -224,6 +237,9 @@ def _send_sync(
                     server.close()
                 except Exception:
                     pass
+            if isinstance(smtp_err, smtplib.SMTPAuthenticationError):
+                # Another port cannot fix rejected credentials.
+                break
     error_message = "; ".join(errors)
     logger.error(
         f"[SMTP ALL ATTEMPTS FAILED] Host: {settings.email_host} | Sender: {host_user} | "

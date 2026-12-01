@@ -1,6 +1,6 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
-import { Package, Box, RefreshCw, Loader2, CheckCircle2, ScanLine, ArrowRight, UserCheck, Truck, Navigation } from "lucide-react";
+import { Package, Box, RefreshCw, Loader2, CheckCircle2, ScanLine, PackageCheck, Send } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/wms/app-shell";
 import { Button } from "@/components/ui/button";
@@ -18,11 +18,11 @@ function DispatchPickingPackingPage() {
   const [dispatches, setDispatches] = useState<any[]>([]);
   const [selectedDispatchId, setSelectedDispatchId] = useState<string>("");
   const [selectedDispatch, setSelectedDispatch] = useState<any | null>(null);
-  const [workflowCompleted, setWorkflowCompleted] = useState(false);
-
-  // Packing Form State matching wireframe
   const [submitting, setSubmitting] = useState(false);
-  const isWorkflowCompleted = ["PACKED", "DISPATCH_READY", "DRIVER_ALLOCATED", "VEHICLE_ALLOCATED", "LOADING", "LOADED", "READY_FOR_GATE_EXIT", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "CLOSED"].includes(String(selectedDispatch?.status || "").toUpperCase());
+  const status = String(selectedDispatch?.status || "").toUpperCase();
+  const pickPackComplete = ["PACKED", "DISPATCH_READY", "DRIVER_ALLOCATED", "VEHICLE_ALLOCATED", "ROUTE_ASSIGNED", "LOADING_STARTED", "LOADING_VERIFIED", "READY_FOR_GATE_EXIT", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "CLOSED"].includes(status);
+  const loadingComplete = ["LOADING_VERIFIED", "READY_FOR_GATE_EXIT", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "CLOSED"].includes(status);
+  const dispatchConfirmed = ["DISPATCHED", "IN_TRANSIT", "DELIVERED", "CLOSED"].includes(status);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -30,10 +30,18 @@ function DispatchPickingPackingPage() {
       const res = await api.getDispatches();
       const items = res.items || [];
       setDispatches(items);
-      if (items.length > 0 && !selectedDispatchId) {
-        setSelectedDispatchId(items[0].id);
-        setSelectedDispatch(items[0]);
-        setWorkflowCompleted(["PACKED", "DISPATCH_READY", "DRIVER_ALLOCATED", "VEHICLE_ALLOCATED", "LOADING", "LOADED", "READY_FOR_GATE_EXIT", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "CLOSED"].includes(String(items[0].status || "").toUpperCase()));
+      if (items.length > 0) {
+        const current = items.find((item: any) => item.id === selectedDispatchId) || (!selectedDispatchId ? items[0] : null);
+        if (current) {
+          setSelectedDispatchId(current.id);
+          setSelectedDispatch(current);
+        } else {
+          setSelectedDispatch(null);
+          setSelectedDispatchId("");
+        }
+      } else {
+        setSelectedDispatch(null);
+        setSelectedDispatchId("");
       }
     } catch (e) {
       toast.error("Failed to load dispatches", { description: e instanceof Error ? e.message : undefined });
@@ -48,7 +56,6 @@ function DispatchPickingPackingPage() {
     setSelectedDispatchId(id);
     const found = dispatches.find(d => d.id === id);
     setSelectedDispatch(found || null);
-    setWorkflowCompleted(["PACKED", "DISPATCH_READY", "DRIVER_ALLOCATED", "VEHICLE_ALLOCATED", "LOADING", "LOADED", "READY_FOR_GATE_EXIT", "DISPATCHED", "IN_TRANSIT", "DELIVERED", "CLOSED"].includes(String(found?.status || "").toUpperCase()));
   };
 
   const handleCompleteWorkflow = async () => {
@@ -56,9 +63,8 @@ function DispatchPickingPackingPage() {
       toast.error("Please select a dispatch order");
       return;
     }
-    if (isWorkflowCompleted) {
-      setWorkflowCompleted(true);
-      toast.info("Workflow already completed", { description: `Dispatch ${selectedDispatch.dispatch_number} is already ${selectedDispatch.status}.` });
+    if (pickPackComplete) {
+      toast.info("Picking and packing are already complete", { description: `Dispatch ${selectedDispatch.dispatch_number} is ${selectedDispatch.status}.` });
       return;
     }
     setSubmitting(true);
@@ -70,19 +76,56 @@ function DispatchPickingPackingPage() {
         quantity_packed: Number(i.quantity_reserved ?? i.quantity_ordered ?? 0)
       }));
       if (!items.length) throw new Error("This dispatch has no items to pick or pack");
-      if (selectedDispatch.status === "STOCK_RESERVED") await api.startDispatchPicking(selectedDispatch.id);
-      else if (selectedDispatch.status !== "PICKING_IN_PROGRESS") throw new Error(`Dispatch must be stock reserved before picking (current status: ${selectedDispatch.status})`);
+      let currentStatus = status;
+      if (!["STOCK_RESERVED", "PICKING_IN_PROGRESS"].includes(currentStatus)) {
+        const reserved = await api.reserveDispatchStock(selectedDispatch.id);
+        currentStatus = String(reserved?.status || "STOCK_RESERVED").toUpperCase();
+      }
+      if (currentStatus === "STOCK_RESERVED") await api.startDispatchPicking(selectedDispatch.id);
+      else if (currentStatus !== "PICKING_IN_PROGRESS") throw new Error(`Dispatch must have stock reserved before picking (current status: ${currentStatus})`);
       await api.pickDispatchItems(selectedDispatch.id, items);
       await api.startDispatchPacking(selectedDispatch.id);
-      await api.packDispatchItems(selectedDispatch.id, items);
+      const packed = await api.packDispatchItems(selectedDispatch.id, items);
 
-      setWorkflowCompleted(true);
+      if (packed) setSelectedDispatch(packed);
       toast.success("Picking & Packing Completed!", {
-        description: `Dispatch ${selectedDispatch.dispatch_number} successfully moved to Packed / Dispatch Ready.`
+        description: `Dispatch ${selectedDispatch.dispatch_number} is packed. Continue to loading on this page.`
       });
       void loadData();
     } catch (err) {
       toast.error("Failed to complete workflow", { description: err instanceof Error ? err.message : undefined });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCompleteLoading = async () => {
+    if (!selectedDispatch || !pickPackComplete) return;
+    setSubmitting(true);
+    try {
+      if (status !== "LOADING_STARTED") await api.startDispatchLoading(selectedDispatch.id);
+      await api.verifyDispatchLoading(selectedDispatch.id);
+      const ready = await api.verifyDispatchFinal(selectedDispatch.id);
+      if (ready) setSelectedDispatch(ready);
+      toast.success("Loading verified", { description: "The dispatch is ready to be confirmed." });
+      await loadData();
+    } catch (error) {
+      toast.error("Could not complete loading", { description: error instanceof Error ? error.message : undefined });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmDispatch = async () => {
+    if (!selectedDispatch || status !== "READY_FOR_GATE_EXIT") return;
+    setSubmitting(true);
+    try {
+      const dispatched = await api.dispatchOrder(selectedDispatch.id);
+      if (dispatched) setSelectedDispatch(dispatched);
+      toast.success("Dispatch confirmed", { description: `${selectedDispatch.dispatch_number} has left the warehouse.` });
+      await loadData();
+    } catch (error) {
+      toast.error("Could not confirm dispatch", { description: error instanceof Error ? error.message : undefined });
     } finally {
       setSubmitting(false);
     }
@@ -143,30 +186,32 @@ function DispatchPickingPackingPage() {
               </div>
             )}
 
-            {workflowCompleted && (
+            {pickPackComplete && (
               <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-3">
                 <div className="flex items-center gap-2 text-emerald-700 font-bold text-sm">
-                  <CheckCircle2 className="size-5" /> Picking & Packing Completed Successfully!
+                  <CheckCircle2 className="size-5" /> Picking & Packing Completed
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  The order is now Packed and Ready for Transport Allocation and Loading. Proceed to the next workflow steps below:
+                  {dispatchConfirmed
+                    ? "Dispatch is confirmed and has left the warehouse."
+                    : loadingComplete
+                      ? "Loading is complete. Confirm dispatch to finish the warehouse handoff."
+                      : "Continue with loading, then confirm dispatch here."}
                 </p>
                 <div className="flex flex-wrap gap-2 pt-1">
-                  <Link to="/dispatch-transport-allocation">
-                    <Button size="sm" className="rounded-xl text-xs font-bold">
-                      <UserCheck className="size-3.5 mr-1.5" /> Go to Driver Allocation <ArrowRight className="size-3.5 ml-1.5" />
+                  {!loadingComplete && (
+                    <Button size="sm" className="rounded-xl text-xs font-bold" disabled={submitting} onClick={() => void handleCompleteLoading()}>
+                      {submitting ? <Loader2 className="size-3.5 mr-1.5 animate-spin" /> : <PackageCheck className="size-3.5 mr-1.5" />}
+                      Complete Loading
                     </Button>
-                  </Link>
-                  <Link to="/dispatch-transport-allocation">
-                    <Button size="sm" variant="outline" className="rounded-xl text-xs font-bold">
-                      <Truck className="size-3.5 mr-1.5" /> Go to Vehicle Allocation <ArrowRight className="size-3.5 ml-1.5" />
+                  )}
+                  {status === "READY_FOR_GATE_EXIT" && (
+                    <Button size="sm" className="rounded-xl text-xs font-bold" disabled={submitting} onClick={() => void handleConfirmDispatch()}>
+                      {submitting ? <Loader2 className="size-3.5 mr-1.5 animate-spin" /> : <Send className="size-3.5 mr-1.5" />}
+                      Confirm Dispatch
                     </Button>
-                  </Link>
-                  <Link to="/dispatch-loading">
-                    <Button size="sm" variant="outline" className="rounded-xl text-xs font-bold">
-                      <Navigation className="size-3.5 mr-1.5" /> Go to Loading Stage <ArrowRight className="size-3.5 ml-1.5" />
-                    </Button>
-                  </Link>
+                  )}
+                  {dispatchConfirmed && <span className="inline-flex items-center rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white">DISPATCHED</span>}
                 </div>
               </div>
             )}
@@ -246,7 +291,7 @@ function DispatchPickingPackingPage() {
                 <div>Total Packages: <span className="text-purple-600 text-base">—</span></div>
               </div>
               <div className="flex items-center gap-3">
-                <Button type="button" disabled={submitting || !selectedDispatch || isWorkflowCompleted} className="rounded-xl text-xs font-bold px-6 shadow-glow" onClick={() => void handleCompleteWorkflow()}>
+                <Button type="button" disabled={submitting || !selectedDispatch || pickPackComplete} className="rounded-xl text-xs font-bold px-6 shadow-glow" onClick={() => void handleCompleteWorkflow()}>
                   {submitting ? <Loader2 className="size-4 animate-spin mr-2" /> : <CheckCircle2 className="size-4 mr-2" />}
                   Complete Workflow
                 </Button>

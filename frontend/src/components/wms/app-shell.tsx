@@ -139,13 +139,6 @@ const dispatchNav = [
   { label: "Dashboard", to: "/dispatch", icon: LayoutDashboard },
   { label: "Dispatch Orders", to: "/dispatch-orders", icon: ClipboardList },
   { label: "Picking & Packing", to: "/dispatch-picking-packing", icon: PackageCheck },
-  { label: "Transport Allocation", to: "/dispatch-transport-allocation", icon: Truck },
-  { label: "Driver Master", to: "/dispatch-drivers", icon: Users },
-  { label: "Vehicle Master", to: "/dispatch-vehicles", icon: Warehouse },
-  { label: "Loading", to: "/dispatch-loading", icon: Navigation },
-  { label: "Gate Out", to: "/dispatch-gate-out", icon: DoorOpen },
-  { label: "In Transit", to: "/dispatch-transit", icon: MapPin },
-  { label: "Exceptions", to: "/dispatch-exceptions", icon: AlertTriangle },
   { label: "Reports", to: "/dispatch-reports", icon: BarChart3 },
 ];
 
@@ -163,6 +156,7 @@ const assemblyNav = [
   { label: "Material/Pickup Status", to: "/assembly-material-issues", icon: PackageCheck },
   { label: "Assembly Orders", to: "/assembly-orders", icon: Factory },
   { label: "Production", to: "/assembly-progress", icon: ListOrdered },
+  { label: "Quality Inspection", to: "/assembly-quality-inspection", icon: ShieldCheck },
   { label: "Finished Goods", to: "/assembly-finished-goods", icon: Boxes },
   { label: "Genealogy", to: "/assembly-genealogy", icon: GitFork },
 ];
@@ -186,6 +180,7 @@ const warehouseNav = [
 const procurementNav = [
   { label: "Dashboard", to: "/procurement-dashboard", icon: LayoutDashboard },
   { label: "Finished Goods Requests", to: "/procurement/finished-goods", icon: Boxes },
+  { label: "Dispatch", to: "/dispatch", icon: Truck },
   { label: "Material Requests", to: "/procurement/material-requests", icon: ClipboardList },
   { label: "Suppliers", to: "/master-data", icon: Building2 },
   { label: "RFQs", to: "/procurement/rfqs", icon: FileQuestion },
@@ -279,13 +274,11 @@ function hasUserRole(user: { roles?: string[] } | null, role: string): boolean {
 }
 
 function isGrnSession(user: { username?: string; roles?: string[] } | null): boolean {
-  const username = user?.username?.toLowerCase() ?? "";
-  return Boolean(
-    user?.roles?.some((role) =>
-      ["GRN", "GRN_MANAGER", "OPERATIONS_MANAGER", "OPERATIONS", "RECEIVING"].includes(role),
-    ) ||
-    username === "grn" ||
-    username.includes("grn"),
+  const roles = (user?.roles || []).map((role) =>
+    String(role).trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, ""),
+  );
+  return roles.some((role) =>
+    ["GRN", "GRN_MANAGER", "GRN_OPERATIONS_MANAGER", "GRN_OPERATIONS", "OPERATIONS_MANAGER", "OPERATIONS", "RECEIVING"].includes(role),
   );
 }
 
@@ -301,20 +294,22 @@ function isDispatchSession(user: { username?: string; roles?: string[] } | null)
 }
 
 function getNotificationRole(user: { username?: string; roles?: string[] } | null): string {
-  if (hasUserRole(user, "SUPPLIER")) return "SUPPLIER";
-  if (hasUserRole(user, "FINANCE")) return "FINANCE";
-  if (hasUserRole(user, "PROCUREMENT")) return "PROCUREMENT";
-  if (hasUserRole(user, "MANAGER")) return "MANAGER";
-  if (hasUserRole(user, "GATE_SECURITY")) return "GATE_SECURITY";
-  if (hasUserRole(user, "ASSEMBLY") || hasUserRole(user, "ASSEMBLY_MANAGER"))
+  const roles = (user?.roles || []).map((role) =>
+    String(role).trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, ""),
+  );
+  const hasAny = (...candidates: string[]) => candidates.some((candidate) => roles.includes(candidate));
+  if (hasAny("SUPPLIER")) return "SUPPLIER";
+  if (hasAny("FINANCE", "FINANCE_MANAGER")) return "FINANCE";
+  if (hasAny("PROCUREMENT", "PROCUREMENT_MANAGER", "PROCUREMENT_OFFICER")) return "PROCUREMENT";
+  if (hasAny("MANAGER")) return "MANAGER";
+  if (hasAny("GATE_SECURITY", "GATE_OPERATOR")) return "GATE_SECURITY";
+  if (hasAny("ASSEMBLY", "ASSEMBLY_MANAGER"))
     return "ASSEMBLY_MANAGER";
-  if (isDispatchSession(user)) return "DISPATCH";
-  if (isGrnSession(user)) return "GRN";
-  if (hasUserRole(user, "WAREHOUSE")) return "WAREHOUSE";
-  if (hasUserRole(user, "ADMIN") || hasUserRole(user, "SUPERUSER")) return "ADMIN";
-  return String(user?.roles?.[0] || "")
-    .trim()
-    .toUpperCase();
+  if (hasAny("DISPATCH", "DISPATCH_MANAGER", "DISPATCH_OFFICER", "DISPATCH_OPERATOR")) return "DISPATCH";
+  if (hasAny("GRN", "GRN_MANAGER", "GRN_OPERATIONS_MANAGER", "GRN_OPERATIONS", "OPERATIONS_MANAGER", "OPERATIONS", "RECEIVING")) return "GRN";
+  if (hasAny("WAREHOUSE", "WAREHOUSE_MANAGER")) return "WAREHOUSE";
+  if (hasAny("ADMIN", "SUPERUSER", "SUPER_ADMIN")) return "ADMIN";
+  return roles[0] || "";
 }
 
 function getStrictRoleNav(user: { username?: string; roles?: string[] } | null): NavItem[] {
@@ -402,6 +397,7 @@ export function AppShell({
   title,
   subtitle,
   actions,
+  bannerDetails,
   breadcrumbs,
   mainClassName,
 }: {
@@ -409,6 +405,7 @@ export function AppShell({
   title?: ReactNode;
   subtitle?: string;
   actions?: ReactNode;
+  bannerDetails?: ReactNode;
   breadcrumbs?: ReactNode;
   mainClassName?: string;
 }) {
@@ -475,15 +472,7 @@ export function AppShell({
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
-  const isGrnUser =
-    mounted &&
-    (user?.roles?.includes("GRN") ||
-      user?.roles?.includes("GRN_MANAGER") ||
-      user?.roles?.includes("OPERATIONS_MANAGER") ||
-      user?.roles?.includes("OPERATIONS") ||
-      user?.roles?.includes("RECEIVING") ||
-      user?.username?.toLowerCase() === "grn" ||
-      user?.username?.toLowerCase()?.includes("grn"));
+  const isGrnUser = mounted && isGrnSession(user);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -493,9 +482,28 @@ export function AppShell({
       setUser(u);
       if (u) {
         const notifRole = getNotificationRole(u);
+        const grnNotificationRoles = new Set([
+          "GRN",
+          "GRN_MANAGER",
+          "GRN_OPERATIONS_MANAGER",
+          "GRN_OPERATIONS",
+          "OPERATIONS_MANAGER",
+          "OPERATIONS",
+          "RECEIVING",
+        ]);
+        const canReadGrnNotifications = (u.roles || []).some((role) =>
+          grnNotificationRoles.has(role.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "")),
+        );
         const fetchNotifications = async () => {
           try {
-            if (notifRole === "WAREHOUSE" || notifRole === "GRN" || isGrnUser) {
+            if (notifRole === "WAREHOUSE" || (notifRole === "GRN" && !canReadGrnNotifications)) {
+              const arrivals = await api.getArrivalNotifications().catch(() => []);
+              const unreadArrivals = Array.isArray(arrivals)
+                ? arrivals.filter((n) => String(n?.status || "").toUpperCase() !== "ACKNOWLEDGED")
+                    .length
+                : 0;
+              setUnreadNotifications(unreadArrivals);
+            } else if (notifRole === "GRN" && canReadGrnNotifications) {
               const [arrivals, general] = await Promise.all([
                 api.getArrivalNotifications().catch(() => []),
                 api.getNotifications("GRN").catch(() => []),
@@ -554,11 +562,16 @@ export function AppShell({
     mounted && (user?.roles?.includes("STORE_MANAGER") || user?.roles?.includes("STORE_KEEPER"));
   const isStoreRoute = path === "/my-store" || path.startsWith("/my-store");
   const isGrnRoute = path === "/grn" || path.startsWith("/grn");
+  const isProcurementDispatchRoute =
+    path === "/dispatch" &&
+    mounted &&
+    user?.roles?.some((role) => ["PROCUREMENT", "PROCUREMENT_MANAGER", "PROCUREMENT_OFFICER"].includes(role));
   const isProcurementRoute =
     path === "/procurement-dashboard" ||
     path.startsWith("/procurement/") ||
     path === "/master-data" ||
     path === "/new-supplier" ||
+    isProcurementDispatchRoute ||
     (path.startsWith("/supplier/") && !path.startsWith("/supplier/asns/"));
   const isSupplierRoute =
     path === "/supplier-dashboard" || path === "/submit-quotation" || path.startsWith("/supplier/asns/");
@@ -576,7 +589,7 @@ export function AppShell({
       user?.roles?.includes("DISPATCH_MANAGER") ||
       user?.username?.toLowerCase() === "dispatch");
   const isDispatchRoute =
-    path === "/dispatch" || path.startsWith("/dispatch-") || path.startsWith("/dispatch/");
+    (path === "/dispatch" && !isProcurementDispatchRoute) || path.startsWith("/dispatch-") || path.startsWith("/dispatch/");
   const isAdminUser =
     mounted && (user?.roles?.includes("ADMIN") || user?.roles?.includes("SUPERUSER"));
   const isNotificationsRoute = path.startsWith("/notifications");
@@ -814,7 +827,7 @@ export function AppShell({
                   Warehub 360°
                 </p>
                 <p className="truncate text-[11px] font-medium text-[#8FA3BF]">
-                  {showGateSecurityBranding ? "Enterprise Security" : getEnterpriseSubtitle(path)}
+                  {showGateSecurityBranding ? "Enterprise Security" : isProcurementDispatchRoute ? "Enterprise Procurement" : getEnterpriseSubtitle(path)}
                 </p>
               </div>
             </div>
@@ -1052,14 +1065,14 @@ export function AppShell({
 
         <main className={`page-enter flex-1 px-4 py-6 lg:px-8 ${mainClassName || ""}`}>
           <div className="wms-page-content mx-auto w-full max-w-[1536px]">
-            {(title || subtitle || actions || breadcrumbs) && (
-              <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#0B2A55] p-5 shadow-sm sm:p-6">
+            {(title || subtitle || actions || breadcrumbs || bannerDetails) && (
+              <div className="mb-6 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-4 rounded-2xl bg-[#0B2A55] p-5 text-white shadow-sm sm:p-6">
                 <div className="min-w-0">
                   {breadcrumbs ? (
                     <div className="mb-2">{breadcrumbs}</div>
                   ) : title ? (
                     <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-blue-100/75">
-                      <span>{showGateSecurityBranding ? "Gate Security" : getModuleBreadcrumb(path)}</span>
+                      <span>{showGateSecurityBranding ? "Gate Security" : isProcurementDispatchRoute ? "Procurement" : getModuleBreadcrumb(path)}</span>
                       <ChevronRight className="size-3 text-blue-200/70" />
                       <span className="font-bold text-white">
                         {typeof title === "string" ? title : "Current View"}
@@ -1076,10 +1089,11 @@ export function AppShell({
                   )}
                 </div>
                 {actions && (
-                  <div className="flex flex-wrap items-center gap-3 [&_button]:shrink-0">
+                  <div className="flex flex-wrap items-center gap-3 [&_button]:shrink-0 [&_[data-variant=outline]]:!border-white [&_[data-variant=outline]]:!bg-white [&_[data-variant=outline]]:!text-[#0B2A55] [&_[data-variant=outline]]:hover:!bg-blue-50 [&_[data-variant=outline]]:hover:!text-[#0B2A55]">
                     {actions}
                   </div>
                 )}
+                {bannerDetails && <div className="col-span-2 min-w-0">{bannerDetails}</div>}
               </div>
             )}
             {children}

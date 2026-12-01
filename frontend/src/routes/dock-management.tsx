@@ -426,7 +426,7 @@ function DockManagement() {
     setActionBusy(true);
     const data = new FormData(event.currentTarget);
     try {
-      await api.createDock({
+      const createdDock = await api.createDock({
         dock_code: String(data.get("dock_code") || createDockCode),
         dock_name: String(data.get("dock_name") || createDockName),
         dock_type: String(data.get("dock_type") || createDockType),
@@ -435,7 +435,7 @@ function DockManagement() {
         status: String(data.get("status") || "AVAILABLE"),
       });
       toast.success("Dock created successfully", {
-        description: `Dock ${createDockCode} is now available in Dock Management.`,
+        description: `Dock ${createdDock?.dock_code || createDockCode} is now available in Dock Management.`,
       });
       setShowCreateDock(false);
       setCreateLocation("");

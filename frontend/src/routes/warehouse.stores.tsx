@@ -26,6 +26,8 @@ import {
   Grid,
   Box,
   Trash2,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import QRCode from "qrcode";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
@@ -192,6 +194,7 @@ function WarehouseStores() {
   const [mgrUsername, setMgrUsername] = useState("");
   const [mgrEmail, setMgrEmail] = useState("");
   const [mgrPassword, setMgrPassword] = useState("password");
+  const [showMgrPassword, setShowMgrPassword] = useState(false);
   const [mgrStoreId, setMgrStoreId] = useState("");
   const [mgrStatus, setMgrStatus] = useState("ACTIVE");
 
@@ -400,7 +403,16 @@ function WarehouseStores() {
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void loadData();
+    };
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
   }, []);
 
   const openCreateStoreDialog = async () => {
@@ -564,7 +576,7 @@ function WarehouseStores() {
         setPreviewBinCode(res.suggested_bin_code);
       }
     } catch {
-      setPreviewBinCode(`BIN-${zone.zone_code}-001`);
+      setPreviewBinCode("BIN-001");
     }
     setCreateBinOpen(true);
   };
@@ -615,6 +627,7 @@ function WarehouseStores() {
     setMgrUsername("");
     setMgrEmail("");
     setMgrPassword("password");
+    setShowMgrPassword(false);
     setMgrStoreId(stores[0]?.id || "");
     setMgrStatus("ACTIVE");
     setCreateMgrOpen(true);
@@ -810,60 +823,60 @@ function WarehouseStores() {
     >
       <div className="space-y-5">
         {/* Metrics Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Card className="rounded-2xl border bg-card/60 shadow-subtle p-3.5">
+        <div className="grid auto-rows-fr grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Card className="h-full rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+                <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                   Total Stores
                 </p>
-                <p className="text-xl font-bold mt-1 text-foreground">{totalStores}</p>
+                <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">{totalStores}</p>
               </div>
-              <div className="size-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-primary/20 bg-primary/15 text-primary">
                 <Building2 className="size-4" />
               </div>
             </div>
           </Card>
 
-          <Card className="rounded-2xl border bg-card/60 shadow-subtle p-3.5">
+          <Card className="h-full rounded-2xl border border-indigo-500/20 bg-gradient-to-br from-indigo-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+                <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                   Total Zones
                 </p>
-                <p className="text-xl font-bold mt-1 text-indigo-500">{totalZones}</p>
+                <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-indigo-600 dark:text-indigo-400">{totalZones}</p>
               </div>
-              <div className="size-9 rounded-xl bg-indigo-500/10 flex items-center justify-center text-indigo-500">
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-indigo-500/20 bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
                 <Layers className="size-4" />
               </div>
             </div>
           </Card>
 
-          <Card className="rounded-2xl border bg-card/60 shadow-subtle p-3.5">
+          <Card className="h-full rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+                <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                   Physical Bins
                 </p>
-                <p className="text-xl font-bold mt-1 text-emerald-500">{totalBins}</p>
+                <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-emerald-600 dark:text-emerald-400">{totalBins}</p>
               </div>
-              <div className="size-9 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-500">
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-emerald-500/20 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                 <Grid className="size-4" />
               </div>
             </div>
           </Card>
 
-          <Card className="rounded-2xl border bg-card/60 shadow-subtle p-3.5">
+          <Card className="h-full rounded-2xl border border-amber-500/20 bg-gradient-to-br from-amber-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+                <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                   Store Managers
                 </p>
-                <p className="text-xl font-bold mt-1 text-amber-500">
+                <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-amber-600 dark:text-amber-400">
                   {activeManagers} / {totalManagers}
                 </p>
               </div>
-              <div className="size-9 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-500">
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-amber-500/20 bg-amber-500/15 text-amber-600 dark:text-amber-400">
                 <Users className="size-4" />
               </div>
             </div>
@@ -926,32 +939,32 @@ function WarehouseStores() {
 
         {/* TAB 1: STORES, ZONES & BINS HIERARCHY */}
         {activeTab === "stores" && (
-          <Card className="rounded-2xl border overflow-hidden shadow-subtle">
+          <Card className="overflow-hidden rounded-2xl border border-[#DCE6F3] bg-white shadow-xs">
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-muted/40 text-muted-foreground uppercase text-[10px] font-semibold border-b">
-                  <tr>
-                    <th className="py-2.5 px-3 w-8"></th>
-                    <th className="py-2.5 px-3">Store Code</th>
-                    <th className="py-2.5 px-3">Store Name</th>
-                    <th className="py-2.5 px-3">Warehouse</th>
-                    <th className="py-2.5 px-3">Store Manager</th>
-                    <th className="py-2.5 px-3">Zones & Bins</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 px-3 text-right">Actions</th>
+              <table className="w-full min-w-[1120px] text-left text-xs">
+                <thead className="border-b border-[#DCE6F3] bg-[#F5F8FF]">
+                  <tr className="text-[10px] font-bold uppercase tracking-wider text-[#526580]">
+                    <th className="w-10 px-4 py-3"></th>
+                    <th className="whitespace-nowrap px-4 py-3">Store Code</th>
+                    <th className="px-4 py-3">Store Name</th>
+                    <th className="whitespace-nowrap px-4 py-3">Warehouse</th>
+                    <th className="whitespace-nowrap px-4 py-3">Store Manager</th>
+                    <th className="whitespace-nowrap px-4 py-3">Zones & Bins</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="whitespace-nowrap px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y">
+                <tbody className="divide-y divide-[#DCE6F3]">
                   {loading ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-muted-foreground">
+                      <td colSpan={8} className="px-4 py-12 text-center text-sm text-[#526580]">
                         <Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
                         Loading Stores & Hierarchy...
                       </td>
                     </tr>
                   ) : filteredStores.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-muted-foreground">
+                      <td colSpan={8} className="px-4 py-12 text-center text-sm text-[#526580]">
                         No stores found matching your query.
                       </td>
                     </tr>
@@ -968,15 +981,15 @@ function WarehouseStores() {
                         <Fragment key={store.id}>
                           <tr
                             className={cn(
-                              "hover:bg-muted/20 transition-colors",
-                              isExpanded && "bg-muted/10",
+                              "transition-colors hover:bg-[#F5F8FF]/60",
+                              isExpanded && "bg-[#F5F8FF]/50",
                             )}
                           >
-                            <td className="py-2.5 px-3 text-center">
+                            <td className="px-4 py-3.5 text-center">
                               <button
                                 type="button"
                                 onClick={() => toggleExpand(store.id)}
-                                className="p-1 rounded-md hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors"
+                                className="rounded-md p-1 text-[#526580] transition-colors hover:bg-[#EEF4FF] hover:text-[#0866FF]"
                               >
                                 {isExpanded ? (
                                   <ChevronDown className="size-3.5 text-primary" />
@@ -985,56 +998,56 @@ function WarehouseStores() {
                                 )}
                               </button>
                             </td>
-                            <td className="py-2.5 px-3 font-mono font-semibold text-primary">
+                            <td className="whitespace-nowrap px-4 py-3.5 font-mono font-bold text-[#0866FF]">
                               {store.store_code}
                             </td>
-                            <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-semibold text-foreground">
+                            <td className="px-4 py-3.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-[#101D3A]">
                                   {store.store_name}
                                 </span>
                                 <span
                                   className={cn(
-                                    "inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold uppercase",
+                                    "inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-mono font-bold uppercase",
                                     store.store_type === "FINISHED_GOODS"
-                                      ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20"
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                                       : store.store_type === "CHEMICAL"
-                                        ? "bg-amber-500/10 text-amber-500 border border-amber-500/20"
-                                        : "bg-primary/10 text-primary border border-primary/20",
+                                        ? "border-amber-200 bg-amber-50 text-amber-700"
+                                        : "border-[#B8D2FF] bg-[#EEF4FF] text-[#0866FF]",
                                   )}
                                 >
                                   {store.store_type?.replace(/_/g, " ") || "RAW MATERIAL"}
                                 </span>
                               </div>
                               {store.description && (
-                                <div className="text-[11px] text-muted-foreground truncate max-w-xs">
+                                <div className="mt-0.5 max-w-sm truncate text-[11px] text-[#526580]">
                                   {store.description}
                                 </div>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-muted-foreground">
+                            <td className="whitespace-nowrap px-4 py-3.5 font-medium text-[#526580]">
                               {store.warehouse_id}
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="whitespace-nowrap px-4 py-3.5">
                               {store.store_manager_name ? (
-                                <div className="flex items-center gap-1 text-foreground font-medium">
-                                  <UserCheck className="size-3 text-emerald-500" />
+                                  <div className="flex items-center gap-1.5 font-medium text-[#101D3A]">
+                                  <UserCheck className="size-3.5 text-emerald-600" />
                                   <span>{store.store_manager_name}</span>
                                 </div>
                               ) : (
-                                <span className="text-muted-foreground/60 italic text-[11px]">
+                                <span className="text-[11px] italic text-[#8FA3BF]">
                                   Unassigned
                                 </span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-1.5">
+                            <td className="whitespace-nowrap px-4 py-3.5">
+                              <div className="flex items-center gap-2">
                                 <span
                                   className={cn(
-                                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border font-mono",
+                                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold",
                                     zonesCount > 0
-                                      ? "bg-indigo-500/10 text-indigo-400 border-indigo-500/20"
-                                      : "bg-muted/30 text-muted-foreground border-border/40",
+                                      ? "border-violet-200 bg-violet-50 text-violet-700"
+                                      : "border-[#DCE6F3] bg-[#F5F8FF] text-[#526580]",
                                   )}
                                 >
                                   <Layers className="size-3" />
@@ -1042,10 +1055,10 @@ function WarehouseStores() {
                                 </span>
                                 <span
                                   className={cn(
-                                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border font-mono",
+                                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold",
                                     binsCount > 0
-                                      ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                                      : "bg-muted/30 text-muted-foreground border-border/40",
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                      : "border-[#DCE6F3] bg-[#F5F8FF] text-[#526580]",
                                   )}
                                 >
                                   <Grid className="size-3" />
@@ -1053,16 +1066,16 @@ function WarehouseStores() {
                                 </span>
                               </div>
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="whitespace-nowrap px-4 py-3.5">
                               <StatusBadge status={store.status} />
                             </td>
-                            <td className="py-2.5 px-3 text-right">
-                              <div className="flex items-center justify-end gap-1">
+                            <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                              <div className="flex items-center justify-end gap-1.5">
                                 <Button
                                   variant="ghost"
                                   size="sm"
                                   onClick={() => openCreateZoneDialog(store)}
-                                  className="h-7 px-2 text-[11px] rounded-lg text-indigo-400 hover:bg-indigo-500/10"
+                                  className="h-8 rounded-lg px-2.5 text-[11px] font-semibold text-[#0866FF] hover:bg-[#EEF4FF]"
                                   title="Add Zone to Store"
                                 >
                                   <Plus className="size-3 mr-1" /> Zone
@@ -1071,7 +1084,7 @@ function WarehouseStores() {
                                   variant="ghost"
                                   size="icon"
                                   onClick={() => openEditStoreDialog(store)}
-                                  className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
+                                  className="size-8 rounded-lg text-[#526580] hover:bg-[#EEF4FF] hover:text-[#0866FF]"
                                   title="Edit Store Details"
                                 >
                                   <Edit className="size-3.5" />
@@ -1081,10 +1094,10 @@ function WarehouseStores() {
                                   size="icon"
                                   onClick={() => handleToggleStoreStatus(store)}
                                   className={cn(
-                                    "size-7 rounded-lg",
+                                    "size-8 rounded-lg",
                                     store.status === "ACTIVE"
-                                      ? "text-muted-foreground hover:text-rose-400"
-                                      : "text-muted-foreground hover:text-emerald-400",
+                                      ? "text-[#526580] hover:bg-rose-50 hover:text-rose-600"
+                                      : "text-[#526580] hover:bg-emerald-50 hover:text-emerald-600",
                                   )}
                                   title={
                                     store.status === "ACTIVE"
@@ -1098,7 +1111,7 @@ function WarehouseStores() {
                                   variant="ghost"
                                   size="icon"
                                   onClick={() => setDeleteStoreModal(store)}
-                                  className="size-7 rounded-lg text-muted-foreground hover:text-rose-500"
+                                  className="size-8 rounded-lg text-[#526580] hover:bg-rose-50 hover:text-rose-600"
                                   title="Delete Store"
                                   disabled={stores.length <= 1}
                                 >
@@ -1310,72 +1323,72 @@ function WarehouseStores() {
 
         {/* TAB 2: STORE MANAGERS USER ACCOUNTS */}
         {activeTab === "managers" && (
-          <Card className="rounded-2xl border overflow-hidden shadow-subtle">
+          <Card className="overflow-hidden rounded-2xl border border-[#DCE6F3] bg-white shadow-xs">
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-muted/40 text-muted-foreground uppercase text-[10px] font-semibold border-b">
-                  <tr>
-                    <th className="py-2.5 px-3">Employee ID</th>
-                    <th className="py-2.5 px-3">Manager Name</th>
-                    <th className="py-2.5 px-3">Username</th>
-                    <th className="py-2.5 px-3">Email</th>
-                    <th className="py-2.5 px-3">Assigned Store</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 px-3 text-right">Actions</th>
+              <table className="w-full min-w-[980px] text-left text-xs">
+                <thead className="border-b border-[#DCE6F3] bg-[#F5F8FF]">
+                  <tr className="text-[10px] font-bold uppercase tracking-wider text-[#526580]">
+                    <th className="whitespace-nowrap px-4 py-3">Employee ID</th>
+                    <th className="px-4 py-3">Manager Name</th>
+                    <th className="px-4 py-3">Username</th>
+                    <th className="px-4 py-3">Email</th>
+                    <th className="px-4 py-3">Assigned Store</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="whitespace-nowrap px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y">
+                <tbody className="divide-y divide-[#DCE6F3]">
                   {loading ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-muted-foreground">
+                      <td colSpan={7} className="px-4 py-12 text-center text-sm text-[#526580]">
                         <Loader2 className="size-5 animate-spin mx-auto mb-2 text-primary" />
                         Loading Store Manager Accounts...
                       </td>
                     </tr>
                   ) : filteredManagers.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-muted-foreground">
+                      <td colSpan={7} className="px-4 py-12 text-center text-sm text-[#526580]">
                         No Store Manager accounts found matching your filter.
                       </td>
                     </tr>
                   ) : (
                     filteredManagers.map((mgr) => (
-                      <tr key={mgr.id} className="hover:bg-muted/20 transition-colors">
-                        <td className="py-2.5 px-3 font-mono font-bold text-amber-400">
+                      <tr key={mgr.id} className="transition-colors hover:bg-[#F5F8FF]/60">
+                        <td className="whitespace-nowrap px-4 py-3.5 font-mono font-bold text-[#0866FF]">
                           {mgr.employee_id}
                         </td>
-                        <td className="py-2.5 px-3 font-semibold text-foreground">
+                        <td className="px-4 py-3.5 font-semibold text-[#101D3A]">
                           {mgr.full_name}
                         </td>
-                        <td className="py-2.5 px-3 font-mono text-muted-foreground">
+                        <td className="px-4 py-3.5 font-mono text-[#526580]">
                           {mgr.username}
                         </td>
-                        <td className="py-2.5 px-3 text-muted-foreground">
+                        <td className="px-4 py-3.5 text-[#526580]">
                           <div className="flex items-center gap-1.5">
                             <Mail className="size-3 text-muted-foreground/60" />
                             <span>{mgr.email}</span>
                           </div>
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td className="px-4 py-3.5">
                           {mgr.store_code ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border bg-primary/10 text-primary border-primary/20">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#B8D2FF] bg-[#EEF4FF] px-2.5 py-1 text-[10px] font-semibold text-[#0866FF]">
                               <Building2 className="size-3" />
                               {mgr.store_code} — {mgr.store_name}
                             </span>
                           ) : (
-                            <span className="text-muted-foreground italic">Unassigned</span>
+                            <span className="text-[#8FA3BF] italic">Unassigned</span>
                           )}
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td className="px-4 py-3.5">
                           <StatusBadge status={mgr.status} />
                         </td>
-                        <td className="py-2.5 px-3 text-right">
-                          <div className="flex items-center justify-end gap-1">
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
                             <Button
                               variant="ghost"
                               size="icon"
                               onClick={() => openEditMgrDialog(mgr)}
-                              className="size-7 rounded-lg text-muted-foreground hover:text-foreground"
+                              className="size-8 rounded-lg text-[#526580] hover:bg-[#EEF4FF] hover:text-[#0866FF]"
                               title="Edit Manager Account"
                             >
                               <Edit className="size-3.5" />
@@ -1385,10 +1398,10 @@ function WarehouseStores() {
                               size="icon"
                               onClick={() => handleToggleMgrStatus(mgr)}
                               className={cn(
-                                "size-7 rounded-lg",
+                                "size-8 rounded-lg",
                                 mgr.status === "ACTIVE"
-                                  ? "text-muted-foreground hover:text-rose-400"
-                                  : "text-muted-foreground hover:text-emerald-400",
+                                  ? "text-[#526580] hover:bg-rose-50 hover:text-rose-600"
+                                  : "text-[#526580] hover:bg-emerald-50 hover:text-emerald-600",
                               )}
                               title={
                                 mgr.status === "ACTIVE" ? "Deactivate Manager" : "Activate Manager"
@@ -1410,18 +1423,21 @@ function WarehouseStores() {
 
       {/* CREATE STORE DIALOG */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <Building2 className="size-4 text-primary" />
+        <DialogContent className="w-[calc(100%-2rem)] max-w-2xl overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-xl [&>button]:text-white">
+          <DialogHeader className="bg-[#0B2A55] px-6 py-5 pr-12 text-left text-white">
+            <DialogTitle className="flex items-center gap-2 text-lg font-bold text-white">
+              <Building2 className="size-5 text-blue-200" />
               Create Warehouse Store
             </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
+            <DialogDescription className="max-w-xl text-sm leading-relaxed text-blue-100">
               Define a new storage store. Store Code is sequentially generated automatically.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateStore} className="space-y-3.5 pt-2">
+          <form
+            onSubmit={handleCreateStore}
+            className="grid grid-cols-1 gap-x-5 gap-y-4 p-6 pt-5 sm:grid-cols-2"
+          >
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Store Code (Auto-Generated)</Label>
               <Input
@@ -1498,7 +1514,7 @@ function WarehouseStores() {
               />
             </div>
 
-            <DialogFooter className="pt-2">
+            <DialogFooter className="pt-2 sm:col-span-2">
               <Button
                 type="button"
                 variant="outline"
@@ -1523,18 +1539,18 @@ function WarehouseStores() {
 
       {/* EDIT STORE DIALOG */}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
+        <DialogContent className="overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-xl sm:max-w-md [&>button]:text-white">
+          <DialogHeader className="bg-[#0B2A55] px-6 py-5 pr-12 text-left text-white">
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Edit className="size-4 text-primary" />
               Edit Store: {editingStore?.store_code}
             </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
+            <DialogDescription className="text-sm text-blue-100">
               Update store configuration, description, or manager assignment.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSaveStoreEdit} className="space-y-3.5 pt-2">
+          <form onSubmit={handleSaveStoreEdit} className="space-y-3.5 p-6 pt-4">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Store Code</Label>
               <Input
@@ -1647,18 +1663,18 @@ function WarehouseStores() {
 
       {/* CREATE ZONE DIALOG */}
       <Dialog open={createZoneOpen} onOpenChange={setCreateZoneOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold flex items-center gap-2">
+        <DialogContent className="overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-xl sm:max-w-md [&>button]:text-white">
+          <DialogHeader className="bg-[#0B2A55] px-6 py-5 pr-12 text-left text-white">
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-white">
               <Layers className="size-4 text-indigo-400" />
               Add Zone to {targetStoreForZone?.store_code}
             </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
+            <DialogDescription className="text-sm text-blue-100">
               Define a logical storage zone inside {targetStoreForZone?.store_name}.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateZone} className="space-y-3.5 pt-2">
+          <form onSubmit={handleCreateZone} className="space-y-3.5 p-6 pt-4">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Suggested Zone Code</Label>
               <Input
@@ -1716,19 +1732,19 @@ function WarehouseStores() {
 
       {/* CREATE BIN DIALOG */}
       <Dialog open={createBinOpen} onOpenChange={setCreateBinOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
+        <DialogContent className="overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-xl sm:max-w-md [&>button]:text-white">
+          <DialogHeader className="bg-[#0B2A55] px-6 py-5 pr-12 text-left text-white">
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Grid className="size-4 text-emerald-500" />
               Add Physical Storage Bin to {targetZoneForBin?.zone_code}
             </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
+            <DialogDescription className="text-sm text-blue-100">
               Define a specific physical bin location inside {targetStoreForBin?.store_name} →{" "}
               {targetZoneForBin?.zone_name}.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateBin} className="space-y-3.5 pt-2">
+          <form onSubmit={handleCreateBin} className="space-y-3.5 p-6 pt-4">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Suggested Bin Code</Label>
               <Input
@@ -1808,20 +1824,27 @@ function WarehouseStores() {
 
       {/* CREATE STORE MANAGER DIALOG */}
       <Dialog open={createMgrOpen} onOpenChange={setCreateMgrOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold flex items-center gap-2">
-              <UserPlus className="size-4 text-amber-500" />
-              Provision Store Manager Account
-            </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              Create a real database-backed Store Manager user with isolated store authority.
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl border-border/80 bg-background p-0 shadow-2xl sm:max-w-2xl">
+          <div className="mb-1 bg-gradient-to-r from-[#0b2a50] via-[#123c70] to-[#1769e0] px-6 py-5 text-white">
+            <DialogHeader className="space-y-2 text-left">
+              <DialogTitle className="flex items-center gap-3 text-lg font-bold tracking-tight text-white">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-white shadow-sm">
+                  <UserPlus className="size-4" />
+                </span>
+                Provision Store Manager Account
+              </DialogTitle>
+              <DialogDescription className="pl-[52px] text-sm leading-relaxed text-blue-100">
+                Create a store account with access limited to the selected store.
+              </DialogDescription>
+            </DialogHeader>
+          </div>
 
-          <form onSubmit={handleCreateMgr} className="space-y-3.5 pt-2">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
+          <form
+            onSubmit={handleCreateMgr}
+            className="grid min-w-0 grid-cols-1 gap-x-5 gap-y-4 px-6 pb-6 pt-4 sm:grid-cols-2"
+          >
+            <div className="min-w-0 space-y-1.5 sm:col-span-2">
+              <Label className="text-sm font-semibold text-foreground">
                 Full Name <span className="text-rose-500">*</span>
               </Label>
               <Input
@@ -1829,71 +1852,85 @@ function WarehouseStores() {
                 value={mgrFullName}
                 onChange={(e) => setMgrFullName(e.target.value)}
                 required
-                className="text-xs rounded-xl"
+                className="rounded-xl"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold flex items-center justify-between">
-                  <span>Employee ID <span className="text-rose-500">*</span></span>
-                  <span className="text-[10px] text-primary font-bold">Auto-generated</span>
-                </Label>
-                <Input
-                  placeholder="EMP-MGR-001"
-                  value={mgrEmployeeId}
-                  readOnly
-                  className="text-xs uppercase font-mono rounded-xl bg-muted/50 cursor-not-allowed"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold">
-                  Username <span className="text-rose-500">*</span>
-                </Label>
-                <Input
-                  placeholder="store_mgr_001"
-                  value={mgrUsername}
-                  onChange={(e) => setMgrUsername(e.target.value)}
-                  required
-                  className="text-xs lowercase font-mono rounded-xl"
-                />
-              </div>
+            <div className="min-w-0 space-y-1.5">
+              <Label className="flex min-h-5 items-center justify-between gap-2 text-sm font-semibold text-foreground">
+                <span>Employee ID <span className="text-rose-500">*</span></span>
+                <span className="whitespace-nowrap text-xs font-semibold text-primary">Auto-generated</span>
+              </Label>
+              <Input
+                placeholder="EMP-MGR-001"
+                value={mgrEmployeeId}
+                readOnly
+                className="cursor-not-allowed rounded-xl bg-muted/50 font-mono uppercase"
+              />
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
+            <div className="min-w-0 space-y-1.5">
+              <Label className="flex min-h-5 items-center text-sm font-semibold text-foreground">
+                Username <span className="text-rose-500">*</span>
+              </Label>
+              <Input
+                placeholder="store_mgr_001"
+                value={mgrUsername}
+                onChange={(e) => setMgrUsername(e.target.value)}
+                required
+                className="rounded-xl font-mono lowercase"
+              />
+            </div>
+
+            <div className="min-w-0 space-y-1.5">
+              <Label className="flex min-h-5 items-center text-sm font-semibold text-foreground">
                 Email Address <span className="text-rose-500">*</span>
               </Label>
               <Input
                 type="email"
-                placeholder="david.williams@wms.local"
+                placeholder="name@company.com"
                 value={mgrEmail}
                 onChange={(e) => setMgrEmail(e.target.value)}
                 required
-                className="text-xs rounded-xl"
+                className="rounded-xl"
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
+            <div className="min-w-0 space-y-1.5">
+              <Label className="flex min-h-5 items-center text-sm font-semibold text-foreground">
                 Temporary Password <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="password"
-                value={mgrPassword}
-                onChange={(e) => setMgrPassword(e.target.value)}
-                required
-                className="text-xs rounded-xl"
-              />
+              <div className="relative">
+                <Input
+                  type={showMgrPassword ? "text" : "password"}
+                  value={mgrPassword}
+                  onChange={(e) => setMgrPassword(e.target.value)}
+                  required
+                  minLength={4}
+                  className="rounded-xl pr-11"
+                />
+                <button
+                  type="button"
+                  aria-label={showMgrPassword ? "Hide temporary password" : "Show temporary password"}
+                  aria-pressed={showMgrPassword}
+                  onClick={() => setShowMgrPassword((visible) => !visible)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {showMgrPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
+              <p className="text-xs text-muted-foreground">Use at least 4 characters.</p>
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
-                Assigned Store <span className="text-rose-500">*</span>
-              </Label>
+            <div className="min-w-0 space-y-1.5 rounded-xl border border-primary/15 bg-primary/[0.03] p-4 sm:col-span-2">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+                <Label className="text-sm font-semibold text-foreground">
+                  Assigned Store <span className="text-rose-500">*</span>
+                </Label>
+                <span className="text-xs text-muted-foreground">Store-scoped access</span>
+              </div>
               <Select value={mgrStoreId} onValueChange={setMgrStoreId}>
-                <SelectTrigger className="text-xs rounded-xl">
+                <SelectTrigger className="h-11 rounded-xl bg-background">
                   <SelectValue placeholder="Select target store" />
                 </SelectTrigger>
                 <SelectContent>
@@ -1906,22 +1943,22 @@ function WarehouseStores() {
               </Select>
             </div>
 
-            <DialogFooter className="pt-2">
+            <DialogFooter className="gap-2 border-t pt-4 sm:col-span-2">
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setCreateMgrOpen(false)}
                 disabled={creatingMgr}
-                className="rounded-xl text-xs"
+                className="min-w-24 rounded-xl"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
-                disabled={creatingMgr}
-                className="rounded-xl shadow-glow text-xs font-semibold"
+                disabled={creatingMgr || !stores.length}
+                className="min-w-40 rounded-xl bg-primary font-semibold text-primary-foreground shadow-sm"
               >
-                {creatingMgr && <Loader2 className="size-3.5 animate-spin mr-1.5" />}
+                {creatingMgr && <Loader2 className="mr-1.5 size-4 animate-spin" />}
                 Provision Account
               </Button>
             </DialogFooter>
@@ -1931,18 +1968,18 @@ function WarehouseStores() {
 
       {/* EDIT STORE MANAGER DIALOG */}
       <Dialog open={editMgrOpen} onOpenChange={setEditMgrOpen}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
-          <DialogHeader>
+        <DialogContent className="overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-xl sm:max-w-md [&>button]:text-white">
+          <DialogHeader className="bg-[#0B2A55] px-6 py-5 pr-12 text-left text-white">
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Edit className="size-4 text-amber-500" />
               Edit Manager: {editingMgr?.employee_id}
             </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
+            <DialogDescription className="text-sm text-blue-100">
               Update manager contact, store assignment, or status.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSaveMgrEdit} className="space-y-3.5 pt-2">
+          <form onSubmit={handleSaveMgrEdit} className="space-y-3.5 p-6 pt-4">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Full Name</Label>
               <Input

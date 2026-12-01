@@ -419,8 +419,8 @@ function Quotations() {
           </div>
         ) : (
           /* Bidding Comparison Matrix */
-          <div className="space-y-6">
-            <div className="rounded-3xl border border-[#DCE6F3] bg-white shadow-xs overflow-hidden">
+          <div className={cn("w-full min-w-0 space-y-4", comparisonQuotations.length === 1 && "mx-auto max-w-5xl")}>
+            <div className="w-full rounded-3xl border border-[#DCE6F3] bg-white shadow-xs overflow-hidden">
               {/* Matrix Top Header */}
               <div className="bg-[#F5F8FF] p-5 sm:p-6 border-b border-[#DCE6F3] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-3.5">
@@ -460,7 +460,7 @@ function Quotations() {
 
               {/* Table Container */}
               <div className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0866FF]" role="region" aria-labelledby="bidding-matrix-title" tabIndex={0}>
-                <table className="w-full min-w-[560px] border-collapse text-left max-sm:[&_.sticky]:static">
+                <table data-custom-table-theme className="w-full min-w-[560px] border-collapse text-left max-sm:[&_.sticky]:static">
                   <thead>
                     <tr>
                       <th scope="col" className="w-[180px] min-w-[180px] border-r border-[#DCE6F3] bg-[#F5F8FF] p-4 sm:sticky sm:left-0 sm:z-10 lg:w-[240px]">
@@ -491,7 +491,7 @@ function Quotations() {
                             ) : null}
 
                             <div className="flex flex-col gap-2.5">
-                              <div className="flex items-center justify-between">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <StatusBadge status={q.status} />
                                 <Button
                                   size="sm"
@@ -921,9 +921,9 @@ function Quotations() {
                             )}
                           >
                             {isSelected ? (
-                              <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-4 text-center">
-                                <span className="flex items-center justify-center gap-2 text-xs font-bold uppercase text-emerald-700 tracking-wider">
-                                  <CheckCircle2 className="size-4" /> Selected & PO Generated
+                              <div className="inline-flex max-w-full items-center rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+                                <span className="flex items-center gap-2 text-xs font-bold text-emerald-700">
+                                  <CheckCircle2 className="size-4 shrink-0" /> Selected &amp; PO Generated
                                 </span>
                               </div>
                             ) : isRejected ? (
@@ -973,9 +973,13 @@ function Quotations() {
 
             {/* Bottom PO CTA */}
             {quotations.some((q) => q.status === "Selected") && (
-              <div className="flex justify-end pt-2">
+              <div className="flex flex-col gap-3 rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#526580]">
+                  <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+                  Supplier selected. Purchase order ready for review.
+                </div>
                 <Button
-                  className="h-12 rounded-xl bg-[#0866FF] hover:bg-[#0054D6] text-white font-extrabold text-sm shadow-md px-8 gap-2"
+                  className="h-11 w-full shrink-0 rounded-xl bg-[#0866FF] hover:bg-[#0054D6] text-white font-bold text-sm px-5 gap-2 sm:w-auto"
                   onClick={() => navigate({ to: "/procurement/purchase-orders" })}
                 >
                   Proceed to PO Queue <ArrowRight className="size-4" />

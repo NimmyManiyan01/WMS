@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 
 type Props = {
     lineId?: string;
+    grnId?: string | null;
+    itemCode?: string;
     damagedQuantity: number;
     reason?: string;
     onSuccess?: (evidence: { evidenceId: string; fileName?: string; filePath?: string; file?: File }) => void;
@@ -22,7 +24,7 @@ export function DamagePhoto(props: Props) {
     );
 }
 
-function PhotoEditor({ lineId, damagedQuantity, reason, onSuccess, initialPreviewUrl, initialFile }: Props) {
+function PhotoEditor({ lineId, grnId, itemCode, damagedQuantity, reason, onSuccess, initialPreviewUrl, initialFile }: Props) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const mounted = useRef(false);
     const uploadLock = useRef(false);
@@ -282,7 +284,8 @@ function PhotoEditor({ lineId, damagedQuantity, reason, onSuccess, initialPrevie
 
             const result = await api.uploadDamageEvidence(
                 lineId.trim(),
-                data
+                data,
+                { grnId: grnId || undefined, itemCode }
             );
 
             if (!mounted.current) return;

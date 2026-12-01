@@ -22,6 +22,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -88,7 +89,10 @@ function Rfqs() {
         });
       } else if (failed > 0 && sent === 0) {
         toast.error("RFQ Published with Email Delivery Failure", {
-          description: `Supplier Email: FAILED (0 of ${total} delivered)`,
+          description: Array.isArray(delivery.errors) && delivery.errors.length
+            ? delivery.errors.join(" ")
+            : `Supplier Email: FAILED (0 of ${total} delivered)`,
+          duration: 12000,
         });
       } else {
         toast.success(result.message || "RFQ published successfully.");
@@ -237,71 +241,11 @@ function Rfqs() {
 
         {/* 3. Summary Cards (KPIs) */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {/* Total RFQs */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#0866FF]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Total RFQs</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-[#EBF3FF] text-[#0866FF]">
-                <FileText className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {totalCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">All recorded inquiries</p>
-          </div>
-
-          {/* Draft RFQs */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#F5A623]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Draft RFQs</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-amber-50 text-[#F5A623]">
-                <Clock className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {draftCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">Awaiting review & dispatch</p>
-          </div>
-
-          {/* Published / Sent */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#0866FF]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Published / Sent</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-cyan-50 text-[#00A3C4]">
-                <Send className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {sentCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">Active supplier invitations</p>
-          </div>
-
-          {/* Awarded / Closed */}
-          <div className="group relative flex min-h-40 flex-col rounded-2xl border border-[#DCE6F3] bg-white p-5 shadow-xs transition-all hover:border-[#16C784]/30 hover:shadow-md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-[13px] font-bold text-[#526580]">Awarded / Closed</span>
-              <div className="grid size-10 place-items-center rounded-xl bg-emerald-50 text-[#16C784]">
-                <CheckCircle2 className="size-5" />
-              </div>
-            </div>
-            <div className="mt-auto pt-3">
-              <span className="text-2xl sm:text-[32px] font-extrabold tracking-tight text-[#101D3A] tabular-nums">
-                {closedCount}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] font-semibold text-[#526580]">Bids finalized / fulfilled</p>
-          </div>
+          <StatCard label="Total RFQs" value={String(totalCount)} delta="All recorded inquiries" icon={FileText} tone="primary" />
+          <StatCard label="Draft RFQs" value={String(draftCount)} delta="Awaiting review & dispatch" icon={Clock} tone="warning" />
+          <StatCard label="Published / Sent" value={String(sentCount)} delta="Active supplier invitations" icon={Send} tone="teal" />
+          <StatCard label="Awarded / Closed" value={String(closedCount)} delta="Bids finalized / fulfilled" icon={CheckCircle2} tone="success" />
         </div>
-
         {/* 4. Search & Status Filter Toolbar */}
         <div className="rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-xs">
           <div className="grid gap-3 xl:grid-cols-[minmax(320px,1fr)_auto] xl:items-center">

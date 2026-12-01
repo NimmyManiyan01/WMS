@@ -24,6 +24,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { AppShell } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Card } from "@/components/ui/card";
@@ -70,7 +71,13 @@ function FGStatusBadge({ status }: { status: string }) {
   const norm = (status || "").toUpperCase().replace(/_/g, " ");
   let label = norm.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) || "Unknown";
   let color = "bg-slate-100 text-slate-700 border-slate-200";
-  if (/PROGRESS|PENDING|SENT/.test(norm)) {
+  if (norm === "READY FOR DISPATCH") {
+    label = "Ready for Dispatch";
+    color = "bg-violet-50 text-violet-800 border-violet-200";
+  } else if (norm === "DISPATCH CREATED") {
+    label = "Dispatch Created";
+    color = "bg-blue-50 text-blue-800 border-blue-200";
+  } else if (/PROGRESS|PENDING|SENT/.test(norm)) {
     label = norm === "SENT TO ASSEMBLY" ? "Sent to Assembly" : norm.includes("PENDING") ? "Pending" : "In Progress";
     color = "bg-amber-50 text-amber-800 border-amber-200";
   } else if (/PICKUP|READY/.test(norm)) {
@@ -249,7 +256,7 @@ function ProcurementFinishedGoods() {
     }).length;
     const readyForPickup = requests.filter((r) => {
       const s = (r.status || "").toUpperCase();
-      return s.includes("PICKUP") || s.includes("READY");
+      return s.includes("PICKUP");
     }).length;
     const completed = requests.filter((r) => {
       const s = (r.status || "").toUpperCase();
@@ -286,7 +293,7 @@ function ProcurementFinishedGoods() {
         (statusFilter === "IN_PROGRESS" &&
           (statusNorm.includes("PROGRESS") || statusNorm.includes("PENDING") || statusNorm.includes("SENT"))) ||
         (statusFilter === "READY_FOR_PICKUP" &&
-          (statusNorm.includes("PICKUP") || statusNorm.includes("READY"))) ||
+          statusNorm.includes("PICKUP")) ||
         (statusFilter === "COMPLETED" &&
           (statusNorm.includes("COMPLET") || statusNorm.includes("CLOSE") || statusNorm.includes("STORE")));
 
@@ -406,52 +413,12 @@ function ProcurementFinishedGoods() {
           </div>
 
           {/* 4 KPI Stat Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            {/* Card 1: Total Requests */}
-            <div className="flex items-center gap-4 p-5 rounded-2xl bg-white border border-slate-200 border-t-4 border-t-[#0866FF] shadow-[0_4px_18px_-8px_rgba(7,29,59,0.18)]">
-              <div className="size-12 rounded-2xl bg-blue-100 flex items-center justify-center text-blue-600 shrink-0">
-                <Boxes className="size-6" />
-              </div>
-              <div>
-                <p className="text-3xl font-extrabold text-slate-900 leading-none">{stats.total}</p>
-                <p className="text-xs font-semibold text-slate-500 mt-1.5">Total Requests</p>
-              </div>
-            </div>
-
-            {/* Card 2: In Progress */}
-            <div className="flex items-center gap-4 p-5 rounded-2xl bg-white border border-slate-200 border-t-4 border-t-amber-400 shadow-[0_4px_18px_-8px_rgba(7,29,59,0.18)]">
-              <div className="size-12 rounded-2xl bg-amber-100 flex items-center justify-center text-amber-600 shrink-0">
-                <Clock3 className="size-6" />
-              </div>
-              <div>
-                <p className="text-3xl font-extrabold text-slate-900 leading-none">{stats.inProgress}</p>
-                <p className="text-xs font-semibold text-amber-700 mt-1.5">In Progress</p>
-              </div>
-            </div>
-
-            {/* Card 3: Ready for Pickup */}
-            <div className="flex items-center gap-4 p-5 rounded-2xl bg-white border border-slate-200 border-t-4 border-t-[#00D4FF] shadow-[0_4px_18px_-8px_rgba(7,29,59,0.18)]">
-              <div className="size-12 rounded-2xl bg-emerald-100 flex items-center justify-center text-emerald-600 shrink-0">
-                <Truck className="size-6" />
-              </div>
-              <div>
-                <p className="text-3xl font-extrabold text-slate-900 leading-none">{stats.readyForPickup}</p>
-                <p className="text-xs font-semibold text-emerald-700 mt-1.5">Ready for Pickup</p>
-              </div>
-            </div>
-
-            {/* Card 4: Completed */}
-            <div className="flex items-center gap-4 p-5 rounded-2xl bg-white border border-slate-200 border-t-4 border-t-emerald-500 shadow-[0_4px_18px_-8px_rgba(7,29,59,0.18)]">
-              <div className="size-12 rounded-2xl bg-blue-100 flex items-center justify-center text-blue-600 shrink-0">
-                <CheckCircle2 className="size-6" />
-              </div>
-              <div>
-                <p className="text-3xl font-extrabold text-slate-900 leading-none">{stats.completed}</p>
-                <p className="text-xs font-semibold text-slate-500 mt-1.5">Completed</p>
-              </div>
-            </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard icon={Boxes} label="Total Requests" value={String(stats.total)} tone="primary" compact />
+            <StatCard icon={Clock3} label="In Progress" value={String(stats.inProgress)} tone="warning" compact />
+            <StatCard icon={Truck} label="Ready for Pickup" value={String(stats.readyForPickup)} tone="teal" compact />
+            <StatCard icon={CheckCircle2} label="Completed" value={String(stats.completed)} tone="success" compact />
           </div>
-
           <p className="text-xs leading-relaxed text-slate-600">Dispatched requests are included in Total Requests only; they are not counted as Completed.</p>
 
           {/* Filters Bar */}

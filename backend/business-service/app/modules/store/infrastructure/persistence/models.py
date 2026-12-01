@@ -100,7 +100,6 @@ class StoreBinModel(Base):
     __tablename__ = "store_bin"
     __table_args__ = (
         UniqueConstraint("zone_id", "bin_code", name="uq_store_zone_bin_code"),
-        UniqueConstraint("store_id", "bin_code", name="uq_store_bin_code_scoped"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(GUID, primary_key=True, default=uuid.uuid4)

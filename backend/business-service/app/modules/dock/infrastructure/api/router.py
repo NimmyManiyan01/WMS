@@ -298,39 +298,69 @@ async def create_dock(
 ):
     dock_code = req.dock_code.strip().upper()
     import re
-    
+
     match = re.match(r"^([A-Z]+)-?(\d+)$", dock_code)
     prefix = ""
     num = 0
     if match:
         prefix = match.group(1)
         num = int(match.group(2))
-        
-    while True:
-        existing = await uow.session.scalar(select(DockMasterModel).where(DockMasterModel.dock_code == dock_code))
-        if not existing:
-            break
-        if prefix:
+
+    requested_code = dock_code
+    requested_name = req.dock_name.strip()
+    name_match = re.match(r"^(.*?)(\d+)$", requested_name)
+    requested_number = int(match.group(2)) if match else None
+
+    for _ in range(100):
+        existing = await uow.session.scalar(
+            select(DockMasterModel).where(func.upper(DockMasterModel.dock_code) == dock_code)
+        )
+        if existing:
+            if not prefix:
+                raise HTTPException(status_code=409, detail=f"Dock code '{dock_code}' already exists")
             num += 1
             dock_code = f"{prefix}-{num:02d}"
-        else:
-            raise HTTPException(status_code=409, detail=f"Dock code '{dock_code}' already exists")
-    dock = DockMasterModel(
-        dock_code=dock_code,
-        dock_name=req.dock_name.strip(),
-        dock_type=req.dock_type.strip().upper(),
-        location=req.location,
-        description=req.description,
-        status=req.status.upper(),
-        is_active=req.is_active,
+            continue
+
+        dock_name = requested_name
+        if prefix and name_match and requested_number is not None and num != requested_number:
+            dock_name = f"{name_match.group(1)}{num:02d}"
+        dock = DockMasterModel(
+            dock_code=dock_code,
+            dock_name=dock_name,
+            dock_type=req.dock_type.strip().upper(),
+            location=req.location,
+            description=req.description,
+            status=req.status.upper(),
+            is_active=req.is_active,
+        )
+        uow.session.add(dock)
+        try:
+            await uow.session.commit()
+            return await get_dock_by_id(dock.id, user=user, uow=uow)
+        except IntegrityError as exc:
+            await uow.session.rollback()
+            original_error = exc.orig
+            constraint_name = getattr(original_error, "constraint_name", None)
+            sqlstate = getattr(original_error, "sqlstate", None)
+            is_dock_code_collision = (
+                sqlstate == "23505"
+                and constraint_name in {"ix_dock_masters_dock_code", "dock_masters_dock_code_key"}
+            )
+            if not is_dock_code_collision:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Unable to create dock because a required database field or constraint failed.",
+                ) from exc
+            if not prefix:
+                raise HTTPException(status_code=409, detail=f"Dock code '{dock_code}' already exists")
+            num += 1
+            dock_code = f"{prefix}-{num:02d}"
+
+    raise HTTPException(
+        status_code=409,
+        detail=f"Unable to allocate a unique dock code from '{requested_code}'",
     )
-    uow.session.add(dock)
-    try:
-        await uow.session.commit()
-    except IntegrityError as exc:
-        await uow.session.rollback()
-        raise HTTPException(status_code=409, detail=f"Dock code '{dock_code}' already exists") from exc
-    return await get_dock_by_id(dock.id, user=user, uow=uow)
 
 
 @router.get("/docks/{dock_id}", response_model=DockMasterResponse)

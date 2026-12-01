@@ -44,6 +44,8 @@ class SQLAlchemyDispatchRepository(DispatchRepository):
         model.status = order.status.value if isinstance(order.status, DispatchStatus) else str(order.status)
         model.driver_id = order.driver_id
         model.vehicle_id = order.vehicle_id
+        model.driver_name = order.driver_name
+        model.vehicle_number = order.vehicle_number
         model.route_code = order.route_code
         model.delivery_address = order.delivery_address
         model.destination = order.destination
@@ -180,6 +182,8 @@ class SQLAlchemyDispatchRepository(DispatchRepository):
             items=items,
             driver_id=model.driver_id,
             vehicle_id=model.vehicle_id,
+            driver_name=model.driver_name,
+            vehicle_number=model.vehicle_number,
             route_code=model.route_code,
             delivery_address=model.delivery_address,
             destination=model.destination,

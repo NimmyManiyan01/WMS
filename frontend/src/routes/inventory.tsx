@@ -587,21 +587,21 @@ function InventoryPage() {
       {/* ITEM DETAILS & COMPLETE TRACEABILITY DIALOG                   */}
       {/* ============================================================ */}
       <Dialog open={!!selectedItem} onOpenChange={(open) => !open && setSelectedItem(null)}>
-        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-bold">
-              <Boxes className="size-5 text-primary" />
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-3xl [&>button]:right-5 [&>button]:top-5 [&>button]:text-white [&>button]:opacity-80 [&>button:hover]:bg-white/10">
+          <DialogHeader className="shrink-0 bg-[#0B2A55] px-5 py-5 pr-14 text-left sm:px-6 sm:pr-14">
+            <DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10"><Boxes className="size-5 text-blue-100" /></span>
               SKU Inventory Traceability & Location Hierarchy
             </DialogTitle>
-            <DialogDescription className="text-xs">
+            <DialogDescription className="mt-2 text-xs leading-5 text-blue-100/80">
               Physical location hierarchy, authoritative balances, and movement audit trail.
             </DialogDescription>
           </DialogHeader>
 
           {selectedItem && (
-            <div className="space-y-4 text-xs">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-[#F8FAFD] px-4 py-5 text-xs sm:px-6">
               {/* Material and Location Breakdown */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3.5 bg-muted/20 rounded-xl border border-border/40">
+              <div className="grid grid-cols-2 gap-4 rounded-xl border border-[#DCE6F3] bg-white p-4 sm:grid-cols-4 [&>div]:min-w-0 [&>div]:break-words">
                 <div>
                   <p className="text-[10px] uppercase font-bold text-muted-foreground">
                     Material Name
@@ -635,11 +635,11 @@ function InventoryPage() {
               </div>
 
               {/* Location Hierarchy */}
-              <div className="p-3 bg-muted/10 rounded-xl border border-border/40">
+              <div className="rounded-xl border border-[#DCE6F3] bg-white p-4">
                 <p className="text-[10px] uppercase font-bold text-muted-foreground mb-1.5 flex items-center gap-1">
                   <Building2 className="size-3.5 text-primary" /> Physical Location Hierarchy
                 </p>
-                <div className="grid grid-cols-4 gap-2 text-center">
+                <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4 [&>div]:min-w-0 [&>div]:break-words [&>div]:border-[#DCE6F3] [&>div]:bg-[#F5F8FF]">
                   <div className="p-2 rounded-lg bg-background border">
                     <span className="text-[10px] text-muted-foreground">Warehouse</span>
                     <p className="font-semibold text-foreground text-xs mt-0.5">
@@ -668,8 +668,8 @@ function InventoryPage() {
               </div>
 
               {/* Stock Balances Breakdown */}
-              <div className="grid grid-cols-4 gap-2 text-center">
-                <div className="p-2.5 rounded-xl border border-border/40 bg-muted/20">
+              <div className="grid grid-cols-2 gap-3 text-center sm:grid-cols-4 [&>div]:min-w-0 [&>div]:break-words">
+                <div className="rounded-xl border border-[#DCE6F3] bg-white p-3">
                   <p className="text-[10px] uppercase font-bold text-muted-foreground">
                     Total On Hand
                   </p>
@@ -721,14 +721,14 @@ function InventoryPage() {
                     No movements recorded for this SKU yet.
                   </p>
                 ) : (
-                  <div className="max-h-52 overflow-y-auto border border-border/40 rounded-xl divide-y divide-border/40">
+                  <div className="divide-y divide-[#DCE6F3] overflow-hidden rounded-xl border border-[#DCE6F3] bg-white">
                     {itemLedger.map((tx) => (
                       <div
                         key={tx.id}
-                        className="p-2.5 flex items-center justify-between text-xs hover:bg-muted/10"
+                        className="flex flex-wrap items-center justify-between gap-3 p-4 text-xs hover:bg-[#F5F8FF] [&>div]:min-w-0 [&>div]:break-words"
                       >
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold font-mono text-foreground">
                               {tx.reference_number || "MOVE"}
                             </span>
@@ -762,12 +762,11 @@ function InventoryPage() {
             </div>
           )}
 
-          <DialogFooter>
+          <DialogFooter className="shrink-0 border-t border-[#DCE6F3] bg-white px-6 py-4">
             <Button
-              variant="outline"
               size="sm"
               onClick={() => setSelectedItem(null)}
-              className="rounded-xl text-xs"
+              className="rounded-xl bg-[#0866FF] px-6 text-xs font-bold text-white hover:bg-[#0054D6]"
             >
               Close
             </Button>

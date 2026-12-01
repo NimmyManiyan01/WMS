@@ -56,6 +56,7 @@ import {
 import QRCode from "qrcode";
 import jsQR from "jsqr";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
+import { StatCard } from "@/components/wms/primitives";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -776,7 +777,7 @@ function MyStorePage() {
     setCreateBinOpen(true);
     try {
       const result = await api.getNextBinCode(zone.id);
-      const binCode = result?.suggested_bin_code || `${zone.zone_code}-BIN-001`;
+      const binCode = result?.suggested_bin_code || "BIN-001";
       const sequence = binCode.match(/(\d+)$/)?.[1] || String((zone.bins?.length || 0) + 1).padStart(3, "0");
       const rackCode = `RACK-${sequence.padStart(3, "0")}`;
       setPreviewBinCode(binCode);
@@ -785,7 +786,7 @@ function MyStorePage() {
     } catch {
       const sequence = String((zone.bins?.length || 0) + 1).padStart(3, "0");
       const rackCode = `RACK-${sequence}`;
-      setPreviewBinCode(`${zone.zone_code}-BIN-${sequence}`);
+      setPreviewBinCode(`BIN-${sequence}`);
       setNewBinRack(rackCode);
       setNewBinName(`${rackCode} Storage Bin`);
     }
@@ -1481,6 +1482,37 @@ function MyStorePage() {
     <AppShell
       title="Store Management & Putaway Portal"
       subtitle={`Authenticated as ${mounted ? user?.username || "Store Keeper" : "Store Keeper"} · Scoped to ${store?.store_name || "Store"}`}
+      bannerDetails={store ? (
+        <div className="flex flex-col gap-4 border-t border-white/15 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white">
+              <Building2 className="size-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold tracking-tight text-white sm:text-xl">{store.store_name}</h2>
+                <span className="rounded-md border border-white/25 bg-white/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-white">{store.store_code}</span>
+                <span className="rounded-full border border-emerald-200/30 bg-emerald-300/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-100">
+                  {isStoreActive ? "Operational" : store.status || "Inactive"}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-xs text-blue-100/80">
+                {store.description || "Store-scoped inventory and putaway operations"}
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2 sm:max-w-64">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-bold text-white">
+              {(store.store_manager_name || user?.username || "S").charAt(0).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-blue-100/70">Store Authority</p>
+              <p className="truncate text-xs font-semibold text-white">{store.store_manager_name || user?.username || "Store Keeper"}</p>
+              <p className="truncate font-mono text-[9px] text-blue-100/70">{store.store_manager_id || "EMP-STORE"} · {store.warehouse_id}</p>
+            </div>
+          </div>
+        </div>
+      ) : null}
       actions={
         <Button
           variant="outline"
@@ -1522,26 +1554,31 @@ function MyStorePage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Store Hero Banner */}
-          <Card className="border-border/40 bg-gradient-to-r from-primary/10 via-card to-card shadow-soft overflow-hidden">
-            <CardContent className="p-6">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-                <div className="flex items-start gap-4">
-                  <div className="size-16 rounded-2xl bg-primary/20 text-primary flex items-center justify-center font-extrabold text-xl shadow-inner shrink-0">
+          <Card className="hidden overflow-hidden rounded-3xl border-0 bg-[#0B2A55] text-white shadow-md">
+            <CardContent className="p-5 sm:p-7">
+              <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex min-w-0 items-start gap-4">
+                  <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl border border-white/20 bg-white/10 text-white shadow-inner sm:size-16">
                     <Building2 className="size-8" />
                   </div>
-                  <div>
-                    <div className="flex items-center gap-3">
-                      <h2 className="text-2xl font-black tracking-tight text-foreground">
+                  <div className="min-w-0">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs font-semibold text-blue-100/80">
+                      <span>Warehouse</span>
+                      <ChevronRight className="size-3.5" />
+                      <span className="text-white">Store Management &amp; Putaway Portal</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
                         {store.store_name}
                       </h2>
-                      <span className="font-mono text-xs px-2.5 py-1 rounded-lg bg-primary/15 text-primary font-bold border border-primary/20">
+                      <span className="rounded-lg border border-white/25 bg-white/10 px-2.5 py-1 font-mono text-xs font-bold text-white">
                         {store.store_code}
                       </span>
                       <StatusBadge status={isStoreActive ? "OPERATIONAL" : store.status || "Inactive"} />
                     </div>
-                    <p className="text-xs text-muted-foreground mt-2 max-w-2xl leading-relaxed">
+                    <p className="mt-2 max-w-2xl text-sm leading-relaxed text-blue-100/85">
                       {store.description ||
                         "Designated organizational storage facility for specialized inventory and controlled unit access."}
                     </p>
@@ -1639,7 +1676,7 @@ function MyStorePage() {
           )}
 
           {/* Navigation Tabs */}
-          <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-border/40 pb-3">
+          <div className="flex flex-wrap items-center gap-2 border-b border-border/40 pb-3">
             <Button
               variant={activeTab === "overview" ? "default" : "outline"}
               size="sm"
@@ -1731,231 +1768,39 @@ function MyStorePage() {
           {/* TAB 0: STORE DASHBOARD & INVENTORY OVERVIEW */}
           {activeTab === "overview" && (
             <div className="space-y-6">
-              {/* 8 Store Inventory & Operations KPI Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
-                <Card
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    setActiveTab("inventory");
-                    setOverviewSearch("");
-                  }}
-                  onKeyDown={(event) =>
-                    activateCardOnKey(event, () => {
-                      setActiveTab("inventory");
-                      setOverviewSearch("");
-                    })
-                  }
-                  className="border-border/40 bg-card/70 shadow-2xs hover:border-primary/40 transition-colors cursor-pointer"
-                >
-                  <CardContent className="p-3.5 space-y-1">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span className="text-[10px] font-bold uppercase tracking-wider">
-                        Total SKUs
-                      </span>
-                      <Package className="size-3.5 text-primary" />
-                    </div>
-                    <p className="text-xl font-black tracking-tight text-foreground">
-                      {storeMetrics?.kpis?.total_skus ?? inventoryBalances.length}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">Distinct items</p>
-                  </CardContent>
-                </Card>
-
-                <Card
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    setActiveTab("inventory");
-                    setOverviewSearch("");
-                  }}
-                  onKeyDown={(event) =>
-                    activateCardOnKey(event, () => {
-                      setActiveTab("inventory");
-                      setOverviewSearch("");
-                    })
-                  }
-                  className="border-border/40 bg-card/70 shadow-2xs hover:border-primary/40 transition-colors cursor-pointer"
-                >
-                  <CardContent className="p-3.5 space-y-1">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span className="text-[10px] font-bold uppercase tracking-wider">
-                        Total Stored
-                      </span>
-                      <Boxes className="size-3.5 text-blue-500" />
-                    </div>
-                    <p className="text-xl font-black tracking-tight text-foreground">
-                      {Number(storeMetrics?.kpis?.total_quantity ?? 0).toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">Units in store</p>
-                  </CardContent>
-                </Card>
-
-                <Card
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    setActiveTab("inventory");
-                    setOverviewSearch("");
-                  }}
-                  onKeyDown={(event) =>
-                    activateCardOnKey(event, () => {
-                      setActiveTab("inventory");
-                      setOverviewSearch("");
-                    })
-                  }
-                  className="border-border/40 bg-card/70 shadow-2xs hover:border-emerald-500/40 transition-colors cursor-pointer"
-                >
-                  <CardContent className="p-3.5 space-y-1">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                        Available
-                      </span>
-                      <CheckCircle2 className="size-3.5 text-emerald-500" />
-                    </div>
-                    <p className="text-xl font-black tracking-tight text-emerald-600 dark:text-emerald-400">
-                      {Number(storeMetrics?.kpis?.available_quantity ?? 0).toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">Ready for issue</p>
-                  </CardContent>
-                </Card>
-
-                <Card
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    setActiveTab("inventory");
-                    setOverviewSearch("");
-                  }}
-                  onKeyDown={(event) =>
-                    activateCardOnKey(event, () => {
-                      setActiveTab("inventory");
-                      setOverviewSearch("");
-                    })
-                  }
-                  className="border-border/40 bg-card/70 shadow-2xs hover:border-amber-500/40 transition-colors cursor-pointer"
-                >
-                  <CardContent className="p-3.5 space-y-1">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                        Quarantine
-                      </span>
-                      <ShieldAlert className="size-3.5 text-amber-500" />
-                    </div>
-                    <p className="text-xl font-black tracking-tight text-amber-600 dark:text-amber-400">
-                      {Number(storeMetrics?.kpis?.quarantined_quantity ?? 0).toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">QC hold</p>
-                  </CardContent>
-                </Card>
-
-                <Card
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    setActiveTab("inventory");
-                    setOverviewSearch("");
-                  }}
-                  onKeyDown={(event) =>
-                    activateCardOnKey(event, () => {
-                      setActiveTab("inventory");
-                      setOverviewSearch("");
-                    })
-                  }
-                  className="border-border/40 bg-card/70 shadow-2xs hover:border-rose-500/40 transition-colors cursor-pointer"
-                >
-                  <CardContent className="p-3.5 space-y-1">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
-                        Damaged
-                      </span>
-                      <AlertTriangle className="size-3.5 text-rose-500" />
-                    </div>
-                    <p className="text-xl font-black tracking-tight text-rose-600 dark:text-rose-400">
-                      {Number(storeMetrics?.kpis?.damaged_quantity ?? 0).toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">Vendor claim</p>
-                  </CardContent>
-                </Card>
-
-                <Card
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    setActiveTab("inventory");
-                    setOverviewSearch("");
-                  }}
-                  onKeyDown={(event) =>
-                    activateCardOnKey(event, () => {
-                      setActiveTab("inventory");
-                      setOverviewSearch("");
-                    })
-                  }
-                  className="border-border/40 bg-card/70 shadow-2xs hover:border-orange-500/40 transition-colors cursor-pointer"
-                >
-                  <CardContent className="p-3.5 space-y-1">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
-                        Low Stock
-                      </span>
-                      <TrendingDown className="size-3.5 text-orange-500" />
-                    </div>
-                    <p className="text-xl font-black tracking-tight text-orange-600 dark:text-orange-400">
-                      {storeMetrics?.kpis?.low_stock_count ?? storeMetrics?.kpis?.low_stock_items ?? 0}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">
-                      {(storeMetrics?.kpis?.low_stock_count ?? storeMetrics?.kpis?.low_stock_items ?? 0) > 0
-                        ? "SKUs alert"
-                        : "No low-stock SKUs"}
-                    </p>
-                  </CardContent>
-                </Card>
-
-                <Card
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setActiveTab("zones")}
-                  onKeyDown={(event) => activateCardOnKey(event, () => setActiveTab("zones"))}
-                  className="border-border/40 bg-card/70 shadow-2xs hover:border-indigo-500/40 transition-colors cursor-pointer"
-                >
-                  <CardContent className="p-3.5 space-y-1">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                        Zones
-                      </span>
-                      <Layers className="size-3.5 text-indigo-500" />
-                    </div>
-                    <p className="text-xl font-black tracking-tight text-indigo-600 dark:text-indigo-400">
-                      {storeMetrics?.kpis?.zones_count ?? zones.length}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">Storage zones</p>
-                  </CardContent>
-                </Card>
-
-                <Card
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setActiveTab("zones")}
-                  onKeyDown={(event) => activateCardOnKey(event, () => setActiveTab("zones"))}
-                  className="border-border/40 bg-card/70 shadow-2xs hover:border-cyan-500/40 transition-colors cursor-pointer"
-                >
-                  <CardContent className="p-3.5 space-y-1">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
-                        Bins
-                      </span>
-                      <Grid className="size-3.5 text-cyan-500" />
-                    </div>
-                    <p className="text-xl font-black tracking-tight text-cyan-600 dark:text-cyan-400">
-                      {storeMetrics?.kpis?.bins_count ?? 0}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">QR storage bins</p>
-                  </CardContent>
-                </Card>
+              {/* Store Inventory & Operations KPIs use the shared dashboard card pattern. */}
+              <div className="grid auto-rows-fr grid-cols-2 gap-4 md:grid-cols-2 xl:grid-cols-4">
+                {[
+                  { label: "Total SKUs", value: storeMetrics?.kpis?.total_skus ?? inventoryBalances.length, detail: "Distinct items", icon: Package, tone: "primary", tab: "inventory" },
+                  { label: "Total Stored", value: Number(storeMetrics?.kpis?.total_quantity ?? 0).toLocaleString(), detail: "Units in store", icon: Boxes, tone: "primary", tab: "inventory" },
+                  { label: "Available", value: Number(storeMetrics?.kpis?.available_quantity ?? 0).toLocaleString(), detail: "Ready for issue", icon: CheckCircle2, tone: "success", tab: "inventory" },
+                  { label: "Quarantine", value: Number(storeMetrics?.kpis?.quarantined_quantity ?? 0).toLocaleString(), detail: "QC hold", icon: ShieldAlert, tone: "warning", tab: "inventory" },
+                  { label: "Damaged", value: Number(storeMetrics?.kpis?.damaged_quantity ?? 0).toLocaleString(), detail: "Vendor claim", icon: AlertTriangle, tone: "danger", tab: "inventory" },
+                  { label: "Low Stock", value: storeMetrics?.kpis?.low_stock_count ?? storeMetrics?.kpis?.low_stock_items ?? 0, detail: (storeMetrics?.kpis?.low_stock_count ?? storeMetrics?.kpis?.low_stock_items ?? 0) > 0 ? "SKUs alert" : "No low-stock SKUs", icon: TrendingDown, tone: "warning", tab: "inventory" },
+                  { label: "Zones", value: storeMetrics?.kpis?.zones_count ?? zones.length, detail: "Storage zones", icon: Layers, tone: "purple", tab: "zones" },
+                  { label: "Bins", value: storeMetrics?.kpis?.bins_count ?? 0, detail: "QR storage bins", icon: Grid, tone: "teal", tab: "zones" },
+                ].map((metric) => {
+                  const Icon = metric.icon;
+                  return (
+                    <button
+                      key={metric.label}
+                      type="button"
+                      onClick={() => setActiveTab(metric.tab as Tab)}
+                      className="min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <StatCard
+                        icon={Icon}
+                        label={metric.label}
+                        value={String(metric.value)}
+                        delta={metric.detail}
+                        tone={metric.tone as "primary" | "teal" | "success" | "warning" | "danger" | "purple"}
+                      />
+                    </button>
+                  );
+                })}
               </div>
-
               {/* Quick Operation Shortcuts */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                 <button
                   type="button"
                   onClick={() => setActiveTab("inventory")}
@@ -2650,7 +2495,7 @@ function MyStorePage() {
                     )}
                   </div>
                 ) : (
-                  <div className="p-4 space-y-3">
+                  <div className="space-y-3 p-3">
                     {filteredZones.map((z) => {
                       const isZoneExpanded = expandedZoneIds.has(z.id);
                       const binsInZone = z.bins || [];
@@ -2659,18 +2504,18 @@ function MyStorePage() {
                         <div key={z.id} className="contents">
                         <section
                           key={`layout-${z.id}`}
-                          className="overflow-hidden rounded-3xl border border-slate-300 bg-slate-50 shadow-sm"
+                          className="overflow-hidden rounded-2xl border border-[#DCE6F3] bg-slate-50 shadow-sm"
                         >
-                          <header className="flex flex-col gap-4 border-b border-slate-300 bg-[#e7f0fb] px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
+                          <header className="flex flex-col gap-3 border-b border-[#DCE6F3] bg-[#EAF1FD] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
                             <div>
-                              <h3 className="text-xl font-black text-slate-950">{z.zone_code}</h3>
-                              <p className="mt-1 text-base font-bold text-slate-950">
+                              <h3 className="text-lg font-extrabold text-slate-950">{z.zone_code}</h3>
+                              <p className="mt-0.5 text-sm font-semibold text-slate-700">
                                 {binsInZone.length} {binsInZone.length === 1 ? "rack" : "racks"}
                               </p>
                             </div>
-                            <div className="flex items-center gap-3">
+                            <div className="flex items-center gap-2.5">
                               <Badge className={cn(
-                                "rounded-full px-4 py-1 text-sm font-extrabold",
+                                "rounded-full px-3 py-0.5 text-xs font-bold",
                                 z.status?.toUpperCase() === "ACTIVE"
                                   ? "bg-green-800 text-white hover:bg-green-800"
                                   : "bg-slate-500 text-white hover:bg-slate-500",
@@ -2681,17 +2526,17 @@ function MyStorePage() {
                                 <Button
                                   type="button"
                                   onClick={() => openCreateBinDialog(z)}
-                                  className="h-11 rounded-xl border-2 border-slate-950 bg-[#0d568d] px-5 text-base font-extrabold text-white shadow-md hover:bg-[#0a4776]"
+                                  className="h-9 rounded-lg border-0 bg-[#0866FF] px-3.5 text-sm font-bold text-white shadow-sm hover:bg-[#0757D9]"
                                 >
-                                  <Plus className="size-5" /> Add Rack
+                                  <Plus className="size-4" /> Add Rack
                                 </Button>
                               )}
                             </div>
                           </header>
 
-                          <div className="space-y-5 p-5">
+                          <div className="space-y-3 p-4">
                             {binsInZone.length === 0 ? (
-                              <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center text-base font-semibold text-slate-500">
+                              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm font-medium text-slate-500">
                                 No racks configured in this zone.
                               </div>
                             ) : binsInZone.map((b) => {
@@ -2713,40 +2558,40 @@ function MyStorePage() {
                               );
 
                               return (
-                                <article key={b.id} className="rounded-3xl border border-slate-300 bg-white p-6 shadow-sm">
+                                <article key={b.id} className="rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-sm">
                                   <div className="flex items-start justify-between gap-4">
                                     <div>
-                                      <h4 className="text-lg font-black text-slate-950">
+                                      <h4 className="text-base font-extrabold text-slate-950">
                                         {b.rack || b.bin_code}
                                       </h4>
                                       {b.rack && b.bin_code !== b.rack && (
-                                        <p className="mt-1 font-mono text-sm font-semibold text-slate-500">{b.bin_code}</p>
+                                        <p className="mt-0.5 font-mono text-xs font-semibold text-slate-500">{b.bin_code}</p>
                                       )}
                                     </div>
-                                    <Badge variant="outline" className="rounded-full border-[#0d568d] px-4 py-1.5 text-sm font-bold text-[#0d568d]">
+                                    <Badge variant="outline" className="rounded-full border-[#B8D2FF] px-3 py-1 text-xs font-bold text-[#0B2A55]">
                                       {occupancyLabel}
                                     </Badge>
                                   </div>
 
-                                  <div className="mt-6 grid gap-6 text-slate-950 md:grid-cols-2">
+                                  <div className="mt-4 grid gap-4 text-slate-950 md:grid-cols-2">
                                     <div>
-                                      <p className="text-base font-bold">Capacity (Occupied / Maximum)</p>
-                                      <p className="mt-1 text-xl font-black">
+                                      <p className="text-sm font-semibold text-slate-600">Capacity (Occupied / Maximum)</p>
+                                      <p className="mt-0.5 text-lg font-extrabold">
                                         {occupied.toLocaleString()} / {capacity.toLocaleString()} PCS
                                       </p>
                                     </div>
                                     <div>
-                                      <p className="text-base font-bold">Available Capacity</p>
-                                      <p className="mt-1 text-xl font-black">{available.toLocaleString()} PCS</p>
+                                      <p className="text-sm font-semibold text-slate-600">Available Capacity</p>
+                                      <p className="mt-0.5 text-lg font-extrabold">{available.toLocaleString()} PCS</p>
                                     </div>
                                   </div>
 
-                                  <div className="mt-6">
-                                    <div className="mb-3 flex items-center justify-between text-base font-bold text-slate-950">
+                                  <div className="mt-4">
+                                    <div className="mb-2 flex items-center justify-between text-sm font-semibold text-slate-700">
                                       <span>Occupancy</span>
                                       <span>{Math.round(occupancy)}%</span>
                                     </div>
-                                    <div className="h-3 overflow-hidden rounded-full bg-slate-100">
+                                    <div className="h-2 overflow-hidden rounded-full bg-slate-100">
                                       <div
                                         className={cn(
                                           "h-full rounded-full transition-all",
@@ -2757,12 +2602,12 @@ function MyStorePage() {
                                     </div>
                                   </div>
 
-                                  <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-5">
+                                  <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-3">
                                     <Button
                                       type="button"
                                       variant="outline"
                                       onClick={() => handleViewBinQR(b, z)}
-                                      className="h-11 rounded-xl bg-[#e6eef9] px-5 text-base font-extrabold text-slate-950"
+                                      className="h-9 rounded-lg border-[#DCE6F3] bg-[#EAF1FD] px-4 text-sm font-bold text-[#0B2A55] hover:bg-blue-100"
                                     >
                                       View Details
                                     </Button>
@@ -2771,7 +2616,7 @@ function MyStorePage() {
                                         type="button"
                                         variant="outline"
                                         disabled
-                                        className="h-11 rounded-xl px-5 text-base font-extrabold text-red-400"
+                                        className="h-9 rounded-lg px-4 text-sm font-bold text-red-400"
                                       >
                                         <Trash2 className="size-4" /> Delete Rack
                                       </Button>
@@ -2994,7 +2839,7 @@ function MyStorePage() {
                             </td>
                             <td className="py-3 px-4 font-mono text-xs">
                               <span className="bg-muted/40 px-2 py-0.5 rounded border border-border/40">
-                                {bal.location_code || bal.zone_code || "STORE"}
+                                {bal.zone_code && bal.bin_code ? `${bal.zone_code} / ${bal.bin_code}` : bal.location_code || bal.zone_code || "STORE"}
                               </span>
                             </td>
                             <td className="py-3 px-4 text-right font-mono font-bold text-xs text-emerald-600">
@@ -3724,38 +3569,41 @@ function MyStorePage() {
 
           {/* CREATE BIN MODAL */}
           <Dialog open={createBinOpen} onOpenChange={setCreateBinOpen}>
-            <DialogContent className="sm:max-w-2xl rounded-3xl border-slate-300 bg-slate-50 p-8">
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-3 text-2xl font-black text-slate-900">
-                  <Warehouse className="size-6 text-[#0d568d]" /> Add Rack (Capacity &amp; Auto QR)
+            <DialogContent className="max-h-[90vh] overflow-x-hidden overflow-y-auto rounded-3xl border-[#DCE6F3] bg-[#F5F8FF] p-0 sm:max-w-2xl sm:rounded-3xl [&>button:last-child]:text-white [&>button:last-child]:opacity-90">
+              <DialogHeader className="border-b border-white/15 bg-[#0B2A55] px-7 py-5 pr-14 text-left">
+                <DialogTitle className="flex items-center gap-3 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white">
+                    <Warehouse className="size-5" />
+                  </span>
+                  Add Rack (Capacity &amp; Auto QR)
                 </DialogTitle>
-                <DialogDescription className="pt-1 text-base font-bold leading-7 text-slate-900">
+                <DialogDescription className="pl-[52px] text-sm font-medium leading-6 text-blue-100/85">
                   Configure the rack capacity. Rack, bin, and QR codes are generated automatically.
                 </DialogDescription>
               </DialogHeader>
-              <form onSubmit={handleCreateBin} className="space-y-5 pt-5">
+              <form onSubmit={handleCreateBin} className="space-y-5 p-6 sm:p-7">
                 <div className="space-y-2">
-                  <Label className="text-base font-bold text-slate-900">Zone</Label>
+                  <Label className="text-sm font-bold text-[#101D3A]">Zone</Label>
                   <Input
                     value={targetZoneForBin ? `${targetZoneForBin.zone_code} - ${targetZoneForBin.zone_name}` : ""}
                     readOnly
-                    className="h-12 rounded-xl border-slate-300 bg-[#e6eef9] px-4 text-base font-bold text-slate-900"
+                    className="h-12 rounded-xl border-[#DCE6F3] bg-[#EAF1FD] px-4 text-sm font-semibold text-[#101D3A]"
                   />
                 </div>
 
                 <div className="grid gap-5 sm:grid-cols-2">
                   <div className="space-y-2">
-                    <Label className="text-base font-bold text-slate-900">Rack Code (auto-generated)</Label>
+                    <Label className="text-sm font-bold text-[#101D3A]">Rack Code (auto-generated)</Label>
                     <Input
                       value={newBinRack}
                       readOnly
-                      className="h-12 rounded-xl border-slate-300 bg-white px-4 font-mono text-base font-bold text-slate-900"
+                      className="h-12 rounded-xl border-[#DCE6F3] bg-white px-4 font-mono text-sm font-semibold text-[#101D3A]"
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label className="text-base font-bold text-slate-900">Capacity UOM *</Label>
+                    <Label className="text-sm font-bold text-[#101D3A]">Capacity UOM *</Label>
                     <Select value={newBinCapacityUom} onValueChange={setNewBinCapacityUom}>
-                      <SelectTrigger className="h-12 rounded-xl border-slate-300 bg-white px-4 text-base font-bold text-slate-900">
+                      <SelectTrigger className="h-12 rounded-xl border-[#DCE6F3] bg-white px-4 text-sm font-semibold text-[#101D3A]">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -3767,7 +3615,7 @@ function MyStorePage() {
 
                 <div className="grid gap-5 sm:grid-cols-2">
                   <div className="space-y-2">
-                    <Label className="text-base font-bold text-slate-900">Maximum Capacity ({newBinCapacityUom}) *</Label>
+                    <Label className="text-sm font-bold text-[#101D3A]">Maximum Capacity ({newBinCapacityUom}) *</Label>
                     <Input
                       type="number"
                       min="1"
@@ -3775,15 +3623,15 @@ function MyStorePage() {
                       value={newBinCapacity}
                       onChange={(event) => setNewBinCapacity(event.target.value)}
                       required
-                      className="h-12 rounded-xl border-slate-300 bg-white px-4 text-base font-bold text-slate-900"
+                      className="h-12 rounded-xl border-[#DCE6F3] bg-white px-4 text-sm font-semibold text-[#101D3A]"
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label className="text-base font-bold text-slate-900">Bin Code (auto-generated)</Label>
+                    <Label className="text-sm font-bold text-[#101D3A]">Bin Code (auto-generated)</Label>
                     <Input
                       value={previewBinCode || "Generating..."}
                       readOnly
-                      className="h-12 rounded-xl border-slate-300 bg-white px-4 font-mono text-base font-bold text-slate-900"
+                      className="h-12 rounded-xl border-[#DCE6F3] bg-white px-4 font-mono text-sm font-semibold text-[#101D3A]"
                     />
                   </div>
                 </div>
@@ -3794,14 +3642,14 @@ function MyStorePage() {
                     variant="outline"
                     onClick={() => setCreateBinOpen(false)}
                     disabled={creatingBin}
-                    className="h-11 rounded-xl border-slate-300 bg-[#e6eef9] px-6 text-base font-extrabold text-slate-900"
+                  className="h-11 rounded-xl border-[#DCE6F3] bg-white px-6 text-sm font-bold text-[#101D3A] hover:bg-blue-50"
                   >
                     Cancel
                   </Button>
                   <Button
                     type="submit"
                     disabled={creatingBin || !previewBinCode || newBinRack === "Generating..."}
-                    className="h-11 rounded-xl border-2 border-slate-950 bg-[#0d568d] px-6 text-base font-extrabold text-white shadow-md hover:bg-[#0a4776]"
+                    className="h-11 rounded-xl bg-[#0866FF] px-6 text-sm font-bold text-white shadow-sm hover:bg-[#0757D9]"
                   >
                     {creatingBin && <Loader2 className="size-4 mr-1.5 animate-spin" />}
                     Create Rack
@@ -3879,27 +3727,27 @@ function MyStorePage() {
 
           {/* BIN QR MODAL */}
           <Dialog open={binQrModalOpen} onOpenChange={setBinQrModalOpen}>
-            <DialogContent className="sm:max-w-md rounded-2xl text-center">
-              <DialogHeader>
-                <DialogTitle className="flex items-center justify-center gap-2">
-                  <QrCode className="size-5 text-emerald-500" /> Bin QR Code
+            <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-md [&>button]:right-5 [&>button]:top-5 [&>button]:text-white [&>button]:opacity-80 [&>button:hover]:bg-white/10">
+              <DialogHeader className="shrink-0 bg-[#0B2A55] px-5 py-5 pr-14 text-left sm:px-6 sm:pr-14">
+                <DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10"><QrCode className="size-5 text-blue-100" /></span> Bin QR Code
                 </DialogTitle>
-                <DialogDescription className="text-xs">
+                <DialogDescription className="mt-2 text-xs leading-5 text-blue-100/80">
                   Physical storage bin barcode label for exact location verification.
                 </DialogDescription>
               </DialogHeader>
 
               {loadingBinQr ? (
                 <div className="flex flex-col items-center justify-center py-10 gap-2">
-                  <Loader2 className="size-8 animate-spin text-emerald-500" />
+                  <Loader2 className="size-8 animate-spin text-[#0866FF]" />
                   <p className="text-xs text-muted-foreground">Generating Bin QR payload...</p>
                 </div>
               ) : (
                 selectedBinForQr && (
-                  <div className="space-y-4 pt-2">
-                    <div className="p-4 rounded-xl border border-border/60 bg-white inline-block shadow-sm">
+                  <div className="min-h-0 overflow-y-auto bg-[#F8FAFD] px-5 py-5 text-center sm:px-6">
+                    <div className="inline-block max-w-full rounded-xl border border-[#DCE6F3] bg-white p-4 shadow-xs">
                       {binQrDataUrl ? (
-                        <img src={binQrDataUrl} alt="Bin QR" className="size-48 mx-auto" />
+                        <img src={binQrDataUrl} alt="Bin QR" className="mx-auto size-48 max-w-full object-contain" />
                       ) : (
                         <div className="size-48 flex items-center justify-center text-xs text-muted-foreground">
                           No QR available
@@ -3907,8 +3755,8 @@ function MyStorePage() {
                       )}
                     </div>
 
-                    <div>
-                      <span className="font-mono text-lg font-black text-emerald-500">
+                    <div className="mt-4 space-y-1 break-words rounded-xl border border-[#DCE6F3] bg-white p-4">
+                      <span className="font-mono text-lg font-extrabold text-[#0866FF]">
                         {selectedBinForQr.bin_code}
                       </span>
                       <p className="font-semibold text-xs text-foreground mt-0.5">
@@ -3924,12 +3772,16 @@ function MyStorePage() {
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-center gap-2 pt-2">
+                  </div>
+                )
+              )}
+              {!loadingBinQr && selectedBinForQr && (
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[#DCE6F3] bg-white px-5 py-4 sm:px-6">
                       <Button
                         variant="outline"
                         size="sm"
                         onClick={handlePrintBinQR}
-                        className="rounded-xl text-xs gap-1.5"
+                        className="gap-1.5 rounded-xl border-[#DCE6F3] bg-white text-xs font-semibold text-[#101D3A] hover:bg-[#F5F8FF]"
                       >
                         <Printer className="size-3.5" /> Print Label
                       </Button>
@@ -3937,13 +3789,11 @@ function MyStorePage() {
                         variant="default"
                         size="sm"
                         onClick={handleDownloadBinQR}
-                        className="rounded-xl text-xs gap-1.5 shadow-glow bg-emerald-600 hover:bg-emerald-700 text-white"
+                        className="gap-1.5 rounded-xl bg-[#0866FF] text-xs font-bold text-white hover:bg-[#0054D6]"
                       >
                         <Download className="size-3.5" /> Download PNG
                       </Button>
                     </div>
-                  </div>
-                )
               )}
             </DialogContent>
           </Dialog>
@@ -4288,21 +4138,22 @@ function MyStorePage() {
 
           {/* STORE KEEPER PICKUP EXECUTION MODAL */}
           <Dialog open={executePickupModalOpen} onOpenChange={setExecutePickupModalOpen}>
-            <DialogContent className="sm:max-w-md rounded-2xl">
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <ScanLine className="size-5 text-primary" />
+            <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-lg [&>button]:right-5 [&>button]:top-5 [&>button]:text-white [&>button]:opacity-80 [&>button:hover]:bg-white/10">
+              <DialogHeader className="shrink-0 bg-[#0B2A55] px-5 py-5 pr-14 text-left sm:px-6 sm:pr-14">
+                <DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10"><ScanLine className="size-5 text-blue-100" /></span>
                   {store?.store_type === "FINISHED_GOODS" ? "Execute Finished Goods Dispatch" : "Execute Store Pickup & Issue"}
                 </DialogTitle>
-                <DialogDescription className="text-xs">
-                  Pick and issue material from {store.store_name} to{" "}
+                <DialogDescription className="mt-2 text-xs leading-5 text-blue-100/80">
+                  Pick and issue material from {store?.store_name} to{" "}
                   {executingPickupTask?.department}.
                 </DialogDescription>
               </DialogHeader>
 
               {executingPickupTask && (
-                <form onSubmit={handleConfirmPickupSubmit} className="space-y-4 pt-2">
-                  <div className="p-3 bg-muted/20 border border-border/40 rounded-xl space-y-1">
+                <form onSubmit={handleConfirmPickupSubmit} className="flex min-h-0 flex-1 flex-col">
+                  <div className="min-h-0 space-y-5 overflow-y-auto bg-[#F8FAFD] px-5 py-5 sm:px-6 [&_label]:text-[11px] [&_label]:font-bold [&_label]:text-[#526580]">
+                  <div className="space-y-2 rounded-xl border border-[#DCE6F3] bg-white p-4 [&_p]:break-words">
                     <p className="text-xs font-bold text-foreground">
                       {executingPickupTask.material_name}
                     </p>
@@ -4322,7 +4173,7 @@ function MyStorePage() {
                       value={pickupMatScan}
                       onChange={(e) => setPickupMatScan(e.target.value)}
                       placeholder="Scan or enter material code"
-                      className="text-xs font-mono rounded-xl"
+                      className="h-11 rounded-xl border-[#DCE6F3] bg-white font-mono text-sm text-[#101D3A] shadow-none focus-visible:ring-[#0866FF]/20"
                       required
                     />
                   </div>
@@ -4330,7 +4181,7 @@ function MyStorePage() {
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold">2. Source Store Bin / Zone</Label>
                     <Select value={pickupZoneScan} onValueChange={setPickupZoneScan}>
-                      <SelectTrigger className="text-xs rounded-xl">
+                      <SelectTrigger className="h-11 rounded-xl border-[#DCE6F3] bg-white text-sm text-[#101D3A] shadow-none focus:ring-[#0866FF]/20">
                         <SelectValue placeholder="Select Zone" />
                       </SelectTrigger>
                       <SelectContent>
@@ -4354,24 +4205,25 @@ function MyStorePage() {
                       max={executingPickupTask.requested_quantity}
                       value={pickupQty}
                       onChange={(e) => setPickupQty(e.target.value)}
-                      className="text-xs rounded-xl font-mono font-bold"
+                      className="h-11 rounded-xl border-[#DCE6F3] bg-white font-mono text-sm font-bold text-[#101D3A] shadow-none focus-visible:ring-[#0866FF]/20"
                       required
                     />
                   </div>
 
-                  <DialogFooter className="pt-2">
+                  </div>
+                  <DialogFooter className="shrink-0 gap-2 border-t border-[#DCE6F3] bg-white px-5 py-4 sm:px-6">
                     <Button
                       type="button"
                       variant="outline"
                       onClick={() => setExecutePickupModalOpen(false)}
-                      className="rounded-xl text-xs"
+                      className="rounded-xl border-[#DCE6F3] bg-white px-5 text-xs font-semibold text-[#101D3A] hover:bg-[#F5F8FF]"
                     >
                       Cancel
                     </Button>
                     <Button
                       type="submit"
                       disabled={confirmingPickup}
-                      className="rounded-xl text-xs font-semibold shadow-glow"
+                      className="rounded-xl bg-[#0866FF] px-5 text-xs font-bold text-white hover:bg-[#0054D6]"
                     >
                       {confirmingPickup && <Loader2 className="size-3.5 animate-spin mr-1.5" />}
                       Confirm Pickup & Issue
@@ -4387,19 +4239,23 @@ function MyStorePage() {
             open={Boolean(releaseConfirmDock)}
             onOpenChange={() => setReleaseConfirmDock(null)}
           >
-            <AlertDialogContent className="rounded-2xl">
-              <AlertDialogHeader>
-                <AlertDialogTitle className="text-destructive flex items-center gap-2">
-                  <LogOut className="size-5" /> Release Dock {releaseConfirmDock?.dock_code}?
+            <AlertDialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-lg">
+              <AlertDialogHeader className="shrink-0 bg-[#0B2A55] px-5 py-5 text-left sm:px-6">
+                <AlertDialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10"><LogOut className="size-5 text-blue-100" /></span>
+                  Release Dock {releaseConfirmDock?.dock_code}?
                 </AlertDialogTitle>
-                <AlertDialogDescription className="space-y-2 text-xs">
+                <p className="mt-2 text-xs text-blue-100/80">Confirm release for the next inbound delivery.</p>
+              </AlertDialogHeader>
+                <AlertDialogDescription asChild>
+                <div className="min-h-0 space-y-4 overflow-y-auto bg-[#F8FAFD] px-5 py-5 text-sm leading-6 text-[#526580] sm:px-6">
                   <p>
                     You are authorizing the release of dock{" "}
                     <strong>{releaseConfirmDock?.dock_code}</strong> (
                     {releaseConfirmDock?.dock_name}).
                   </p>
                   {releaseConfirmDock?.current_allocation?.vehicle_number && (
-                    <div className="p-3 bg-muted/30 border border-border/50 rounded-xl space-y-1 font-mono text-[11px]">
+                    <div className="space-y-2 rounded-xl border border-[#DCE6F3] bg-white p-4 font-mono text-xs text-[#526580] [&_strong]:break-all [&_strong]:text-[#101D3A]">
                       <p>
                         Vehicle:{" "}
                         <strong>{releaseConfirmDock.current_allocation.vehicle_number}</strong>
@@ -4415,15 +4271,15 @@ function MyStorePage() {
                       )}
                     </div>
                   )}
-                  <p className="text-foreground font-semibold">
+                  <p className="rounded-xl border border-blue-100 bg-[#EBF3FF] p-3 text-xs font-semibold text-[#0B2A55]">
                     This action will mark the dock status as AVAILABLE for new inbound deliveries.
                   </p>
+                </div>
                 </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel className="rounded-xl text-xs">Cancel</AlertDialogCancel>
+              <AlertDialogFooter className="shrink-0 border-t border-[#DCE6F3] bg-white px-5 py-4 sm:px-6">
+                <AlertDialogCancel disabled={releasingDockBusy} className="rounded-xl border-[#DCE6F3] bg-white text-xs font-semibold text-[#101D3A] hover:bg-[#F5F8FF]">Cancel</AlertDialogCancel>
                 <AlertDialogAction
-                  className="rounded-xl bg-[#ef4444] hover:bg-red-600 text-white font-bold text-xs"
+                  className="rounded-xl bg-[#0866FF] text-xs font-bold text-white hover:bg-[#0054D6]"
                   disabled={releasingDockBusy}
                   onClick={(e) => {
                     e.preventDefault();

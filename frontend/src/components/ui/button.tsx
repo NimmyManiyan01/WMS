@@ -42,6 +42,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     return (
       <Comp
         suppressHydrationWarning
+        data-variant={variant || "default"}
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
         {...props}

@@ -53,6 +53,7 @@ from app.modules.store.infrastructure.api.schemas import (
     ZoneUpdate,
     ZoneWithBinsResponse,
 )
+from app.modules.store.infrastructure.location_codes import next_bin_code, normalize_bin_code
 from app.modules.storage.infrastructure.persistence.models import (
     AssemblyStockReservationModel,
     InventoryLocationBalanceModel,
@@ -75,7 +76,10 @@ bin_router = APIRouter(prefix="/api/v1/bins", tags=["store-bins"])
 
 def _is_warehouse_or_admin(user: CurrentUser) -> bool:
     """Check if the user has global warehouse/admin privileges."""
-    roles = {r.upper() for r in (user.roles or [])}
+    roles = {
+        str(role).strip().upper().replace(" ", "_").replace("-", "_")
+        for role in (user.roles or [])
+    }
     return bool(roles.intersection({"ADMIN", "WAREHOUSE", "WAREHOUSE_MANAGER", "PROCUREMENT", "SUPERUSER"}))
 
 
@@ -117,7 +121,7 @@ def _to_bin_response(bin_obj: StoreBinModel) -> BinResponse:
         id=str(bin_obj.id),
         store_id=str(bin_obj.store_id),
         zone_id=str(bin_obj.zone_id),
-        bin_code=bin_obj.bin_code,
+        bin_code=normalize_bin_code(bin_obj.bin_code),
         bin_name=bin_obj.bin_name,
         rack=bin_obj.rack,
         shelf=bin_obj.shelf,
@@ -317,27 +321,11 @@ async def generate_next_zone_code(session: AsyncSession, store_id: uuid.UUID, st
 
 async def generate_next_bin_code(session: AsyncSession, zone_id: uuid.UUID, zone_code: str) -> str:
     """
-    Generate the next sequential bin code for a specific zone (e.g. BIN-STR001-Z01-001 or BIN-E01-001).
+    Generate the next sequential, zone-local bin code (e.g. BIN-001).
     """
     stmt = select(StoreBinModel.bin_code).where(StoreBinModel.zone_id == zone_id)
     result = await session.execute(stmt)
-    codes = result.scalars().all()
-
-    clean_zone = zone_code.replace(" ", "").upper()
-    max_seq = 0
-    for code in codes:
-        if not code:
-            continue
-        match = re.search(r"(\d+)$", code.strip())
-        if match:
-            try:
-                seq = int(match.group(1))
-                if seq > max_seq:
-                    max_seq = seq
-            except (ValueError, TypeError):
-                pass
-
-    return f"BIN-{clean_zone}-{(max_seq + 1):03d}"
+    return next_bin_code(result.scalars().all())
 
 
 def _build_zone_qr_response(zone: StoreZoneModel, store: StoreModel) -> ZoneQRResponse:
@@ -371,7 +359,7 @@ def _build_bin_qr_response(bin_obj: StoreBinModel, zone: StoreZoneModel, store: 
     payload_dict = {
         "type": "BIN_QR",
         "bin_id": str(bin_obj.id),
-        "bin_code": bin_obj.bin_code,
+        "bin_code": normalize_bin_code(bin_obj.bin_code),
         "bin_name": bin_obj.bin_name,
         "zone_id": str(zone.id),
         "zone_code": zone.zone_code,
@@ -388,7 +376,7 @@ def _build_bin_qr_response(bin_obj: StoreBinModel, zone: StoreZoneModel, store: 
     qr_payload = json.dumps(payload_dict, separators=(",", ":"))
     return BinQRResponse(
         bin_id=str(bin_obj.id),
-        bin_code=bin_obj.bin_code,
+        bin_code=normalize_bin_code(bin_obj.bin_code),
         bin_name=bin_obj.bin_name,
         zone_id=str(zone.id),
         zone_code=zone.zone_code,
@@ -711,6 +699,7 @@ async def get_store_hierarchy(
                 store_manager_id=s.store_manager_id,
                 store_manager_name=s.store_manager_name,
                 status=s.status,
+                store_type=getattr(s, "store_type", "RAW_MATERIAL") or "RAW_MATERIAL",
                 created_at=s.created_at,
                 updated_at=s.updated_at,
                 zones=zones_out,
@@ -868,8 +857,8 @@ async def _build_store_dashboard_metrics(uow: UnitOfWork, store: StoreModel) -> 
                 uom=bal.uom or "PCS",
                 zone_code=z_obj.zone_code if z_obj else loc.zone,
                 zone_name=z_obj.zone_name if z_obj else loc.zone,
-                bin_code=b_obj.bin_code if b_obj else (loc.bin if loc.bin and loc.bin != "DEFAULT" else None),
-                bin_name=b_obj.bin_name if b_obj else (f"Bin {loc.bin}" if loc.bin and loc.bin != "DEFAULT" else None),
+                bin_code=normalize_bin_code(b_obj.bin_code) if b_obj else (normalize_bin_code(loc.bin) if loc.bin and loc.bin != "DEFAULT" else None),
+                bin_name=b_obj.bin_name if b_obj else (f"Bin {normalize_bin_code(loc.bin)}" if loc.bin and loc.bin != "DEFAULT" else None),
                 status=stat,
                 last_updated=bal.updated_at.isoformat() if bal.updated_at else datetime.now(timezone.utc).isoformat(),
             )
@@ -1519,7 +1508,7 @@ async def create_store_bin(
             detail=f"Zone '{zone.zone_code}' does not belong to Store '{store.store_code}'. Cross-store bin assignment is prohibited.",
         )
 
-    clean_code = payload.bin_code.strip().upper() if payload.bin_code else None
+    clean_code = normalize_bin_code(payload.bin_code) if payload.bin_code else None
     if not clean_code:
         clean_code = await generate_next_bin_code(uow.session, zone.id, zone.zone_code)
 
@@ -1625,6 +1614,66 @@ async def update_zone(
     return _to_zone_response(zone, bins_count=b_count)
 
 
+@zone_router.delete("/{zone_id}")
+async def delete_zone(
+    zone_id: str,
+    uow: UnitOfWork = Depends(get_uow),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict:
+    try:
+        zone_uuid = uuid.UUID(zone_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Zone UUID format")
+
+    zone = await uow.session.execute(
+        select(StoreZoneModel)
+        .options(selectinload(StoreZoneModel.bins))
+        .where(StoreZoneModel.id == zone_uuid)
+    )
+    zone = zone.scalar_one_or_none()
+    if not zone:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Zone '{zone_id}' not found")
+    if not _is_warehouse_or_admin(user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: Only Warehouse or Admin users can delete zones.")
+
+    bin_ids = [bin_obj.id for bin_obj in zone.bins]
+    location_match = or_(
+        StorageLocationModel.zone_id == zone.id,
+        (StorageLocationModel.store_id == zone.store_id)
+        & StorageLocationModel.zone.in_([zone.zone_code, zone.zone_name]),
+    )
+    if bin_ids:
+        location_match = or_(location_match, StorageLocationModel.bin_id.in_(bin_ids))
+    locations_stmt = select(StorageLocationModel.id).where(location_match)
+    location_ids = list((await uow.session.execute(locations_stmt)).scalars().all())
+    has_occupied_bins = any(Decimal(str(bin_obj.occupied_quantity or 0)) > 0 for bin_obj in zone.bins)
+    has_occupied_locations = False
+    has_inventory = False
+    if location_ids:
+        has_occupied_locations = bool((await uow.session.execute(
+            select(StorageLocationModel.id).where(
+                StorageLocationModel.id.in_(location_ids), StorageLocationModel.occupied_quantity > 0
+            ).limit(1)
+        )).scalar_one_or_none())
+        has_inventory = bool((await uow.session.execute(
+            select(InventoryLocationBalanceModel.id).where(
+                InventoryLocationBalanceModel.storage_location_id.in_(location_ids),
+                InventoryLocationBalanceModel.quantity > 0,
+            ).limit(1)
+        )).scalar_one_or_none())
+    if has_occupied_bins or has_occupied_locations or has_inventory:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This zone contains stored stock and cannot be deleted. Move the stock before deleting it.")
+
+    try:
+        await uow.session.delete(zone)
+        await uow.session.flush()
+        await uow.commit()
+    except IntegrityError:
+        await uow.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This zone is still referenced by warehouse records and cannot be deleted.")
+    return {"message": f"Zone '{zone.zone_name}' deleted"}
+
+
 @zone_router.patch("/{zone_id}/status", response_model=ZoneResponse)
 async def update_zone_status(
     zone_id: str,
@@ -1728,7 +1777,7 @@ async def create_zone_bin(
             detail="Access denied: You are only authorized to modify your assigned store.",
         )
 
-    clean_code = payload.bin_code.strip().upper() if payload.bin_code else None
+    clean_code = normalize_bin_code(payload.bin_code) if payload.bin_code else None
     if not clean_code:
         clean_code = await generate_next_bin_code(uow.session, zone.id, zone.zone_code)
 
@@ -1822,6 +1871,58 @@ async def update_bin(
 
     logger.info(f"Bin '{bin_obj.bin_code}' updated by '{user.username}'")
     return _to_bin_response(bin_obj)
+
+
+@bin_router.delete("/{bin_id}")
+async def delete_bin(
+    bin_id: str,
+    uow: UnitOfWork = Depends(get_uow),
+    user: CurrentUser = Depends(get_current_user),
+) -> dict:
+    bin_obj = await _resolve_bin(uow.session, bin_id)
+    if not bin_obj:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Bin '{bin_id}' not found")
+    if not _is_warehouse_or_admin(user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied: Only Warehouse or Admin users can delete bins.")
+
+    zone = await uow.session.get(StoreZoneModel, bin_obj.zone_id)
+    location_match = StorageLocationModel.bin_id == bin_obj.id
+    if zone:
+        location_match = or_(
+            location_match,
+            (StorageLocationModel.store_id == bin_obj.store_id)
+            & (StorageLocationModel.zone_id == zone.id)
+            & StorageLocationModel.bin.in_([bin_obj.bin_code, bin_obj.bin_name]),
+        )
+    locations = list((await uow.session.execute(
+        select(StorageLocationModel.id).where(location_match)
+    )).scalars().all())
+    has_occupied_bin = Decimal(str(bin_obj.occupied_quantity or 0)) > 0
+    has_occupied_location = False
+    has_inventory = False
+    if locations:
+        has_occupied_location = bool((await uow.session.execute(
+            select(StorageLocationModel.id).where(
+                StorageLocationModel.id.in_(locations), StorageLocationModel.occupied_quantity > 0
+            ).limit(1)
+        )).scalar_one_or_none())
+        has_inventory = bool((await uow.session.execute(
+            select(InventoryLocationBalanceModel.id).where(
+                InventoryLocationBalanceModel.storage_location_id.in_(locations),
+                InventoryLocationBalanceModel.quantity > 0,
+            ).limit(1)
+        )).scalar_one_or_none())
+    if has_occupied_bin or has_occupied_location or has_inventory:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This bin contains stored stock and cannot be deleted. Move the stock before deleting it.")
+
+    try:
+        await uow.session.delete(bin_obj)
+        await uow.session.flush()
+        await uow.commit()
+    except IntegrityError:
+        await uow.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This bin is still referenced by warehouse records and cannot be deleted.")
+    return {"message": f"Bin '{bin_obj.bin_name}' deleted"}
 
 
 @bin_router.patch("/{bin_id}/status", response_model=BinResponse)

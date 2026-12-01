@@ -53,6 +53,8 @@ class DispatchOrder:
     items: list[DispatchItem] = field(default_factory=list)
     driver_id: str | None = None
     vehicle_id: str | None = None
+    driver_name: str | None = None
+    vehicle_number: str | None = None
     route_code: str | None = None
     delivery_address: str | None = None
     destination: str | None = None

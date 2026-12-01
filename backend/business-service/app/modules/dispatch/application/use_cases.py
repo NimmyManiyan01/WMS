@@ -68,6 +68,8 @@ class DispatchUseCases:
             dispatch_number=cmd.dispatch_number,
             notes=cmd.notes,
         )
+        order.driver_name = (cmd.driver_name or "").strip() or None
+        order.vehicle_number = (cmd.vehicle_number or "").strip().upper() or None
         return await self.dispatch_repo.save(order)
 
     async def get_dispatch(self, dispatch_id: str) -> DispatchOrder | None:

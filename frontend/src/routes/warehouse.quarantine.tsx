@@ -227,55 +227,55 @@ function WarehouseQuarantinePage() {
     >
       <div className="space-y-6">
         {/* Quarantine Metrics Header */}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <Card className="rounded-2xl border bg-card p-4 shadow-sm">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+        <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+          <Card className="h-full rounded-2xl border border-border/70 bg-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               Total Quarantined
             </p>
-            <p className="mt-1 text-2xl font-black text-foreground">{metrics.total}</p>
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">{metrics.total}</p>
             <p className="text-[10px] text-muted-foreground mt-0.5">Isolated from inventory</p>
           </Card>
-          <Card className="rounded-2xl border bg-amber-500/10 border-amber-500/20 p-4 shadow-sm">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+          <Card className="h-full rounded-2xl border border-amber-500/20 bg-gradient-to-br from-amber-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
               Pending Review
             </p>
-            <p className="mt-1 text-2xl font-black text-amber-600 dark:text-amber-400">
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-amber-600 dark:text-amber-400">
               {metrics.pending}
             </p>
             <p className="text-[10px] text-muted-foreground mt-0.5">Awaiting disposition</p>
           </Card>
-          <Card className="rounded-2xl border bg-emerald-500/10 border-emerald-500/20 p-4 shadow-sm">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+          <Card className="h-full rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
               Accepted w/ Dev
             </p>
-            <p className="mt-1 text-2xl font-black text-emerald-600 dark:text-emerald-400">
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-emerald-600 dark:text-emerald-400">
               {metrics.deviation}
             </p>
             <p className="text-[10px] text-muted-foreground mt-0.5">Routed to Putaway</p>
           </Card>
-          <Card className="rounded-2xl border bg-blue-500/10 border-blue-500/20 p-4 shadow-sm">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+          <Card className="h-full rounded-2xl border border-blue-500/20 bg-gradient-to-br from-blue-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
               Return to Vendor
             </p>
-            <p className="mt-1 text-2xl font-black text-blue-600 dark:text-blue-400">
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-blue-600 dark:text-blue-400">
               {metrics.rtv}
             </p>
             <p className="text-[10px] text-muted-foreground mt-0.5">Supplier RMA flagged</p>
           </Card>
-          <Card className="rounded-2xl border bg-rose-500/10 border-rose-500/20 p-4 shadow-sm">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+          <Card className="h-full rounded-2xl border border-rose-500/20 bg-gradient-to-br from-rose-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
               Scrapped
             </p>
-            <p className="mt-1 text-2xl font-black text-rose-600 dark:text-rose-400">
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-rose-600 dark:text-rose-400">
               {metrics.scrapped}
             </p>
             <p className="text-[10px] text-muted-foreground mt-0.5">Permanently written off</p>
           </Card>
-          <Card className="rounded-2xl border bg-purple-500/10 border-purple-500/20 p-4 shadow-sm">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">
+          <Card className="h-full rounded-2xl border border-purple-500/20 bg-gradient-to-br from-purple-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
+            <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">
               Rework
             </p>
-            <p className="mt-1 text-2xl font-black text-purple-600 dark:text-purple-400">
+            <p className="mt-2 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-purple-600 dark:text-purple-400">
               {metrics.rework}
             </p>
             <p className="text-[10px] text-muted-foreground mt-0.5">Internal refurbishing</p>
@@ -414,19 +414,19 @@ function WarehouseQuarantinePage() {
 
         {/* DETAIL & REVIEW DIALOG */}
         <Dialog open={detailModalOpen} onOpenChange={setDetailModalOpen}>
-          <DialogContent className="sm:max-w-xl rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <ShieldAlert className="size-5 text-amber-500" />
+          <DialogContent className="overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-xl sm:max-w-xl [&>button]:text-white">
+            <DialogHeader className="bg-[#0B2A55] px-6 py-5 pr-12 text-left text-white">
+              <DialogTitle className="flex items-center gap-2 text-white">
+                <ShieldAlert className="size-5 text-blue-200" />
                 Quarantine Inspection & Disposition
               </DialogTitle>
-              <DialogDescription className="text-xs">
+              <DialogDescription className="text-sm text-blue-100">
                 Review damaged material details and assign warehouse disposition.
               </DialogDescription>
             </DialogHeader>
 
             {selectedRecord && (
-              <div className="space-y-4 pt-2">
+              <div className="space-y-4 p-6 pt-4">
                 {/* Header Summary Banner */}
                 <div className="rounded-xl border bg-muted/20 p-3.5 text-xs">
                   <div className="flex items-start justify-between">
@@ -650,18 +650,18 @@ function WarehouseQuarantinePage() {
 
         {/* CONFIRM SCRAP / PERMANENT DISPOSITION DIALOG */}
         <Dialog open={confirmScrapOpen} onOpenChange={setConfirmScrapOpen}>
-          <DialogContent className="sm:max-w-md rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-destructive">
-                <AlertTriangle className="size-5" /> Confirm Material Scrap
+          <DialogContent className="overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-xl sm:max-w-md [&>button]:text-white">
+            <DialogHeader className="bg-[#0B2A55] px-6 py-5 pr-12 text-left text-white">
+              <DialogTitle className="flex items-center gap-2 text-white">
+                <AlertTriangle className="size-5 text-amber-300" /> Confirm Material Scrap
               </DialogTitle>
-              <DialogDescription className="text-xs">
+              <DialogDescription className="text-sm text-blue-100">
                 This will permanently write off {selectedRecord?.damaged_quantity}{" "}
                 {selectedRecord?.uom} of {selectedRecord?.material_name}. It will not enter
                 warehouse inventory.
               </DialogDescription>
             </DialogHeader>
-            <DialogFooter className="pt-2">
+            <DialogFooter className="border-t px-6 py-4">
               <Button
                 variant="outline"
                 size="sm"

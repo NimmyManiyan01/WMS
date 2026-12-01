@@ -1790,11 +1790,12 @@ function GateEntry() {
           }}
           className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none items-center justify-center overflow-hidden bg-transparent p-4 open:flex backdrop:bg-black/65 backdrop:backdrop-blur-sm"
         >
-          <div className="relative max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto rounded-3xl border border-border/50 bg-card p-6 sm:p-8 shadow-2xl animate-in zoom-in-95 duration-200">
+          <div className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#DCE6F3] bg-white text-[#101D3A] shadow-2xl animate-in zoom-in-95 duration-200">
             <Button
               variant="ghost"
               size="icon"
-              className="absolute right-4 top-4 rounded-full"
+              className="absolute right-4 top-4 z-10 rounded-lg text-white/80 hover:bg-white/10 hover:text-white"
+              aria-label="Close gate pass"
               onClick={() => {
                 setLastCreatedEntry(null);
                 setLastQrCode(null);
@@ -1803,22 +1804,23 @@ function GateEntry() {
               <X className="size-5" />
             </Button>
 
-            <div className="flex items-center gap-3 border-b border-border/50 pb-4 mb-6">
-              <div className="grid size-10 place-items-center rounded-full bg-success-soft text-success shrink-0">
+            <div className="flex shrink-0 items-center gap-3 bg-[#0B2A55] px-5 py-5 pr-16 sm:px-6 sm:pr-16">
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/10 text-emerald-300">
                 <CheckCircle2 className="size-5" />
               </div>
               <div>
-                <h3 className="text-lg font-bold tracking-tight">Gate Entry Approved</h3>
-                <p className="text-xs text-muted-foreground">
+                <h3 className="text-lg font-extrabold tracking-tight text-white">Gate Entry Approved</h3>
+                <p className="mt-1 text-xs text-blue-100/80">
                   Warehouse Manager notified in real-time.
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 items-center rounded-2xl border border-dashed border-border bg-muted/30 p-5">
+            <div className="min-h-0 overflow-y-auto bg-[#F8FAFD] p-4 sm:p-6">
+            <div className="grid grid-cols-1 items-start gap-5 sm:grid-cols-12">
               {/* Left Column - QR Pass */}
               {lastQrCode && (
-                <div className="sm:col-span-5 flex flex-col items-center justify-center bg-white p-4 rounded-xl border border-border/50 shadow-sm h-full">
+                <div className="flex flex-col items-center justify-center rounded-xl border border-[#DCE6F3] bg-white px-4 py-6 shadow-xs sm:col-span-5">
                   <img
                     src={lastQrCode}
                     alt="QR Code"
@@ -1831,17 +1833,17 @@ function GateEntry() {
               )}
 
               {/* Right Column - Details */}
-              <div className={cn("space-y-4", lastQrCode ? "sm:col-span-7" : "sm:col-span-12")}>
+              <div className={cn("min-w-0 space-y-4 rounded-xl border border-[#DCE6F3] bg-white p-4 [&_p]:break-words [&_p]:text-[#101D3A]", lastQrCode ? "sm:col-span-7" : "sm:col-span-12")}>
                 <div className="border-b border-border/50 pb-3">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                     Pass Number
                   </span>
-                  <p className="mt-0.5 font-mono text-xl font-black text-primary">
+                  <p className="mt-1 break-all font-mono text-base font-extrabold !text-[#0866FF] sm:text-lg">
                     {lastCreatedEntry.gate_entry_number}
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2">
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                       PO Number
@@ -1858,7 +1860,7 @@ function GateEntry() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4 pt-1">
+                <div className="grid grid-cols-1 gap-4 pt-1 min-[480px]:grid-cols-2">
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                       PO Verification
@@ -1912,10 +1914,11 @@ function GateEntry() {
               </div>
             </div>
 
-            <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-6 flex items-center justify-end gap-3 border-t border-border/50 bg-card/95 px-6 py-4 backdrop-blur sm:-mx-8 sm:-mb-8 sm:px-8">
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[#DCE6F3] bg-white px-5 py-4 sm:px-6">
               <Button
                 variant="outline"
-                className="rounded-xl font-bold px-6"
+                className="rounded-xl border-[#DCE6F3] bg-white px-6 font-bold text-[#101D3A] hover:bg-[#F5F8FF]"
                 onClick={() => {
                   setLastCreatedEntry(null);
                   setLastQrCode(null);
@@ -1924,7 +1927,7 @@ function GateEntry() {
                 Done
               </Button>
               <Button
-                className="rounded-xl font-bold shadow-glow px-6"
+                className="rounded-xl bg-[#0866FF] px-6 font-bold text-white hover:bg-[#0054D6]"
                 onClick={() =>
                   void api.downloadGatePass(lastCreatedEntry.id, lastCreatedEntry.gate_entry_number)
                 }

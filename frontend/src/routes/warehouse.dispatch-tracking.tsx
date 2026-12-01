@@ -196,86 +196,86 @@ function WarehouseDispatchTrackingPage() {
           <Button variant="outline" className="rounded-xl gap-2" onClick={() => void loadData()}>
             <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} /> Refresh
           </Button>
-          <Link to="/warehouse/finished-goods-store" className="rounded-xl border px-3 py-2 text-sm font-semibold hover:bg-muted">Finished Goods Store</Link>
-          <Link to="/inventory" className="rounded-xl border px-3 py-2 text-sm font-semibold hover:bg-muted">Inventory</Link>
+          <Link to="/warehouse/finished-goods-store" className="rounded-xl border border-white/40 bg-white px-3 py-2 text-sm font-semibold text-[#0B2A55] hover:bg-blue-50">Finished Goods Store</Link>
+          <Link to="/inventory" className="rounded-xl border border-white/40 bg-white px-3 py-2 text-sm font-semibold text-[#0B2A55] hover:bg-blue-50">Inventory</Link>
         </div>
       }
     >
       <div className="space-y-6">
         {/* Metric Summary Cards */}
-        <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
-          <Card className="rounded-2xl border-border/70 p-4 shadow-soft">
+        <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+          <Card className="h-full rounded-2xl border border-blue-500/20 bg-gradient-to-br from-blue-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center gap-3">
-              <div className="flex size-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/15 text-blue-600 dark:text-blue-400">
                 <Truck className="size-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Total Outbound</p>
-                <p className="text-xl font-bold tracking-tight text-foreground">{dispatches.length}</p>
+                <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Total Outbound</p>
+                <p className="mt-1 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">{dispatches.length}</p>
               </div>
             </div>
           </Card>
 
-          <Card className="rounded-2xl border-border/70 p-4 shadow-soft">
+          <Card className="h-full rounded-2xl border border-amber-500/20 bg-gradient-to-br from-amber-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center gap-3">
-              <div className="flex size-10 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/20 bg-amber-500/15 text-amber-600 dark:text-amber-400">
                 <Boxes className="size-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Pick & Pack</p>
-                <p className="text-xl font-bold tracking-tight text-foreground">
+                <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Pick &amp; Pack</p>
+                <p className="mt-1 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">
                   {(kpis.picking || 0) + (kpis.packing || 0)}
                 </p>
               </div>
             </div>
           </Card>
 
-          <Card className="rounded-2xl border-border/70 p-4 shadow-soft">
+          <Card className="h-full rounded-2xl border border-purple-500/20 bg-gradient-to-br from-purple-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center gap-3">
-              <div className="flex size-10 items-center justify-center rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-purple-500/20 bg-purple-500/15 text-purple-600 dark:text-purple-400">
                 <Navigation className="size-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Loading</p>
-                <p className="text-xl font-bold tracking-tight text-foreground">{kpis.loading || 0}</p>
+                <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Loading</p>
+                <p className="mt-1 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">{kpis.loading || 0}</p>
               </div>
             </div>
           </Card>
 
-          <Card className="rounded-2xl border-border/70 p-4 shadow-soft">
+          <Card className="h-full rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center gap-3">
-              <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                 <ShieldCheck className="size-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Ready for Exit</p>
-                <p className="text-xl font-bold tracking-tight text-foreground">
+                <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Ready for Exit</p>
+                <p className="mt-1 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">
                   {readyForGateExit.length || kpis.ready_for_gate_exit || kpis.dispatch_ready || 0}
                 </p>
               </div>
             </div>
           </Card>
 
-          <Card className="rounded-2xl border-border/70 p-4 shadow-soft">
+          <Card className="h-full rounded-2xl border border-cyan-500/20 bg-gradient-to-br from-cyan-500/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center gap-3">
-              <div className="flex size-10 items-center justify-center rounded-xl bg-cyan-500/10 text-cyan-600 dark:text-cyan-400">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-cyan-500/20 bg-cyan-500/15 text-cyan-600 dark:text-cyan-400">
                 <MapPin className="size-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">In Transit</p>
-                <p className="text-xl font-bold tracking-tight text-foreground">{kpis.in_transit || kpis.dispatched || 0}</p>
+                <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">In Transit</p>
+                <p className="mt-1 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">{kpis.in_transit || kpis.dispatched || 0}</p>
               </div>
             </div>
           </Card>
 
-          <Card className="rounded-2xl border-border/70 p-4 shadow-soft">
+          <Card className="h-full rounded-2xl border border-emerald-600/20 bg-gradient-to-br from-emerald-600/10 via-card to-card p-4 shadow-2xs transition-shadow hover:shadow-md sm:p-5">
             <div className="flex items-center gap-3">
-              <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-600/10 text-emerald-700 dark:text-emerald-300">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-emerald-600/20 bg-emerald-600/15 text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="size-5" />
               </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Delivered</p>
-                <p className="text-xl font-bold tracking-tight text-foreground">{kpis.delivered || 0}</p>
+                <p className="min-h-8 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Delivered</p>
+                <p className="mt-1 text-3xl font-extrabold leading-none tracking-tight tabular-nums text-foreground">{kpis.delivered || 0}</p>
               </div>
             </div>
           </Card>
@@ -540,14 +540,14 @@ function WarehouseDispatchTrackingPage() {
 
       {/* Read-Only Dispatch Tracking Details Dialog */}
       <Dialog open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto p-0 rounded-2xl">
+        <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-xl [&>button]:text-white [&>button]:hover:bg-white/10">
           {selectedDispatch && (
-            <div className="space-y-6 p-6">
+              <div className="space-y-6 overflow-hidden rounded-2xl bg-[#F4F7FC] p-6">
               {/* Modal Header */}
-              <div className="flex items-start justify-between border-b border-border/70 pb-4">
+              <div className="-mx-6 -mt-6 flex items-start justify-between bg-gradient-to-r from-[#0B2A55] via-[#123C70] to-[#1769E0] px-6 py-5 pr-12 text-white">
                 <div>
                   <div className="flex items-center gap-2.5">
-                    <h2 className="text-xl font-bold tracking-tight text-foreground font-mono">
+                    <h2 className="font-mono text-xl font-bold tracking-tight text-white">
                       {selectedDispatch.dispatch_number}
                     </h2>
                     <StatusBadge status={selectedDispatch.status} />
@@ -557,8 +557,8 @@ function WarehouseDispatchTrackingPage() {
                       </Badge>
                     )}
                   </div>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Sales Order: <span className="font-semibold text-foreground">{selectedDispatch.order_number || "-"}</span> · Created: {formatDateTime(selectedDispatch.created_at)}
+                  <p className="mt-1 text-xs text-blue-100">
+                    Sales Order: <span className="font-semibold text-white">{selectedDispatch.order_number || "-"}</span> · Created: {formatDateTime(selectedDispatch.created_at)}
                   </p>
                 </div>
               </div>
