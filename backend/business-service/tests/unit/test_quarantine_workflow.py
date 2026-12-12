@@ -5,6 +5,7 @@ from sqlalchemy import text
 
 from app.main import app
 from app.database.session import session_scope
+from tests.auth_support import database_session_headers
 
 
 @pytest.mark.asyncio
@@ -12,9 +13,9 @@ async def test_quarantine_full_lifecycle_and_security():
     """Test full Phase 6 Quarantine workflow, automatic creation, dispositions, and strict authorization."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {"Authorization": "Bearer mock-jwt-warehouse-token"}
-        store_manager_headers = {"Authorization": "Bearer mock-jwt-store-manager-token"}
-        store_keeper_headers = {"Authorization": "Bearer mock-jwt-store-keeper-token"}
+        warehouse_headers = await database_session_headers("WAREHOUSE")
+        store_manager_headers = await database_session_headers("STORE_MANAGER")
+        store_keeper_headers = await database_session_headers("STORE_KEEPER")
 
         unique_suffix = uuid.uuid4().hex[:6]
         mat_code = f"MAT-DAM-{unique_suffix}"
@@ -25,8 +26,8 @@ async def test_quarantine_full_lifecycle_and_security():
             # Material stock
             await session.execute(
                 text("""
-                    INSERT INTO material_stock (id, material_code, material_name, category, on_hand, allocated, available, uom, warehouse_id, reorder_point)
-                    VALUES (:id, :code, 'Damaged Pump Unit', 'RAW', 0, 0, 0, 'PCS', 'Main Warehouse', 10)
+                    INSERT INTO material_stock (id, material_code, material_name, category, on_hand, allocated, available, uom, warehouse_id, reorder_point, updated_at)
+                    VALUES (:id, :code, 'Damaged Pump Unit', 'RAW', 0, 0, 0, 'PCS', 'Main Warehouse', 10, NOW())
                 """),
                 {"id": str(uuid.uuid4()), "code": mat_code},
             )
@@ -39,8 +40,8 @@ async def test_quarantine_full_lifecycle_and_security():
             # Insert GRN
             await session.execute(
                 text("""
-                    INSERT INTO grn (id, grn_number, warehouse_id, status, supplier_name, posted_by, posted_at)
-                    VALUES (:id, :num, 'Main Warehouse', 'GRN_DRAFT', 'Industrial Parts Inc', 'wh_user', NOW())
+                    INSERT INTO grn (id, grn_number, warehouse_id, status, supplier_name, posted_by, posted_at, created_at, updated_at)
+                    VALUES (:id, :num, 'Main Warehouse', 'GRN_DRAFT', 'Industrial Parts Inc', 'wh_user', NOW(), NOW(), NOW())
                 """),
                 {"id": grn_id, "num": grn_num},
             )

@@ -10,6 +10,7 @@ Covers:
 """
 
 from __future__ import annotations
+from tests.auth_support import secure_headers, database_session_headers
 
 import datetime
 import uuid
@@ -60,6 +61,7 @@ async def test_dock_release_store_manager_authorization():
                 updated_at=now_tz,
             )
             session.add_all([store_a, store_b])
+            await session.flush()
 
             # 2. Create Store Managers for Store A and Store B
             mgr_a_user = f"mgr_a_{uuid.uuid4().hex[:4]}"
@@ -211,7 +213,7 @@ async def test_dock_release_store_manager_authorization():
         # Case 3: Warehouse Manager attempts to release dock -> 403 Forbidden
         resp_wh = await client.post(
             f"/api/v1/warehouse/dock-allocations/{alloc_a_id_str}/release",
-            headers=headers_warehouse_mgr,
+            headers=await secure_headers(headers_warehouse_mgr),
         )
         assert resp_wh.status_code == 403
         assert "Warehouse Manager is not authorized to release docks" in resp_wh.json()["detail"]
@@ -219,22 +221,22 @@ async def test_dock_release_store_manager_authorization():
         # Case 4: Non-authorized role (Procurement) -> 403 Forbidden
         resp_proc = await client.post(
             f"/api/v1/warehouse/dock-allocations/{alloc_a_id_str}/release",
-            headers=headers_procurement_user,
+            headers=await secure_headers(headers_procurement_user),
         )
         assert resp_proc.status_code == 403
 
         # Case 6: Store Manager with no store assignment -> 403 Forbidden
         resp_unassigned = await client.post(
             f"/api/v1/warehouse/dock-allocations/{alloc_a_id_str}/release",
-            headers=headers_store_mgr_unassigned,
+            headers=await database_session_headers("STORE_MANAGER", username=mgr_unassigned_user),
         )
         assert resp_unassigned.status_code == 403
-        assert "does not have an assigned store" in resp_unassigned.json()["detail"]
+        assert resp_unassigned.json()["detail"] == "Store assignment required"
 
         # Case 2: Store Manager B attempts to release Dock A (Store A) -> 403 Forbidden
         resp_sm_cross = await client.post(
             f"/api/v1/warehouse/dock-allocations/{alloc_a_id_str}/release",
-            headers=headers_store_mgr_b,
+            headers=await secure_headers(headers_store_mgr_b),
         )
         assert resp_sm_cross.status_code == 403
         assert "only release docks assigned to your Store" in resp_sm_cross.json()["detail"]
@@ -242,7 +244,7 @@ async def test_dock_release_store_manager_authorization():
         # Case 1: Store Manager A releases Dock A (Store A) -> 200 OK
         resp_sm_a = await client.post(
             f"/api/v1/warehouse/dock-allocations/{alloc_a_id_str}/release",
-            headers=headers_store_mgr_a,
+            headers=await secure_headers(headers_store_mgr_a),
         )
         assert resp_sm_a.status_code == 200
         data = resp_sm_a.json()
@@ -264,6 +266,6 @@ async def test_dock_release_store_manager_authorization():
         # Re-release attempt on already released dock -> 400 Bad Request
         resp_double = await client.post(
             f"/api/v1/warehouse/dock-allocations/{alloc_a_id_str}/release",
-            headers=headers_store_mgr_a,
+            headers=await secure_headers(headers_store_mgr_a),
         )
         assert resp_double.status_code == 400

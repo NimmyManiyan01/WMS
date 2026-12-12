@@ -1,7 +1,7 @@
 import { redirect } from "@tanstack/react-router";
 
 export interface UserInfo {
-  token: string;
+  expires_at?: string;
   username: string;
   roles: string[];
   supplierId?: string;
@@ -14,7 +14,8 @@ export interface UserInfo {
   full_name?: string;
 }
 
-const AUTH_TOKEN_KEY = "auth_token";
+const AUTH_SESSION_KEY = "auth_session_present";
+const LEGACY_AUTH_TOKEN_KEY = "auth_token";
 const USER_INFO_KEY = "user_info";
 
 function normalizeRole(role: string): string {
@@ -23,27 +24,25 @@ function normalizeRole(role: string): string {
 
 function getActiveStorage(): Storage | null {
   if (typeof window === "undefined") return null;
-  if (localStorage.getItem(AUTH_TOKEN_KEY)) return localStorage;
-  if (sessionStorage.getItem(AUTH_TOKEN_KEY)) return sessionStorage;
+  if (localStorage.getItem(AUTH_SESSION_KEY)) return localStorage;
+  if (sessionStorage.getItem(AUTH_SESSION_KEY)) return sessionStorage;
   return null;
-}
-
-export function getAuthToken(): string | null {
-  return getActiveStorage()?.getItem(AUTH_TOKEN_KEY) ?? null;
 }
 
 export function storeAuthSession(user: UserInfo, rememberMe: boolean): void {
   if (typeof window === "undefined") return;
   clearAuthSession();
   const storage = rememberMe ? localStorage : sessionStorage;
-  storage.setItem(AUTH_TOKEN_KEY, user.token);
+  // Store a UI marker only; the session credential stays in an HttpOnly cookie.
+  storage.setItem(AUTH_SESSION_KEY, "true");
   storage.setItem(USER_INFO_KEY, JSON.stringify(user));
 }
 
 export function clearAuthSession(): void {
   if (typeof window === "undefined") return;
   for (const storage of [localStorage, sessionStorage]) {
-    storage.removeItem(AUTH_TOKEN_KEY);
+    storage.removeItem(AUTH_SESSION_KEY);
+    storage.removeItem(LEGACY_AUTH_TOKEN_KEY);
     storage.removeItem(USER_INFO_KEY);
   }
 }
@@ -54,7 +53,6 @@ export function getUserInfo(): UserInfo | null {
   try {
     const user = JSON.parse(info) as Partial<UserInfo>;
     if (
-      typeof user.token !== "string" ||
       typeof user.username !== "string" ||
       !Array.isArray(user.roles) ||
       !user.roles.every((role) => typeof role === "string")
@@ -62,6 +60,10 @@ export function getUserInfo(): UserInfo | null {
       return null;
     }
 
+    if (user.expires_at && Date.parse(user.expires_at) <= Date.now()) {
+      clearAuthSession();
+      return null;
+    }
     return {
       ...user,
       roles: user.roles.map(normalizeRole),
@@ -105,16 +107,17 @@ export function getRequiredRolesForPath(pathname: string): string[] | null {
   // from the gate-security sidebar. Keep them ahead of the broader dispatch
   // route match so gate users are not redirected back to their dashboard.
   if (pathname === "/dispatch-gate-exit" || pathname === "/dispatch-gate-out")
-    return ["GATE_SECURITY", "GATE_OPERATOR", "WAREHOUSE", "WAREHOUSE_MANAGER", "ADMIN", "SUPERUSER"];
+    return ["GATE_SECURITY", "GATE_OPERATOR", "ADMIN", "SUPERUSER"];
   if (pathname.startsWith("/dispatch") || pathname.startsWith("/dispatch-"))
-    return ["DISPATCH", "DISPATCH_MANAGER", "ADMIN", "SUPERUSER"];
+    return ["DISPATCH", "DISPATCH_MANAGER", "DISPATCH_OFFICER", "DISPATCH_OPERATOR", "ADMIN", "SUPERUSER"];
   if (
     pathname === "/gate-dashboard" ||
     pathname === "/gate-entry" ||
+    pathname === "/vehicle-queue" ||
     pathname === "/vehicle-exit" ||
     pathname === "/unscheduled-arrivals"
   )
-    return ["GATE_SECURITY", "GATE_OPERATOR", "WAREHOUSE", "WAREHOUSE_MANAGER", "ADMIN", "SUPERUSER"];
+    return ["GATE_SECURITY", "GATE_OPERATOR", "WAREHOUSE", "WAREHOUSE_MANAGER", "DISPATCH", "ADMIN", "SUPERUSER"];
   if (pathname === "/grn" || pathname === "/receiving")
     return ["GRN", "GRN_MANAGER", "RECEIVING", "WAREHOUSE", "ADMIN", "SUPERUSER"];
   if (pathname === "/warehouse/stores")
@@ -154,9 +157,8 @@ export function requireRouteAccess(pathname: string): void {
 }
 
 export function isAuthenticated(): boolean {
-  const token = getAuthToken();
   const user = getUserInfo();
-  return Boolean(token?.trim() && user && user.token === token);
+  return Boolean(getActiveStorage()?.getItem(AUTH_SESSION_KEY) && user);
 }
 
 /**
@@ -187,31 +189,13 @@ export function getDefaultRouteForUser(user = getUserInfo()): string {
   if (roles.includes("GATE_SECURITY")) return "/gate-entry";
   if (roles.includes("SUPPLIER")) return "/submit-quotation";
   if (roles.includes("ASSEMBLY_MANAGER") || roles.includes("ASSEMBLY") || roles.includes("ASSEMBLY_OPERATOR")) return "/assembly-dashboard";
-  if (roles.includes("DISPATCH") || roles.includes("DISPATCH_MANAGER") || user?.username?.toLowerCase() === "dispatch") return "/dispatch";
+  if (roles.includes("DISPATCH") || roles.includes("DISPATCH_MANAGER") || roles.includes("DISPATCH_OFFICER") || roles.includes("DISPATCH_OPERATOR")) return "/dispatch";
   if (roles.includes("STORE_MANAGER") || roles.includes("STORE_KEEPER"))
     return "/my-store";
-  if (
-    roles.includes("GRN") ||
-    roles.includes("GRN_MANAGER") ||
-    roles.includes("OPERATIONS_MANAGER") ||
-    roles.includes("OPERATIONS") ||
-    roles.includes("RECEIVING") ||
-    user?.username?.toLowerCase() === "grn" ||
-    user?.username?.toLowerCase()?.includes("grn")
-  ) {
+  if (roles.some((role) => ["GRN", "GRN_MANAGER", "OPERATIONS_MANAGER", "RECEIVING"].includes(role))) {
     return "/grn";
   }
-  if (
-    roles.includes("DISPATCH") ||
-    roles.includes("DISPATCH_MANAGER") ||
-    roles.includes("DISPATCH_OFFICER") ||
-    roles.includes("DISPATCH_OPERATOR") ||
-    user?.username?.toLowerCase() === "dispatch" ||
-    user?.username?.toLowerCase()?.includes("dispatch")
-  ) {
-    return "/dispatch";
-  }
-  return "/warehouse-dashboard";
+  return "/access-denied";
 }
 
 export function requireAuth() {

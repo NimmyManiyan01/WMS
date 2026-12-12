@@ -20,6 +20,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 
 from app.main import app
+from tests.auth_support import verified_session_headers as database_session_headers
 from app.database.session import session_scope
 from app.modules.procurement.infrastructure.persistence.models import (
     MaterialModel,
@@ -42,23 +43,14 @@ from app.modules.store.infrastructure.persistence.models import (
 async def test_e2e_prompt10_assembly_reservation_store_pickup_and_material_issue():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "Authorization": "Bearer mock-jwt-warehouse-token",
-            "X-User-Roles": "WAREHOUSE_MANAGER,WAREHOUSE_OPERATOR,ADMIN",
-            "X-User-Name": "warehouse_operator",
-        }
-        elec_store_headers = {
-            "Authorization": "Bearer mock-jwt-store-mgr-token",
-            "X-User-Roles": "STORE_MANAGER,STORE_KEEPER",
-            "X-Store-Id": "9e93cb84-e799-424c-a0e5-ce06175222ec",
-            "X-Store-Code": "STR-1E6BD7",
-            "X-User-Name": "elec_store_keeper",
-        }
+        warehouse_headers = await database_session_headers("WAREHOUSE")
+        elec_store_headers = await database_session_headers("STORE_MANAGER", store_id="9e93cb84-e799-424c-a0e5-ce06175222ec")
 
         # -------------------------------------------------------------
         # STEP 1: Re-check Assembly Requisition AR-2026-0002
         # -------------------------------------------------------------
-        ar_list_res = await client.get("/api/v1/assembly-requisitions", headers=warehouse_headers)
+        assembly_headers = await database_session_headers("ASSEMBLY_MANAGER")
+        ar_list_res = await client.get("/api/v1/assembly-requisitions", headers=assembly_headers)
         assert ar_list_res.status_code == 200
         ar_list = ar_list_res.json()
         matching_ar = next((ar for ar in ar_list if ar.get("requisition_number") == "AR-2026-0002" or ar.get("requisitionNumber") == "AR-2026-0002"), None)

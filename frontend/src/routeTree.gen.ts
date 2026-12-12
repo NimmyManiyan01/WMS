@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AccessDeniedRouteImport } from './routes/access-denied'
 import { Route as AssemblyDashboardRouteImport } from './routes/assembly-dashboard'
 import { Route as AssemblyFinishedGoodsRouteImport } from './routes/assembly-finished-goods'
 import { Route as AssemblyGenealogyRouteImport } from './routes/assembly-genealogy'
@@ -86,6 +87,7 @@ import { Route as ProcurementRfqsRouteImport } from './routes/procurement.rfqs'
 import { Route as QCodeRouteImport } from './routes/q.$code'
 import { Route as SupplierSupplierIdRouteImport } from './routes/supplier.$supplierId'
 import { Route as SupplierQualityIssuesRouteImport } from './routes/supplier.quality-issues'
+import { Route as WarehouseAssemblyOrdersRouteImport } from './routes/warehouse.assembly-orders'
 import { Route as WarehouseAssemblyRequisitionsRouteImport } from './routes/warehouse.assembly-requisitions'
 import { Route as WarehouseDispatchTrackingRouteImport } from './routes/warehouse.dispatch-tracking'
 import { Route as WarehouseFinishedGoodsRequestsRouteImport } from './routes/warehouse.finished-goods-requests'
@@ -105,6 +107,11 @@ import { Route as FinanceApprovalsCompareRfqIdRouteImport } from './routes/finan
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccessDeniedRoute = AccessDeniedRouteImport.update({
+  id: '/access-denied',
+  path: '/access-denied',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AssemblyDashboardRoute = AssemblyDashboardRouteImport.update({
@@ -498,6 +505,11 @@ const SupplierQualityIssuesRoute = SupplierQualityIssuesRouteImport.update({
   path: '/supplier/quality-issues',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WarehouseAssemblyOrdersRoute = WarehouseAssemblyOrdersRouteImport.update({
+  id: '/warehouse/assembly-orders',
+  path: '/warehouse/assembly-orders',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WarehouseAssemblyRequisitionsRoute =
   WarehouseAssemblyRequisitionsRouteImport.update({
     id: '/warehouse/assembly-requisitions',
@@ -583,6 +595,7 @@ const FinanceApprovalsCompareRfqIdRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/access-denied': typeof AccessDeniedRoute
   '/assembly-dashboard': typeof AssemblyDashboardRoute
   '/assembly-finished-goods': typeof AssemblyFinishedGoodsRoute
   '/assembly-genealogy': typeof AssemblyGenealogyRoute
@@ -658,6 +671,7 @@ export interface FileRoutesByFullPath {
   '/q/$code': typeof QCodeRoute
   '/supplier/$supplierId': typeof SupplierSupplierIdRoute
   '/supplier/quality-issues': typeof SupplierQualityIssuesRoute
+  '/warehouse/assembly-orders': typeof WarehouseAssemblyOrdersRoute
   '/warehouse/assembly-requisitions': typeof WarehouseAssemblyRequisitionsRoute
   '/warehouse/dispatch-tracking': typeof WarehouseDispatchTrackingRoute
   '/warehouse/finished-goods-requests': typeof WarehouseFinishedGoodsRequestsRoute
@@ -677,6 +691,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/access-denied': typeof AccessDeniedRoute
   '/assembly-dashboard': typeof AssemblyDashboardRoute
   '/assembly-finished-goods': typeof AssemblyFinishedGoodsRoute
   '/assembly-genealogy': typeof AssemblyGenealogyRoute
@@ -750,6 +765,7 @@ export interface FileRoutesByTo {
   '/q/$code': typeof QCodeRoute
   '/supplier/$supplierId': typeof SupplierSupplierIdRoute
   '/supplier/quality-issues': typeof SupplierQualityIssuesRoute
+  '/warehouse/assembly-orders': typeof WarehouseAssemblyOrdersRoute
   '/warehouse/assembly-requisitions': typeof WarehouseAssemblyRequisitionsRoute
   '/warehouse/dispatch-tracking': typeof WarehouseDispatchTrackingRoute
   '/warehouse/finished-goods-requests': typeof WarehouseFinishedGoodsRequestsRoute
@@ -770,6 +786,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/access-denied': typeof AccessDeniedRoute
   '/assembly-dashboard': typeof AssemblyDashboardRoute
   '/assembly-finished-goods': typeof AssemblyFinishedGoodsRoute
   '/assembly-genealogy': typeof AssemblyGenealogyRoute
@@ -845,6 +862,7 @@ export interface FileRoutesById {
   '/q/$code': typeof QCodeRoute
   '/supplier/$supplierId': typeof SupplierSupplierIdRoute
   '/supplier/quality-issues': typeof SupplierQualityIssuesRoute
+  '/warehouse/assembly-orders': typeof WarehouseAssemblyOrdersRoute
   '/warehouse/assembly-requisitions': typeof WarehouseAssemblyRequisitionsRoute
   '/warehouse/dispatch-tracking': typeof WarehouseDispatchTrackingRoute
   '/warehouse/finished-goods-requests': typeof WarehouseFinishedGoodsRequestsRoute
@@ -866,6 +884,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/access-denied'
     | '/assembly-dashboard'
     | '/assembly-finished-goods'
     | '/assembly-genealogy'
@@ -941,6 +960,7 @@ export interface FileRouteTypes {
     | '/q/$code'
     | '/supplier/$supplierId'
     | '/supplier/quality-issues'
+    | '/warehouse/assembly-orders'
     | '/warehouse/assembly-requisitions'
     | '/warehouse/dispatch-tracking'
     | '/warehouse/finished-goods-requests'
@@ -960,6 +980,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/access-denied'
     | '/assembly-dashboard'
     | '/assembly-finished-goods'
     | '/assembly-genealogy'
@@ -1033,6 +1054,7 @@ export interface FileRouteTypes {
     | '/q/$code'
     | '/supplier/$supplierId'
     | '/supplier/quality-issues'
+    | '/warehouse/assembly-orders'
     | '/warehouse/assembly-requisitions'
     | '/warehouse/dispatch-tracking'
     | '/warehouse/finished-goods-requests'
@@ -1052,6 +1074,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/access-denied'
     | '/assembly-dashboard'
     | '/assembly-finished-goods'
     | '/assembly-genealogy'
@@ -1127,6 +1150,7 @@ export interface FileRouteTypes {
     | '/q/$code'
     | '/supplier/$supplierId'
     | '/supplier/quality-issues'
+    | '/warehouse/assembly-orders'
     | '/warehouse/assembly-requisitions'
     | '/warehouse/dispatch-tracking'
     | '/warehouse/finished-goods-requests'
@@ -1147,6 +1171,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AccessDeniedRoute: typeof AccessDeniedRoute
   AssemblyDashboardRoute: typeof AssemblyDashboardRoute
   AssemblyFinishedGoodsRoute: typeof AssemblyFinishedGoodsRoute
   AssemblyGenealogyRoute: typeof AssemblyGenealogyRoute
@@ -1222,6 +1247,7 @@ export interface RootRouteChildren {
   QCodeRoute: typeof QCodeRoute
   SupplierSupplierIdRoute: typeof SupplierSupplierIdRoute
   SupplierQualityIssuesRoute: typeof SupplierQualityIssuesRoute
+  WarehouseAssemblyOrdersRoute: typeof WarehouseAssemblyOrdersRoute
   WarehouseAssemblyRequisitionsRoute: typeof WarehouseAssemblyRequisitionsRoute
   WarehouseDispatchTrackingRoute: typeof WarehouseDispatchTrackingRoute
   WarehouseFinishedGoodsRequestsRoute: typeof WarehouseFinishedGoodsRequestsRoute
@@ -1242,6 +1268,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/access-denied': {
+      id: '/access-denied'
+      path: '/access-denied'
+      fullPath: '/access-denied'
+      preLoaderRoute: typeof AccessDeniedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/assembly-dashboard': {
@@ -1776,6 +1809,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SupplierQualityIssuesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/warehouse/assembly-orders': {
+      id: '/warehouse/assembly-orders'
+      path: '/warehouse/assembly-orders'
+      fullPath: '/warehouse/assembly-orders'
+      preLoaderRoute: typeof WarehouseAssemblyOrdersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/warehouse/assembly-requisitions': {
       id: '/warehouse/assembly-requisitions'
       path: '/warehouse/assembly-requisitions'
@@ -1915,6 +1955,7 @@ const ProcurementAsnsRouteWithChildren = ProcurementAsnsRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AccessDeniedRoute: AccessDeniedRoute,
   AssemblyDashboardRoute: AssemblyDashboardRoute,
   AssemblyFinishedGoodsRoute: AssemblyFinishedGoodsRoute,
   AssemblyGenealogyRoute: AssemblyGenealogyRoute,
@@ -1990,6 +2031,7 @@ const rootRouteChildren: RootRouteChildren = {
   QCodeRoute: QCodeRoute,
   SupplierSupplierIdRoute: SupplierSupplierIdRoute,
   SupplierQualityIssuesRoute: SupplierQualityIssuesRoute,
+  WarehouseAssemblyOrdersRoute: WarehouseAssemblyOrdersRoute,
   WarehouseAssemblyRequisitionsRoute: WarehouseAssemblyRequisitionsRoute,
   WarehouseDispatchTrackingRoute: WarehouseDispatchTrackingRoute,
   WarehouseFinishedGoodsRequestsRoute: WarehouseFinishedGoodsRequestsRoute,

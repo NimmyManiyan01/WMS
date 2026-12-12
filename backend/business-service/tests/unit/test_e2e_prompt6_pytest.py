@@ -2,11 +2,13 @@ import pytest
 import uuid
 from httpx import ASGITransport, AsyncClient
 from app.main import app
+from tests.auth_support import verified_session_headers as database_session_headers
 
 @pytest.mark.asyncio
 async def test_e2e_prompt6_supplier_creation_and_admin_approval():
+    procurement_headers = await database_session_headers("PROCUREMENT", username="prompt6-procurement")
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=procurement_headers) as client:
         # Step 1: Open and verify MR-202609-0001
         mr_res = await client.get("/api/v1/procurement/material-requests")
         assert mr_res.status_code == 200, mr_res.text
@@ -59,7 +61,7 @@ async def test_e2e_prompt6_supplier_creation_and_admin_approval():
             "vendor_type": "Manufacturer",
             "category": ["Electrical"],
             "industry": "Power",
-            "gstin": f"29E2EMOT{unique_suffix.upper()}1Z5",
+            "gstin": f"29ABCDE{uuid.uuid4().int % 10000:04d}F1Z5",
             "main_materials": ["MAT-MOTOR-001"],
             "address": {
                 "registered_address": "Plot 42, Phase 2 Industrial Area",
@@ -104,7 +106,7 @@ async def test_e2e_prompt6_supplier_creation_and_admin_approval():
         create_res = await client.post(
             "/api/v1/procurement/suppliers",
             json=supplier_payload,
-            headers={"X-User-Role": "PROCUREMENT", "X-Username": "procurement_specialist"}
+            headers=await database_session_headers("PROCUREMENT"),
         )
         assert create_res.status_code == 201, create_res.text
         created_sup = create_res.json()
@@ -132,7 +134,7 @@ async def test_e2e_prompt6_supplier_creation_and_admin_approval():
         approve_res = await client.post(
             f"/api/v1/procurement/suppliers/{sup_id}/status",
             json={"status": "Active", "remarks": "Approved by Admin for E2E Motor procurement"},
-            headers={"X-User-Role": "ADMIN", "X-Username": "admin_user"}
+            headers=await database_session_headers("ADMIN"),
         )
         assert approve_res.status_code == 200, approve_res.text
         approved_sup = approve_res.json()

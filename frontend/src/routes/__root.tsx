@@ -12,7 +12,8 @@ import { Toaster } from "@/components/ui/sonner";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-import { requireRouteAccess } from "../lib/auth-utils";
+import { clearAuthSession, requireRouteAccess, storeAuthSession } from "../lib/auth-utils";
+import { api } from "../lib/api-client";
 import { redirect } from "@tanstack/react-router";
 
 function NotFoundComponent() {
@@ -100,14 +101,21 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
     ],
   }),
-  beforeLoad: ({ location }) => {
-    // Skip server-side redirects for localStorage-based auth to prevent refresh redirects to login
+  beforeLoad: async ({ location }) => {
     if (typeof window === "undefined") return;
 
     // List of routes that don't require authentication
     const publicRoutes = new Set(["/login", "/"]);
 
-    if (!publicRoutes.has(location.pathname)) requireRouteAccess(location.pathname);
+    if (publicRoutes.has(location.pathname)) return;
+    try {
+      const user = await api.currentUser();
+      const rememberMe = localStorage.getItem("auth_session_present") !== null;
+      storeAuthSession(user, rememberMe);
+    } catch {
+      clearAuthSession();
+    }
+    requireRouteAccess(location.pathname);
   },
   shellComponent: RootShell,
   component: RootComponent,

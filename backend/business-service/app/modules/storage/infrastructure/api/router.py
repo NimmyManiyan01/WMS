@@ -93,6 +93,9 @@ async def _sync_finished_goods_putaway_status(uow: UnitOfWork, finished_goods_id
     """Persist FG posting and linked Assembly order status after each unit putaway."""
     from app.modules.assembly.infrastructure.persistence.models import AssemblyFinishedGoodsModel, AssemblyOrderModel
 
+    # Sessions disable autoflush. Include this unit's completed task and
+    # movement in the remaining-task and posted-quantity queries below.
+    await uow.session.flush()
     fg = await uow.session.get(AssemblyFinishedGoodsModel, finished_goods_id, with_for_update=True)
     if not fg:
         return None
@@ -116,7 +119,7 @@ async def _sync_finished_goods_putaway_status(uow: UnitOfWork, finished_goods_id
     destination_store_id = await uow.session.scalar(select(PutawayTaskModel.destination_store_id).where(
         PutawayTaskModel.finished_goods_id == fg.id,
         PutawayTaskModel.destination_store_id.is_not(None),
-    ).order_by(PutawayTaskModel.updated_at.desc()))
+    ).order_by(PutawayTaskModel.completed_at.desc().nullslast(), PutawayTaskModel.created_at.desc()).limit(1))
     if destination_store_id:
         fg.store_id = destination_store_id
     fg.updated_at = completed_at.replace(tzinfo=None) if completed_at.tzinfo else completed_at
@@ -139,7 +142,7 @@ async def _sync_finished_goods_putaway_status(uow: UnitOfWork, finished_goods_id
                 id=uuid.uuid4(), user_role="ASSEMBLY_MANAGER",
                 title="Assembly Order Putaway Completed",
                 message=f"Finished goods for {order.order_number} ({order.product_name}) are fully put away in the Finished Goods Store.",
-                link=f"/assembly-orders?order={order.id}", is_read=False, created_at=completed_at,
+                link=f"/assembly-orders?order={order.id}", is_read=False, created_at=fg.updated_at,
             ))
     return order
 
@@ -211,75 +214,10 @@ def storage_location_response(location: StorageLocationModel) -> dict:
 
 
 async def get_user_store_context(user: CurrentUser, uow: UnitOfWork) -> tuple[set[uuid.UUID], set[str]]:
-    roles_upper = {r.upper() for r in (user.roles or [])}
-    if "ADMIN" in roles_upper or "SUPERUSER" in roles_upper:
-        return set(), set()
-
-    store_ids: set[uuid.UUID] = set()
-    store_codes: set[str] = set()
-
-    raw_id = getattr(user, "store_id", None) or (user.raw_claims.get("store_id") if user.raw_claims else None)
-    if raw_id:
-        try:
-            store_ids.add(uuid.UUID(str(raw_id)))
-        except (ValueError, TypeError):
-            pass
-
-    raw_code = getattr(user, "store_code", None) or (user.raw_claims.get("store_code") if user.raw_claims else None)
-    if raw_code:
-        store_codes.add(str(raw_code).strip().upper())
-
-    identifiers = {
-        str(user.username).strip().lower() if user.username else "",
-        str(user.subject).strip().lower() if user.subject else "",
-        str(user.raw_claims.get("employee_id") or "").strip().lower() if user.raw_claims else "",
-        str(user.raw_claims.get("username") or "").strip().lower() if user.raw_claims else "",
-        str(user.raw_claims.get("sub") or "").strip().lower() if user.raw_claims else "",
-    }
-    identifiers.discard("")
-
-    for emp_id in identifiers:
-        st = await uow.session.execute(
-            select(StoreManagerUserModel).where(
-                or_(
-                    func.lower(StoreManagerUserModel.employee_id) == emp_id,
-                    func.lower(StoreManagerUserModel.username) == emp_id,
-                    func.lower(StoreManagerUserModel.full_name) == emp_id,
-                    func.lower(StoreManagerUserModel.email) == emp_id,
-                )
-            )
-        )
-        for sm in st.scalars().all():
-            if sm.store_id:
-                store_ids.add(sm.store_id)
-            if getattr(sm, "store_code", None):
-                store_codes.add(str(sm.store_code).strip().upper())
-
-        st_res2 = await uow.session.execute(
-            select(StoreModel).where(
-                or_(
-                    func.lower(StoreModel.store_manager_id) == emp_id,
-                    func.lower(StoreModel.store_manager_name) == emp_id,
-                )
-            )
-        )
-        for sm_store in st_res2.scalars().all():
-            store_ids.add(sm_store.id)
-            if sm_store.store_code:
-                store_codes.add(sm_store.store_code.strip().upper())
-
-    if store_ids:
-        s_res = await uow.session.execute(select(StoreModel).where(StoreModel.id.in_(store_ids)))
-        for s in s_res.scalars().all():
-            if s.store_code:
-                store_codes.add(s.store_code.strip().upper())
-
-    if store_codes:
-        s_res = await uow.session.execute(select(StoreModel).where(func.upper(StoreModel.store_code).in_(store_codes)))
-        for s in s_res.scalars().all():
-            store_ids.add(s.id)
-
-    return store_ids, store_codes
+    # Session claims come from the account's actual foreign key, never display names.
+    sid = user.raw_claims.get("store_id")
+    code = user.raw_claims.get("store_code")
+    return ({uuid.UUID(str(sid))} if sid else set(), {str(code).upper()} if code else set())
 
 
 async def get_user_store_id(user: CurrentUser, uow: UnitOfWork) -> uuid.UUID | None:
@@ -868,6 +806,13 @@ async def list_inventory_location_balances(
         select(InventoryLocationBalanceModel, StorageLocationModel)
         .join(StorageLocationModel, StorageLocationModel.id == InventoryLocationBalanceModel.storage_location_id)
     )
+    if "DISPATCH" in roles_upper and not (roles_upper & {"WAREHOUSE", "ADMIN", "SUPERUSER"}):
+        from app.modules.dispatch.infrastructure.inventory import fg_store_filter
+        if target_store_id:
+            allowed = await uow.session.scalar(select(StoreModel.id).where(StoreModel.id == target_store_id, fg_store_filter()))
+            if not allowed:
+                raise HTTPException(403, "Dispatch stock access is limited to active Finished Goods stores")
+        query = query.join(StoreModel, StoreModel.id == StorageLocationModel.store_id).where(fg_store_filter())
     if target_store_id:
         query = query.where(StorageLocationModel.store_id == target_store_id)
     if material_code:
@@ -1160,7 +1105,7 @@ async def assign_storage_location(
     # Role-based notification
     uow.session.add(
         NotificationModel(
-            user_role="STORE_KEEPER",
+            user_role="STORE_KEEPER", recipient_store_id=task.destination_store_id,
             title=f"New Putaway Task: {task.task_number}",
             message=notif_msg,
             link=f"/my-store?task={task.id}",

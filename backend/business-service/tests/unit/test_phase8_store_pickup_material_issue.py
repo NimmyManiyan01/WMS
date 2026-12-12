@@ -245,10 +245,11 @@ async def test_phase8_store_keeper_pickup_material_issue_and_security():
             zone_elec_id = z_elec.id
 
         # Headers for different roles and stores
-        assembly_headers = {"Authorization": "Bearer mock-jwt-assembly-token"}
-        warehouse_headers = {"Authorization": "Bearer mock-jwt-warehouse-token"}
-        mech_keeper_headers = {"Authorization": "Bearer mock-jwt-store-keeper-token"} # Scoped to Mechanical Store (STR-002)
-        elec_manager_headers = {"Authorization": "Bearer mock-jwt-store-manager-token"} # Scoped to Electrical Store (STR-001)
+        from tests.auth_support import database_session_headers
+        assembly_headers = await database_session_headers("ASSEMBLY_MANAGER")
+        warehouse_headers = await database_session_headers("WAREHOUSE")
+        mech_keeper_headers = await database_session_headers("STORE_KEEPER", store_id=store_mech_id)
+        elec_manager_headers = await database_session_headers("STORE_MANAGER", store_id=store_elec_id)
 
         # =========================================================================
         # 1. Assembly Creates Requisitions
@@ -375,16 +376,10 @@ async def test_phase8_store_keeper_pickup_material_issue_and_security():
             json={"store_id": str(store_mech_id)},
             headers=warehouse_headers,
         )
-        task_2_id = res_assign_2.json()["tasks"][0]["id"]
-
-        # Attempt to pick 10 when only 5 available -> must fail with 400 Bad Request
-        res_insufficient = await client.post(
-            f"/api/storage/pickup-tasks/{task_2_id}/complete",
-            json={"material_scan": "TEST-LOWSTOCK-001", "zone_scan": "MECH-Z01", "quantity": 10.0},
-            headers=mech_keeper_headers,
-        )
-        assert res_insufficient.status_code == 400
-        assert "insufficient" in res_insufficient.json()["detail"].lower()
+        # Full-coverage policy blocks assignment until the remaining 5 units
+        # are replenished, so no Store pickup task is created yet.
+        assert res_assign_2.status_code == 400
+        assert "material shortage" in res_assign_2.json()["detail"].lower()
 
         # Verify stock remains 5 and not negative
         async with session_scope() as session:
@@ -420,16 +415,10 @@ async def test_phase8_store_keeper_pickup_material_issue_and_security():
             json={"store_id": str(store_mech_id)},
             headers=warehouse_headers,
         )
-        task_3_id = res_assign_3.json()["tasks"][0]["id"]
-
-        # Attempt to issue quarantined material -> rejected with 400
-        res_quar_blocked = await client.post(
-            f"/api/storage/pickup-tasks/{task_3_id}/complete",
-            json={"material_scan": "TEST-QUARANTINE-001", "zone_scan": "MECH-Z01", "quantity": 5.0},
-            headers=mech_keeper_headers,
-        )
-        assert res_quar_blocked.status_code == 400
-        assert "quarantined" in res_quar_blocked.json()["detail"].lower()
+        # Quarantined units are excluded from available stock, so full
+        # coverage fails before a Store pickup task can be created.
+        assert res_assign_3.status_code == 400
+        assert "material shortage" in res_assign_3.json()["detail"].lower()
 
         # =========================================================================
         # 7. Exact Inventory Issue & Ledger Test (Task 1: 10 of 10)
@@ -471,7 +460,7 @@ async def test_phase8_store_keeper_pickup_material_issue_and_security():
             req_check = await session.execute(
                 select(AssemblyRequisitionModel).where(AssemblyRequisitionModel.id == uuid.UUID(req_1_id))
             )
-            assert req_check.scalar_one().status == "COMPLETED"
+        assert req_check.scalar_one().status == "PICKED_UP"
 
         # =========================================================================
         # 8. Double Submission / Idempotency Test
@@ -541,7 +530,7 @@ async def test_phase8_store_keeper_pickup_material_issue_and_security():
         res_req_part_chk = await client.get(f"/api/v1/assembly-requisitions/{req_part_id}", headers=assembly_headers)
         assert res_req_part_chk.status_code == 200
         req_part_json = res_req_part_chk.json()
-        assert req_part_json["status"] == "PARTIALLY_ISSUED"
+        assert req_part_json["status"] == "PARTIALLY_PICKED_UP"
         item_0 = req_part_json["items"][0]
         assert float(item_0.get("issued_quantity") or item_0.get("issuedQuantity")) == 7.0
 
@@ -584,7 +573,7 @@ async def test_phase8_store_keeper_pickup_material_issue_and_security():
             req_part_final = await session.execute(
                 select(AssemblyRequisitionModel).where(AssemblyRequisitionModel.id == uuid.UUID(req_part_id))
             )
-            assert req_part_final.scalar_one().status == "COMPLETED"
+            assert req_part_final.scalar_one().status == "PICKED_UP"
 
         # =========================================================================
         # 10. Targeted Notifications Verification

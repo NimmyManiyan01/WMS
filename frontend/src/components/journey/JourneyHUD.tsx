@@ -18,6 +18,7 @@ export function JourneyHUD({
   onToggleTopView,
 }: JourneyHUDProps) {
   const currentStage = stages[activeIndex] || stages[0];
+  if (!currentStage) return null;
   const stageCount = stages.length;
   const isTopView = overviewProgress < 0.75;
 

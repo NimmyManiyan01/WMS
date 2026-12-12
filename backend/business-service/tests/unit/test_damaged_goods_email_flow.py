@@ -728,6 +728,7 @@ async def test_upload_damage_evidence_response_structure(mock_uow, mock_current_
         )
 
         resp = await upload_damage_evidence(
+            grn_id="",
             grn_line_id=str(line_uuid),
             damaged_quantity=2.0,
             reason="Cracked screen",

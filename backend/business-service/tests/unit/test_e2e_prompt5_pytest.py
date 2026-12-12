@@ -1,13 +1,16 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 from app.main import app
+from tests.auth_support import verified_session_headers as database_session_headers
 
 @pytest.mark.asyncio
 async def test_e2e_prompt5_material_request_handoff():
+    warehouse_headers = await database_session_headers("ASSEMBLY_MANAGER")
+    procurement_headers = await database_session_headers("PROCUREMENT")
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # 1. Verify AR-2026-0002
-        ar_res = await client.get("/api/v1/assembly-requisitions")
+        ar_res = await client.get("/api/v1/assembly-requisitions", headers=warehouse_headers)
         assert ar_res.status_code == 200, ar_res.text
         reqs = ar_res.json()
         ar = next((r for r in reqs if (r.get("requisition_number") == "AR-2026-0002" or r.get("requisitionNumber") == "AR-2026-0002")), None)
@@ -29,7 +32,7 @@ async def test_e2e_prompt5_material_request_handoff():
         motor_id = motor_item.get("material_id") or motor_item.get("materialId")
 
         # 2. Check Supplier count for category Electrical
-        sup_res = await client.get("/api/v1/procurement/suppliers")
+        sup_res = await client.get("/api/v1/procurement/suppliers", headers=procurement_headers)
         assert sup_res.status_code == 200
         suppliers = sup_res.json()
         active_sups_electrical = [
@@ -42,7 +45,7 @@ async def test_e2e_prompt5_material_request_handoff():
         print(f"\n[INFO] Active suppliers for Electrical category: {sup_count}")
 
         # 3. Check Material Requests list
-        mr_res = await client.get("/api/v1/procurement/material-requests")
+        mr_res = await client.get("/api/v1/procurement/material-requests", headers=procurement_headers)
         assert mr_res.status_code == 200
         mrs = mr_res.json()
         print(f"[INFO] Material Requests count: {len(mrs)}")
@@ -81,10 +84,10 @@ async def test_e2e_prompt5_material_request_handoff():
         assert "AR-2026-0002" in str(remarks_val)
         
         # 4. Verify downstream isolation
-        rfq_res = await client.get("/api/v1/procurement/rfqs")
+        rfq_res = await client.get("/api/v1/procurement/rfqs", headers=procurement_headers)
         assert rfq_res.status_code == 200
         assert len(rfq_res.json()) == 0, "Downstream RFQs must be 0"
 
-        po_res = await client.get("/api/v1/procurement/purchase-orders")
+        po_res = await client.get("/api/v1/procurement/purchase-orders", headers=procurement_headers)
         assert po_res.status_code == 200
         assert len(po_res.json()) == 0, "Downstream POs must be 0"

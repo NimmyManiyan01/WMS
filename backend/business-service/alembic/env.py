@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.config.settings import get_settings
 from app.database.base import Base
+from app.security import models as auth_models  # noqa: F401
 
 # Import every module's models so Base.metadata is fully populated.
 from app.events import outbox_model  # noqa: F401
@@ -55,6 +56,13 @@ def do_run_migrations(connection: Connection) -> None:
         version_table_column_length=128,
     )
     with context.begin_transaction():
+        if connection.dialect.name == "postgresql":
+            # Historical revision identifiers exceed Alembic's default 32.
+            # Widening is non-destructive and works before a fresh upgrade too.
+            connection.execute(__import__("sqlalchemy").text(
+                "CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(128) NOT NULL PRIMARY KEY)"))
+            connection.execute(__import__("sqlalchemy").text(
+                "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128)"))
         context.run_migrations()
 
 

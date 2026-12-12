@@ -6,6 +6,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, func
 
 from app.main import app
+from tests.auth_support import verified_session_headers as database_session_headers
 from app.database.session import session_scope
 from app.modules.gate.infrastructure.persistence.models import (
     DockAssignmentModel,
@@ -35,9 +36,9 @@ from app.modules.store.infrastructure.persistence.models import StoreModel
 async def test_e2e_prompt8_inbound_flow():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        gate_headers = {"Authorization": "Bearer mock-jwt-token"}
-        wh_headers = {"Authorization": "Bearer mock-jwt-warehouse-token"}
-        rec_headers = {"Authorization": "Bearer mock-jwt-token"}
+        gate_headers = await database_session_headers("GATE_SECURITY")
+        wh_headers = await database_session_headers("WAREHOUSE")
+        rec_headers = await database_session_headers("GRN")
 
         # 1. VERIFY PO & ASN FROM PROMPT 7
         async with session_scope() as session:

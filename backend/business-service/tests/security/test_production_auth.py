@@ -1,0 +1,398 @@
+import hashlib
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from app.database.session import AsyncSessionFactory
+from app.main import create_app
+from app.modules.store.infrastructure.persistence.models import StoreModel, StoreManagerUserModel
+from app.modules.procurement.infrastructure.persistence.models import SupplierModel, SupplierUserModel, PurchaseOrderModel
+from app.security.models import AuthSession
+from app.security.passwords import hash_password, verify_password
+from app.security.sessions import digest, issue_session
+
+
+@pytest.fixture
+async def accounts():
+    password = secrets.token_urlsafe(24)
+    async with AsyncSessionFactory() as db:
+        store = StoreModel(id=uuid.uuid4(), store_code="AUTH-TEST", store_name="Isolated test store", status="ACTIVE")
+        db.add(store)
+        await db.flush()
+        staff = StoreManagerUserModel(id=uuid.uuid4(), store_id=store.id,
+            employee_id="AUTH-TEST", username="auth.staff", full_name="Authentication Test",
+            email="auth@example.invalid", role="WAREHOUSE_MANAGER", applications=["WMS"],
+            password_hash=hash_password(password), status="ACTIVE")
+        db.add(staff)
+        await db.commit()
+        return staff.id, password, store.id
+
+
+@pytest.fixture
+async def client():
+    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test",
+                           headers={"Origin": "http://test"}) as client:
+        yield client
+
+
+async def signin(http_client, password, **kwargs):
+    return await http_client.post("/api/v1/auth/login", json={"username": "auth.staff", "password": password, **kwargs})
+
+
+async def test_real_cookie_session_and_logout(client, accounts):
+    account_id, password, _ = accounts
+    response = await signin(client, password)
+    assert response.status_code == 200
+    assert response.json()["token"] == "cookie-session"
+    assert "httponly" in response.headers["set-cookie"].lower()
+    assert "samesite=strict" in response.headers["set-cookie"].lower()
+    token = client.cookies.get("warehub_session")
+    async with AsyncSessionFactory() as db:
+        record = await db.get(AuthSession, digest(token))
+        assert record and record.token_hash != token
+    assert (await client.get("/api/v1/auth/me")).json()["roles"] == ["WAREHOUSE"]
+    assert (await client.post("/api/v1/auth/logout")).status_code == 204
+    assert (await client.get("/api/v1/auth/me")).status_code == 401
+    assert (await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})).status_code == 401
+
+
+async def test_bypasses_and_unknown_credentials_fail(client, accounts):
+    assert (await client.get("/api/v1/stores", headers={"X-User-Roles": "ADMIN"})).status_code == 401
+    for token in ("mock-jwt-admin-token", "supplier-mock-token-forged", "local_dev_mock_token", "invalid"):
+        assert (await client.get("/api/v1/stores", headers={"Authorization": f"Bearer {token}"})).status_code == 401
+    assert (await signin(client, "incorrect-password")).status_code == 401
+    assert (await client.post("/api/v1/procurement/auth/dev-login", json={})).status_code == 404
+
+
+async def test_expiry_password_revocation_and_status(client, accounts):
+    account_id, password, _ = accounts
+    response = await signin(client, password, client="mobile")
+    token = response.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    async with AsyncSessionFactory() as db:
+        record = await db.get(AuthSession, digest(token))
+        record.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await db.commit()
+    assert (await client.get("/api/v1/auth/me", headers=headers)).status_code == 401
+    await signin(client, password)
+    response = await client.post("/api/v1/auth/change-password", json={"old_password": password, "new_password": secrets.token_urlsafe(24)})
+    assert response.status_code == 200
+    assert (await client.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_rbac_origin_and_header_forgery(client, accounts):
+    _, password, _ = accounts
+    await signin(client, password)
+    assert (await client.get("/api/v1/procurement/admin/users", headers={"X-User-Roles": "ADMIN"})).status_code == 403
+    assert (await client.post("/api/v1/auth/logout", headers={"Origin": "https://attacker.invalid"})).status_code == 403
+    assert (await client.get("/api/v1/auth/me")).status_code == 200
+    assert (await client.post("/api/v1/auth/login", headers={"Origin": "https://attacker.invalid"}, json={"username": "auth.staff", "password": password})).status_code == 403
+
+
+async def test_legacy_hash_requires_reset_without_record_loss(client, accounts):
+    account_id, password, store_id = accounts
+    async with AsyncSessionFactory() as db:
+        staff = await db.get(StoreManagerUserModel, account_id)
+        staff.password_hash = hashlib.sha256(password.encode()).hexdigest()
+        await db.commit()
+    assert (await signin(client, password)).status_code == 401
+    async with AsyncSessionFactory() as db:
+        staff = await db.get(StoreManagerUserModel, account_id)
+        assert staff.store_id == store_id
+        staff.password_hash = hash_password(password)
+        await db.commit()
+    assert (await signin(client, password)).status_code == 200
+    async with AsyncSessionFactory() as db:
+        staff = await db.get(StoreManagerUserModel, account_id)
+        assert staff.password_hash.startswith("$argon2id$")
+        assert staff.store_id == store_id and verify_password(password, staff.password_hash)
+        staff.status = "INACTIVE"
+        await db.commit()
+    assert (await client.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_password_policy_and_salt():
+    password = secrets.token_urlsafe(24)
+    one, two = hash_password(password), hash_password(password)
+    assert one != two and one.startswith("$argon2id$")
+    assert verify_password(password, one) and not verify_password("incorrect-password", one)
+    with pytest.raises(ValueError):
+        hash_password("short")
+
+
+@pytest.fixture
+async def supplier_accounts():
+    password = secrets.token_urlsafe(24)
+    ids = []
+    async with AsyncSessionFactory() as db:
+        for index in range(2):
+            supplier = SupplierModel(id=uuid.uuid4(), supplier_name=f"Supplier {index}",
+                registered_company_name=f"Supplier test {index}", vendor_type="Manufacturer",
+                industry="Testing", gstin=f"TEST-{index}", status="Active")
+            db.add(supplier)
+            await db.flush()
+            account = SupplierUserModel(id=uuid.uuid4(), supplier_id=supplier.id,
+                username=f"auth.supplier.{index}", password_hash=hash_password(password), must_change_password=False)
+            po = PurchaseOrderModel(id=uuid.uuid4(), po_number=f"PO-AUTH-{index}",
+                supplier_id=supplier.id, supplier_name=supplier.supplier_name, warehouse_id="TEST", status="SENT")
+            db.add_all([account, po])
+            ids.append((supplier.id, account.id, po.id))
+        await db.commit()
+    return ids, password
+
+
+async def test_supplier_isolation_and_ownership(client, supplier_accounts):
+    ids, password = supplier_accounts
+    own_supplier, account, own_po = ids[0]
+    other_supplier, _, other_po = ids[1]
+    login = await client.post("/api/v1/auth/login", json={"username": "auth.supplier.0", "password": password})
+    assert login.status_code == 200
+    assert login.json()["roles"] == ["SUPPLIER"]
+    response = await client.get("/api/v1/procurement/purchase-orders")
+    assert response.status_code == 200, response.text
+    assert {item["id"] for item in response.json()} == {str(own_po)}
+    assert (await client.get(f"/api/v1/procurement/purchase-orders/{other_po}")).status_code == 404
+    assert (await client.post(f"/api/v1/procurement/purchase-orders/{other_po}/acknowledge", json={})).status_code == 404
+    assert (await client.get(f"/api/v1/procurement/purchase-orders?supplier_id={other_supplier}")).status_code == 403
+    assert (await client.get("/api/v1/procurement/admin/users")).status_code == 403
+    assert (await client.get("/api/v1/stores")).status_code == 403
+    assert (await client.post("/api/v1/procurement/quotations", json={"supplier_id": str(other_supplier)})).status_code == 403
+    assert (await client.post(f"/api/v1/procurement/purchase-orders/{own_po}/acknowledge", json={})).status_code == 200
+
+
+async def test_supplier_block_and_unblock_revoke_existing_sessions(client, supplier_accounts, accounts):
+    ids, password = supplier_accounts
+    _, staff_password, _ = accounts
+    supplier_id, _, _ = ids[0]
+    supplier_login = await client.post("/api/v1/auth/login", json={
+        "username": "auth.supplier.0", "password": password, "client": "mobile"})
+    token = supplier_login.json()["token"]
+    async with AsyncSessionFactory() as db:
+        staff = await db.scalar(select(StoreManagerUserModel).where(StoreManagerUserModel.username == "auth.staff"))
+        staff.role = "PROCUREMENT"
+        await db.commit()
+    await signin(client, staff_password)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert (await client.post(f"/api/v1/procurement/suppliers/{supplier_id}/block")).status_code == 200
+    assert (await client.post(f"/api/v1/procurement/suppliers/{supplier_id}/unblock")).status_code == 200
+    assert (await client.get("/api/v1/auth/me", headers=headers)).status_code == 401
+
+
+async def test_staff_admin_suspension_and_password_reset_revoke_sessions(client, accounts):
+    _, admin_password, store_id = accounts
+    target_password = secrets.token_urlsafe(24)
+    async with AsyncSessionFactory() as db:
+        admin = await db.scalar(select(StoreManagerUserModel).where(StoreManagerUserModel.username == "auth.staff"))
+        admin.role = "ADMIN"
+        target = StoreManagerUserModel(id=uuid.uuid4(), store_id=store_id,
+            employee_id="AUTH-TARGET", username="auth.target", full_name="Target Test",
+            email="target@example.invalid", role="WAREHOUSE_MANAGER", applications=["WMS"],
+            password_hash=hash_password(target_password), status="ACTIVE")
+        db.add(target)
+        target_id = target.id
+        await db.commit()
+    target_client = AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test",
+        headers={"Origin": "http://test"})
+    try:
+        target_login = await target_client.post("/api/v1/auth/login", json={
+            "username": "auth.target", "password": target_password, "client": "mobile"})
+        token = target_login.json()["token"]
+        assert (await signin(client, admin_password)).status_code == 200
+        path = f"/api/v1/procurement/admin/users/{target_id}"
+        assert (await client.patch(path, json={"status": "INACTIVE"})).status_code == 200
+        assert (await client.patch(path, json={"status": "ACTIVE"})).status_code == 200
+        bearer = {"Authorization": f"Bearer {token}"}
+        assert (await target_client.get("/api/v1/auth/me", headers=bearer)).status_code == 401
+
+        target_login = await target_client.post("/api/v1/auth/login", json={
+            "username": "auth.target", "password": target_password, "client": "mobile"})
+        token = target_login.json()["token"]
+        replacement = secrets.token_urlsafe(24)
+        assert (await client.patch(path, json={"password": replacement})).status_code == 200
+        assert (await target_client.get("/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {token}"})).status_code == 401
+    finally:
+        await target_client.aclose()
+
+
+async def test_one_use_invitation_and_supplier_password_setup(client, supplier_accounts):
+    from app.security.links import create_quotation_short_link
+    from app.modules.procurement.infrastructure.persistence.models import QuotationMagicLinkModel
+    ids, password = supplier_accounts
+    supplier, account_id, _ = ids[0]
+    async with AsyncSessionFactory() as db:
+        account = await db.get(SupplierUserModel, account_id)
+        account.must_change_password = True
+        token, _ = await create_quotation_short_link(db, str(supplier), account.username, None, "test@example.invalid")
+        await db.commit()
+        row = await db.get(QuotationMagicLinkModel, digest(token)[:32])
+        assert row.token != token and row.token == digest(token)
+    response = await client.post("/api/v1/procurement/auth/magic-login", json={"token": token})
+    assert response.status_code == 200, response.text
+    assert response.json()["mustChangePassword"]
+    assert (await client.get("/api/v1/procurement/purchase-orders")).status_code == 403
+    assert (await client.post("/api/v1/procurement/auth/magic-login", json={"token": token})).status_code == 410
+    new_password = secrets.token_urlsafe(24)
+    assert (await client.post("/api/v1/auth/change-password", json={"new_password": new_password})).status_code == 200
+    assert (await client.get("/api/v1/auth/me")).status_code == 401
+    response = await client.post("/api/v1/auth/login", json={"username": "auth.supplier.0", "password": new_password})
+    assert response.status_code == 200 and not response.json()["mustChangePassword"]
+
+
+async def test_rate_limit_and_short_password_rejection(client, accounts):
+    _, password, _ = accounts
+    for _ in range(10):
+        assert (await signin(client, "incorrect-password")).status_code == 401
+    assert (await signin(client, password)).status_code == 429
+
+
+async def test_all_business_routes_require_authentication(client):
+    from app.security.policy import PUBLIC
+    app = create_app()
+    checked = 0
+    for route in app.routes:
+        if not route.path.startswith(("/api/", "/media/")) or route.path in PUBLIC:
+            continue
+        path = route.path
+        import re
+        path = re.sub(r"\{[^}]+\}", str(uuid.uuid4()), path)
+        method = next(iter(route.methods - {"HEAD", "OPTIONS"}))
+        response = await client.request(method, path, json={})
+        assert response.status_code == 401, (route.path, response.status_code)
+        checked += 1
+    assert checked > 300
+
+
+def test_role_policy_covers_every_protected_route():
+    """Every live route must map to a known permission held by an explicit role."""
+    from app.security.permissions import ROLE_PERMISSIONS
+    from app.security.policy import PUBLIC, required_permission
+
+    app = create_app()
+    known_permissions = set().union(*ROLE_PERMISSIONS.values()) | {"authenticated"}
+    checked = 0
+    for route in app.routes:
+        if not route.path.startswith(("/api/", "/media/")) or route.path in PUBLIC:
+            continue
+        checked += 1
+        methods = route.methods - {"HEAD", "OPTIONS"}
+        assert methods, route.path
+        for method in methods:
+            permission = required_permission(route.path, method, route.name)
+            assert permission in known_permissions, (route.path, method, route.name, permission)
+            if permission not in {"*", "authenticated"}:
+                assert any(permission in permissions for permissions in ROLE_PERMISSIONS.values()), (
+                    route.path, method, route.name, permission)
+    assert checked > 300
+
+
+def test_module_role_boundaries_are_explicit():
+    from app.security.permissions import ROLE_PERMISSIONS
+    from app.security.policy import required_permission
+
+    cases = [
+        ("/api/v1/procurement/purchase-orders", "GET", "list_purchase_orders", "procurement:read", "PROCUREMENT", "ASSEMBLY_MANAGER"),
+        ("/api/v1/procurement/finance-approvals", "GET", "list_finance_approvals", "finance:read", "FINANCE", "ASSEMBLY_MANAGER"),
+        ("/api/v1/materials", "GET", "list_materials", "material:read", "PROCUREMENT", "QUALITY"),
+        ("/api/v1/assembly/orders", "GET", "list_assembly_orders", "assembly:read", "ASSEMBLY_MANAGER", "FINANCE"),
+        ("/api/dispatches", "GET", "list_dispatches", "dispatch:read", "DISPATCH", "QUALITY"),
+        ("/api/receiving/grn", "GET", "list_grn", "receiving:read", "GRN", "FINANCE"),
+        ("/api/storage/putaway-tasks", "GET", "list_putaway_tasks", "storage:read", "STORE_KEEPER", "FINANCE"),
+        ("/api/quarantine", "GET", "list_quarantine", "quarantine:read", "QUALITY", "FINANCE"),
+        ("/api/returns", "GET", "list_returns", "returns:read", "WAREHOUSE", "FINANCE"),
+        ("/api/gate-entries", "GET", "list_gate_entries", "gate:read", "GATE_SECURITY", "ASSEMBLY_MANAGER"),
+        ("/api/v1/warehouse/docks", "GET", "list_docks", "gate:read", "WAREHOUSE", "FINANCE"),
+        ("/api/v1/stores", "GET", "list_stores", "store:read", "STORE_MANAGER", "FINANCE"),
+        ("/api/v1/assembly-requisitions", "GET", "list_requisitions", "assembly:read", "ASSEMBLY_MANAGER", "GATE_SECURITY"),
+    ]
+    for path, method, name, expected, allowed_role, denied_role in cases:
+        permission = required_permission(path, method, name)
+        assert permission == expected, (path, permission)
+        assert permission in ROLE_PERMISSIONS[allowed_role], (path, allowed_role)
+        assert permission not in ROLE_PERMISSIONS[denied_role], (path, denied_role)
+
+
+async def test_store_scope_cannot_be_overridden(client, accounts):
+    account_id, password, store = accounts
+    async with AsyncSessionFactory() as db:
+        staff = await db.get(StoreManagerUserModel, account_id)
+        staff.role = "STORE_MANAGER"
+        other = StoreModel(id=uuid.uuid4(), store_code="AUTH-OTHER", store_name="Other isolated store", status="ACTIVE")
+        db.add(other)
+        await db.commit()
+        other_id = other.id
+    await signin(client, password)
+    response = await client.get("/api/v1/stores/hierarchy/all")
+    assert response.status_code == 200
+    assert {item["id"] for item in response.json()} == {str(store)}
+    assert (await client.get(f"/api/v1/stores/{other_id}", headers={"X-Store-Id": str(other_id), "X-User-Roles": "ADMIN"})).status_code == 403
+
+
+async def test_supplier_notifications_are_private(client, supplier_accounts):
+    from app.modules.procurement.infrastructure.persistence.models import NotificationModel
+    ids, password = supplier_accounts
+    async with AsyncSessionFactory() as db:
+        own = NotificationModel(id=uuid.uuid4(), user_role="SUPPLIER", title="Own", message="Own", recipient_supplier_id=ids[0][0])
+        other = NotificationModel(id=uuid.uuid4(), user_role="SUPPLIER", title="Other", message="Other", recipient_supplier_id=ids[1][0])
+        old = NotificationModel(id=uuid.uuid4(), user_role="SUPPLIER", title="Unscoped", message="Unscoped")
+        db.add_all([own, other, old])
+        await db.commit()
+        own_id, other_id = own.id, other.id
+    await client.post("/api/v1/auth/login", json={"username": "auth.supplier.0", "password": password})
+    response = await client.get("/api/v1/procurement/notifications?role=SUPPLIER")
+    assert response.status_code == 200
+    assert {item["id"] for item in response.json()} == {str(own_id)}
+    await client.post(f"/api/v1/procurement/notifications/{other_id}/read")
+    async with AsyncSessionFactory() as db:
+        assert not (await db.get(NotificationModel, other_id)).is_read
+
+
+async def test_admin_provisions_staff_and_real_store(client, accounts):
+    account_id, password, _ = accounts
+    async with AsyncSessionFactory() as db:
+        admin = await db.get(StoreManagerUserModel, account_id)
+        admin.role = "ADMIN"
+        admin.store_id = None
+        await db.commit()
+    assert (await signin(client, password)).status_code == 200
+    store = await client.post("/api/v1/stores", json={"store_name": "API provisioned store", "warehouse_id": "TEST"})
+    assert store.status_code == 201, store.text
+    new_password = secrets.token_urlsafe(24)
+    created = await client.post("/api/v1/procurement/admin/users", json={
+        "username": "new.staff", "full_name": "Provisioned Test", "email": "provisioned@example.invalid",
+        "password": new_password, "role": "WAREHOUSE_MANAGER"})
+    assert created.status_code == 201, created.text
+    assert "password_hash" not in created.json()
+    await client.post("/api/v1/auth/logout")
+    login = await client.post("/api/v1/auth/login", json={"username": "new.staff", "password": new_password})
+    assert login.status_code == 200 and login.json()["roles"] == ["WAREHOUSE"]
+
+
+async def test_private_upload_ownership(client, supplier_accounts, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    ids, password = supplier_accounts
+    await client.post("/api/v1/auth/login", json={"username": "auth.supplier.0", "password": password})
+    uploaded = await client.post("/api/v1/procurement/quotations/documents",
+        files={"file": ("evidence.pdf", b"%PDF-1.4\nprivate test evidence", "application/pdf")})
+    assert uploaded.status_code == 200, uploaded.text
+    path = uploaded.json()["file_url"]
+    assert (await client.get(path)).status_code == 200
+    await client.post("/api/v1/auth/logout")
+    await client.post("/api/v1/auth/login", json={"username": "auth.supplier.1", "password": password})
+    assert (await client.get(path)).status_code == 404
+    response = await client.post("/api/v1/procurement/quotations", json={"documents": [{"file_url": path}]})
+    assert response.status_code == 404
+    assert (await client.post("/api/v1/procurement/quotations/documents",
+        files={"file": ("script.html", b"<script>invalid</script>", "text/html")})).status_code == 400
+
+
+def test_production_configuration_rejects_insecure_settings():
+    from app.config.settings import Settings
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, environment="production", public_app_url="http://unsafe.invalid", cors_allow_origins=[])
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, environment="production", public_app_url="https://warehouse.invalid", cors_allow_origins=["*"])

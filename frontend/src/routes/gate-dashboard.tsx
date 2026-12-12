@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import gateDashboardBanner from "@/assets/gate-dashboard-banner.png";
 import {
   ClipboardCheck,
   Clock3,
@@ -104,16 +105,53 @@ function GateDashboard() {
 
   return (
     <AppShell
-      title="Gate Security Dashboard"
-      subtitle="Live vehicle arrivals, PO verification and gate operations"
-      actions={
-        <Button asChild className="rounded-xl shadow-glow">
-          <Link to="/gate-entry">
-            <Plus className="size-4" /> New Gate Entry
-          </Link>
-        </Button>
-      }
+      title=""
+      mainClassName="bg-[#F5F8FF]"
     >
+      <section aria-labelledby="gate-dashboard-title" className="relative isolate mb-6 overflow-hidden rounded-2xl border border-[#102D57] bg-gradient-to-r from-[#071D3B] via-[#0B2A59] to-[#0866FF] shadow-lg shadow-[#071D3B]/20">
+        <div className="pointer-events-none absolute -left-20 -top-24 h-56 w-80 rounded-full bg-[#00D4FF]/20 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-20 right-1/3 h-48 w-72 rounded-full bg-[#0866FF]/30 blur-2xl" />
+        <div className="relative z-10 grid gap-4 px-6 py-6 sm:px-8 xl:grid-cols-[minmax(0,1fr)_300px] xl:items-center">
+          <div className="text-white">
+            <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#00D4FF]">
+              <span aria-hidden="true" className="h-5 w-1 shrink-0 rounded-full bg-[#00D4FF] shadow-[0_0_10px_3px_rgba(0,212,255,0.9)] motion-safe:animate-pulse" />
+              Gate Entry Workspace
+            </div>
+            <div className="flex items-center gap-4">
+              <span className="hidden size-14 shrink-0 place-items-center rounded-2xl border border-white/20 bg-white/10 shadow-md backdrop-blur-md sm:grid">
+                <ShieldCheck className="size-7 text-[#00D4FF]" />
+              </span>
+              <div>
+                <h1 id="gate-dashboard-title" className="text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-4xl lg:text-[38px]">Gate Entry Management</h1>
+                <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-[#DCE6F3]/90 sm:text-base">
+                  Manage vehicle arrivals, driver verification, ASN references, gate passes, and entry approvals in one centralized workspace.
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm font-semibold text-white/95">
+              <span className="flex items-center gap-2"><Truck className="size-4 text-[#00D4FF]" /> Smarter Vehicle Entry</span>
+              <span className="flex items-center gap-2"><ShieldCheck className="size-4 text-[#00D4FF]" /> Better Security Control</span>
+              <span className="flex items-center gap-2"><ClipboardCheck className="size-4 text-[#00D4FF]" /> Real-Time Visibility</span>
+            </div>
+          </div>
+          <img
+            src={gateDashboardBanner}
+            alt="Gate entry workspace with security booth, arriving truck, QR gate pass, and verification checklist"
+            className="pointer-events-none mx-auto w-full max-w-[280px] object-contain xl:justify-self-end"
+            style={{
+              maskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+              WebkitMaskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+              maskComposite: "intersect",
+              WebkitMaskComposite: "source-in",
+            }}
+          />
+          <div className="flex justify-end xl:col-span-2">
+            <Button asChild className="h-[46px] rounded-xl border border-white bg-white px-6 font-bold text-[#071D3B] shadow-lg shadow-black/15 hover:bg-[#E8F2FF] hover:text-[#071D3B]">
+              <Link to="/gate-entry"><Plus className="size-4" /> New Gate Entry</Link>
+            </Button>
+          </div>
+        </div>
+      </section>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <StatCard
             label="Total arrivals"

@@ -51,6 +51,20 @@ class CompletePickupTaskRequest(BaseModel):
     quantity: Decimal = Field(..., gt=0, description="Confirmed picked quantity")
 
 
+async def _require_assigned_warehouse_requisition(uow: UnitOfWork, task: PickupTaskModel):
+    """Store assignment is the existing Warehouse approval/handoff step."""
+    req = await uow.session.get(AssemblyRequisitionModel, task.requisition_id, with_for_update=True)
+    store = await uow.session.get(StoreModel, task.store_id)
+    if not store or store.status != "ACTIVE" or store.store_type == "FINISHED_GOODS":
+        raise HTTPException(403, "Warehouse material issue requires an active raw-material store")
+    approved = req and req.assigned_by and req.assigned_store_id == task.store_id
+    active = req and req.status.upper() in {"ASSIGNED_TO_STORE", "PICKING", "PARTIALLY_PICKED_UP"}
+    if task.status.upper() not in {"ASSIGNED_TO_STORE", "PICKING", "PARTIALLY_PICKED", "COMPLETED"}:
+        raise HTTPException(403, "Warehouse cannot issue a cancelled or unassigned pickup task")
+    if not approved or (not active and task.status.upper() != "COMPLETED"):
+        raise HTTPException(403, "Warehouse may issue only against an assigned, approved assembly requisition")
+
+
 async def _resolve_user_store_context(uow: UnitOfWork, user: CurrentUser) -> tuple[Optional[uuid.UUID], Optional[str]]:
     """Resolve store_id and store_code for a Store Manager or Store Keeper user."""
     claims = getattr(user, "raw_claims", {}) or {}
@@ -275,8 +289,9 @@ async def start_pickup_task(
     roles = [r.upper() for r in (user.roles or [])]
     is_store_user = any(r in ["STORE_MANAGER", "STORE_KEEPER"] for r in roles)
     is_admin = any(r in ["ADMIN", "SUPERUSER"] for r in roles)
+    is_warehouse = "WAREHOUSE" in roles
 
-    if not is_store_user and not is_admin:
+    if not is_store_user and not is_admin and not is_warehouse:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Warehouse cannot directly start physical Store picking. This must be performed by the Store Keeper.",
@@ -288,7 +303,9 @@ async def start_pickup_task(
     if not task:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pickup task not found")
 
-    if not is_admin:
+    if is_warehouse and not is_admin:
+        await _require_assigned_warehouse_requisition(uow, task)
+    if not is_admin and not is_warehouse:
         user_store_id, user_store_code = await _resolve_user_store_context(uow, user)
         if user_store_id and task.store_id != user_store_id:
             raise HTTPException(
@@ -342,9 +359,10 @@ async def complete_pickup_task(
     roles = [r.upper() for r in (user.roles or [])]
     is_store_user = any(r in ["STORE_MANAGER", "STORE_KEEPER"] for r in roles)
     is_admin = any(r in ["ADMIN", "SUPERUSER"] for r in roles)
+    is_warehouse = "WAREHOUSE" in roles
 
     # Warehouse direct completion prohibited
-    if not is_store_user and not is_admin:
+    if not is_store_user and not is_admin and not is_warehouse:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Warehouse personnel cannot directly confirm physical Store pickup. This must be executed by the Store Keeper.",
@@ -357,7 +375,9 @@ async def complete_pickup_task(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pickup task not found")
 
     # 1. Store IDOR Verification
-    if not is_admin:
+    if is_warehouse and not is_admin:
+        await _require_assigned_warehouse_requisition(uow, task)
+    if not is_admin and not is_warehouse:
         user_store_id, user_store_code = await _resolve_user_store_context(uow, user)
         if user_store_id and task.store_id != user_store_id:
             raise HTTPException(
@@ -638,8 +658,8 @@ async def complete_pickup_task(
         stock_before=stock_before,
         stock_after=stock_after,
         performed_by=user.username or "store_keeper",
-        user_role="STORE_MANAGER" if "STORE_MANAGER" in roles else "STORE_KEEPER",
-        warehouse_id="MAIN",
+        user_role=",".join(user.roles),
+        warehouse_id=store_obj.warehouse_id,
         store_id=task.store_id,
         store_code=task.store_code,
         reference_document=req_no_val,

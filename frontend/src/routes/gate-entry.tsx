@@ -263,10 +263,10 @@ function GateEntry() {
   const [plannedVehicles, setPlannedVehicles] = useState<PlannedVehicle[]>([]);
   const [autoFetchingPo, setAutoFetchingPo] = useState(false);
   const [fieldSources, setFieldSources] = useState<{
-    poNumber?: "system" | "generated";
-    supplier?: "system" | "generated";
-    materials?: "system" | "generated";
-    dates?: "system" | "generated";
+    poNumber?: "system" | "generated" | "manual";
+    supplier?: "system" | "generated" | "manual";
+    materials?: "system" | "generated" | "manual";
+    dates?: "system" | "generated" | "manual";
   }>({});
   const [lastQrCode, setLastQrCode] = useState<string | null>(null);
   const [isDockModalOpen, setIsDockModalOpen] = useState(false);
@@ -419,20 +419,20 @@ function GateEntry() {
   const applyLineItems = (rawItems: unknown): boolean => {
     if (!Array.isArray(rawItems) || rawItems.length === 0) return false;
     const items = rawItems
-      .map((item: any, idx: number) => ({
+      .map((item: any) => ({
         material_code: String(
           item.material_code ??
             item.materialCode ??
             item.item_code ??
             item.itemCode ??
-            `MAT-${101 + idx}`,
+            "",
         ),
         material_description: String(
           item.material_description ??
             item.materialDescription ??
             item.material_name ??
             item.materialName ??
-            `Standard Item ${idx + 1}`,
+            "",
         ),
         // ASN lines expose their quantity as shippedQuantity, whereas PO and
         // OCR lines use quantity. Support both when populating the gate form.
@@ -441,9 +441,9 @@ function GateEntry() {
             item.shippedQuantity ??
             item.quantity ??
             item.ordered_quantity ??
-            "10",
+            "",
         ),
-        uom: String(item.uom ?? item.unit ?? "PCS"),
+        uom: String(item.uom ?? item.unit ?? ""),
       }))
       .filter((item) => item.material_description || item.material_code);
     if (!items.length) return false;
@@ -607,28 +607,13 @@ function GateEntry() {
           setPoVerificationStatus("UNSCHEDULED_ARRIVAL");
           toast.info("PO entered as unscheduled arrival", {
             id: toastId,
-            description: `${number} required fields auto-generated for manual review.`,
+            description: "Enter the supplier, delivery dates, and materials from the physical documents for review.",
           });
-          const today = new Date().toISOString().split("T")[0];
-          const delivery = new Date(Date.now() + 86400000 * 3).toISOString().split("T")[0];
-          if (!supplierName) setSupplierName("Unscheduled Supplier");
-          if (!poDate) setPoDate(today);
-          if (!deliveryDate) setDeliveryDate(delivery);
-          if (!arrivalLineItems.length) {
-            applyLineItems([
-              {
-                material_code: "MAT-UNSCHED-01",
-                material_description: "General Warehouse Arrival Material",
-                quantity: "100",
-                uom: "PCS",
-              },
-            ]);
-          }
           setFieldSources({
-            poNumber: "generated",
-            supplier: "generated",
-            materials: "generated",
-            dates: "generated",
+            poNumber: "manual",
+            supplier: "system",
+            materials: "system",
+            dates: "system",
           });
           return;
         }
@@ -674,30 +659,18 @@ function GateEntry() {
       if (items.length) {
         applyLineItems(items);
       } else {
-        applyLineItems([
-          {
-            material_code: `MAT-${resolvedPoNumber.replace(/[^A-Z0-9]/gi, "")}-01`,
-            material_description:
-              po.materialDescription || po.material_description || "Standard Procurement Goods",
-            quantity: po.totalQuantity || po.total_quantity || "10",
-            uom: "PCS",
-          },
-        ]);
+        applyLineItems([]);
       }
 
-      const fetchedSupplier = po.supplierName || po.supplier_name || "Primary Supplier Pvt Ltd";
+      const fetchedSupplier = po.supplierName || po.supplier_name || "";
       setSupplierName(fetchedSupplier);
 
-      const today = new Date().toISOString().split("T")[0];
-      const defaultDelivery = new Date(Date.now() + 86400000 * 3).toISOString().split("T")[0];
-      const fetchedPoDate = String(po.poDate || po.po_date || today);
-      const fetchedDeliveryDate = String(
-        po.expectedDeliveryDate || po.expected_delivery_date || defaultDelivery,
-      );
+      const fetchedPoDate = String(po.poDate || po.po_date || "");
+      const fetchedDeliveryDate = String(po.expectedDeliveryDate || po.expected_delivery_date || "");
       setPoDate(fetchedPoDate);
       setDeliveryDate(fetchedDeliveryDate);
 
-      const systemMat = (items.length ? items : [{ material_name: "Standard Item" }])
+      const systemMat = items
         .map((i: any) => i.materialName || i.material_name || i.material_description)
         .filter(Boolean)
         .join(", ");
@@ -765,6 +738,7 @@ function GateEntry() {
 
       if (vehiclesForAsn.length > 0) {
         const firstVeh = vehiclesForAsn[0];
+        if (!firstVeh) return;
         setVehicleNumber(firstVeh.vehicleNumber);
         if (firstVeh.driverName) setDriverName(firstVeh.driverName);
         if (firstVeh.driverPhone) setDriverPhone(firstVeh.driverPhone);
@@ -1001,31 +975,12 @@ function GateEntry() {
     }
   }
 
-  const handleClearAll = async () => {
-    if (!confirm("Are you sure you want to delete all gate entry data? This cannot be undone."))
-      return;
-    try {
-      await api.resetGateEntries();
-      toast.success("Gate entry data deleted successfully");
-      void loadEntries();
-    } catch (error) {
-      toast.error("Failed to delete data");
-    }
-  };
-
   return (
     <AppShell
       title="Gate Entry"
       subtitle="Security verification, vehicle photo capture, and arrival queue management."
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            className="rounded-xl text-destructive hover:bg-destructive/10 border-destructive/20"
-            onClick={handleClearAll}
-          >
-            <Trash2 className="mr-2 size-4" /> Delete all data
-          </Button>
           <Button
             variant="outline"
             className="rounded-xl border-transparent bg-[#0866FF] text-white hover:bg-[#0054D6] hover:text-white"

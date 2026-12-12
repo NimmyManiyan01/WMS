@@ -142,10 +142,10 @@ class StoreManagerUserModel(Base):
     __tablename__ = "store_manager_user"
 
     id: Mapped[uuid.UUID] = mapped_column(GUID, primary_key=True, default=uuid.uuid4)
-    store_id: Mapped[uuid.UUID] = mapped_column(
+    store_id: Mapped[uuid.UUID | None] = mapped_column(
         GUID,
         ForeignKey("store.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)

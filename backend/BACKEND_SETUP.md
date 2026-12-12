@@ -1,64 +1,35 @@
-# Backend Setup Guide - AMS/WMS Platform
+# Backend setup
 
-This guide covers the setup and execution of the backend services, including the Auth Service (Java) and Business Service (FastAPI).
+The supported backend is Python FastAPI with PostgreSQL and optional local
+Kafka. Production retains Kafka for outbox notifications. Java authentication,
+Maven, JWKS, and unused Redis are retired.
 
-## 1. Prerequisites
-- **Python 3.12+**
-- **Docker Desktop**
-- **Java 17+** (optional if running Java services locally)
+Follow [the service README](business-service/README.md) for development and
+[DEPLOYMENT.md](../DEPLOYMENT.md) for reviewed Lightsail deployment. The backend
+Compose file is a compatibility include of `../compose.production.yml`.
 
-## 2. Infrastructure (Shared Services)
-The backend requires PostgreSQL, Kafka, and Redis. These are managed via Docker Compose.
+Do not reuse old mock credentials, run wipe scripts, or delete Docker volumes.
+Existing account hashes are preserved; unsalted legacy hashes require an explicit
+password reset. Database migration and bootstrap commands are never run
+implicitly at application startup.
 
-1. Navigate to the backend root:
-   ```powershell
-   cd D:\ams-wms-platform\backend
-   ```
-2. Start the infrastructure:
-   ```powershell
-   docker compose up -d
-   ```
-   *This command starts:*
-   - `auth-db`: PostgreSQL for authentication data.
-   - `business-db`: PostgreSQL (port 5433) for business data.
-   - `redis`: For caching and background jobs.
-   - `kafka`: For event-driven messaging.
-   - `auth-service`: The Java-based authentication layer (port 8080).
-   - `business-service`: The Python-based business logic layer (port 8000).
+For a host-run backend with notifications enabled, start the separate local
+broker from `business-service`:
 
-## 3. Business Service (Local Development)
-To run the main Python backend locally for active development using **uv**:
+```powershell
+docker compose -f compose.kafka.local.yml up -d
+docker compose -f compose.kafka.local.yml exec kafka-local /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+```
 
-1. Navigate to the business-service folder:
-   ```powershell
-   cd D:\ams-wms-platform\backend\business-service
-   ```
-2. Sync dependencies (installs everything into a `.venv` automatically):
-   ```powershell
-   uv sync
-   ```
-3. Configure Environment:
-   - Create a `.env` file from `.env.example`:
-     ```powershell
-     Copy-Item .env.example .env
-     ```
-4. Run Database Migrations:
-   ```powershell
-   uv run alembic upgrade head
-   ```
-5. Start the Service:
-   ```powershell
-   uv run uvicorn app.main:app --reload
-   ```
+Use `KAFKA_ENABLED=true`, `KAFKA_BOOTSTRAP_SERVERS=localhost:9092`, and
+`KAFKA_SECURITY_PROTOCOL=PLAINTEXT`. The broker must advertise `localhost:9092`
+to a host-run client. Production Compose instead advertises `kafka:9092` within
+its private Docker network and does not publish a host broker port. Do not use
+that address for a host-run backend. A missing local `KAFKA_ENABLED` defaults to
+true, so an absent broker causes producer startup to fail deliberately.
 
-## 4. Backend Architecture Details
-- **Auth Service (Java):** Handles JWT generation and JWKS endpoints.
-- **Business Service (FastAPI):** Handles WMS/AMS workflows (Receiving, Gate Entry, etc.).
-- **Database:** Uses SQLAlchemy (Async) with PostgreSQL.
-- **Messaging:** Uses the Outbox pattern to publish events to Kafka.
-
-## 5. API Endpoints
-- **Base URL:** http://localhost:8000
-- **Interactive Docs:** http://localhost:8000/docs
-- **Health Check:** http://localhost:8000/health
-- **Ready Check:** http://localhost:8000/health/ready
+For local work that does not exercise notifications, set `KAFKA_ENABLED=false`
+explicitly in the process environment. This disables the outbox relay and
+notification consumer; it is not a production configuration. Keep `aiokafka`
+installed in both modes. The isolated test runner already disables Kafka and
+uses a new disposable PostgreSQL cluster, never the configured application DB.

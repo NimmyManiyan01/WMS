@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import List, Optional
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CreateDockMasterRequest(BaseModel):
@@ -84,8 +84,7 @@ class AllocationRequestResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class DockMasterResponse(BaseModel):
@@ -110,8 +109,7 @@ class DockMasterResponse(BaseModel):
     updated_at: datetime
     current_allocation: Optional[AllocationRequestResponse] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class DockAllocationHistoryResponse(BaseModel):
@@ -128,8 +126,7 @@ class DockAllocationHistoryResponse(BaseModel):
     performed_at: datetime
     remarks: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class DockOverviewMetrics(BaseModel):

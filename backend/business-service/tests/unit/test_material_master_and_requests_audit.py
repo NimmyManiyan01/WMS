@@ -425,7 +425,7 @@ async def test_material_request_validation_and_lifecycle_audit():
         )
         assert matched_mr is not None
         mr_id = matched_mr["id"]
-        assert matched_mr["status"] == "PENDING"
+        assert matched_mr["status"].upper() == "SUBMITTED"
 
         # 9. Add a second variant to Material A so it has > 1 variant, then verify V001 cannot be deleted because it is in an active MR
         await client.post(

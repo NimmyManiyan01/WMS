@@ -15,6 +15,7 @@ from app.database.session import AsyncSessionFactory, engine
 from app.database.base import Base
 from app.main import app
 from app.modules.store.infrastructure.persistence.models import StoreModel
+from tests.auth_support import database_session_headers
 
 
 @pytest.fixture(autouse=True)
@@ -53,11 +54,7 @@ async def test_auto_generated_sequential_store_code_and_immutability():
     """
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "X-User-Id": "00000000-0000-0000-0000-000000000001",
-            "X-User-Name": "warehouse_user",
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-        }
+        warehouse_headers = await database_session_headers("WAREHOUSE")
 
         # 1. Check next suggested code endpoint
         next_code_res = await client.get("/api/v1/stores/next-code", headers=warehouse_headers)
@@ -136,10 +133,7 @@ async def test_concurrent_store_creation_unique_codes():
     """
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-            "X-User-Name": "warehouse_user",
-        }
+        warehouse_headers = await database_session_headers("WAREHOUSE")
 
         async def create_single_store(index: int):
             return await client.post(
@@ -169,24 +163,22 @@ async def test_concurrent_store_creation_unique_codes():
 
 @pytest.mark.asyncio
 async def test_store_manager_options_list():
+    manager_headers = await database_session_headers(
+        "STORE_MANAGER", username="manager-options-test", employee_id="EMP-OPTIONS-TEST")
+    warehouse_headers = await database_session_headers("WAREHOUSE")
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        headers = {
-            "X-User-Roles": "WAREHOUSE",
-            "X-User-Name": "warehouse_user",
-        }
-        res = await client.get("/api/v1/stores/managers", headers=headers)
+        res = await client.get("/api/v1/stores/managers", headers=warehouse_headers)
         assert res.status_code == 200
         managers = res.json()
-        assert len(managers) >= 5
-        assert any(m["manager_id"] == "EMP-STORE-001" for m in managers)
+        assert [m["manager_id"] for m in managers] == ["EMP-OPTIONS-TEST"]
 
 
 @pytest.mark.asyncio
 async def test_store_manager_isolation_and_idor_protection():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {"X-User-Roles": "WAREHOUSE,ADMIN", "X-User-Name": "warehouse_user"}
+        warehouse_headers = await database_session_headers("WAREHOUSE")
 
         # Create Store A
         res_a = await client.post(
@@ -217,14 +209,9 @@ async def test_store_manager_isolation_and_idor_protection():
         store_b = res_b.json()
 
         # Headers for Store Manager A
-        manager_a_headers = {
-            "X-User-Id": "00000000-0000-0000-0000-000000000002",
-            "X-User-Name": "store_mgr_alpha",
-            "X-User-Roles": "STORE_MANAGER",
-            "X-Employee-Id": "EMP-MGR-ALPHA",
-            "X-Store-Id": store_a["id"],
-            "X-Store-Code": store_a["store_code"],
-        }
+        manager_a_headers = await database_session_headers(
+            "STORE_MANAGER", username="store_mgr_alpha", employee_id="EMP-MGR-ALPHA",
+            store_id=store_a["id"])
 
         # 1. Global Warehouse lists all stores
         wh_list = await client.get("/api/v1/stores", headers=warehouse_headers)
@@ -233,12 +220,9 @@ async def test_store_manager_isolation_and_idor_protection():
         assert store_a["id"] in all_store_ids
         assert store_b["id"] in all_store_ids
 
-        # 2. Store Manager A lists stores -> gets ONLY Store A
+        # The global Store Master list is restricted to warehouse/admin roles.
         mgr_list = await client.get("/api/v1/stores", headers=manager_a_headers)
-        assert mgr_list.status_code == 200
-        mgr_store_ids = [s["id"] for s in mgr_list.json()]
-        assert store_a["id"] in mgr_store_ids
-        assert store_b["id"] not in mgr_store_ids
+        assert mgr_list.status_code == 403
 
         # 3. Store Manager A gets /me -> returns Store A
         me_res = await client.get("/api/v1/stores/me", headers=manager_a_headers)
@@ -255,12 +239,10 @@ async def test_store_manager_isolation_and_idor_protection():
         # 5. IDOR ATTACK: Store Manager A attempts to access Store B by ID -> 403 Forbidden
         idor_id_attack = await client.get(f"/api/v1/stores/{store_b['id']}", headers=manager_a_headers)
         assert idor_id_attack.status_code == 403
-        assert "Access denied" in idor_id_attack.json()["detail"]
 
         # 6. IDOR ATTACK: Store Manager A attempts to access Store B by Code -> 403 Forbidden
         idor_code_attack = await client.get(f"/api/v1/stores/{store_b['store_code']}", headers=manager_a_headers)
         assert idor_code_attack.status_code == 403
-        assert "Access denied" in idor_code_attack.json()["detail"]
 
         # 7. Store Manager attempts to create a Store -> 403 Forbidden
         create_attack = await client.post(

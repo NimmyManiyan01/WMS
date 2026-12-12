@@ -5,6 +5,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 
 from app.main import app
+from tests.auth_support import verified_session_headers as database_session_headers
 from app.database.session import session_scope
 from app.modules.dispatch.infrastructure.persistence.models import DispatchModel, DispatchItemModel, DriverModel, VehicleModel
 from app.modules.procurement.infrastructure.persistence.models import (
@@ -35,26 +36,10 @@ async def test_e2e_prompt13_final_gate_exit_and_complete_audit():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # Auth headers
-        admin_headers = {
-            "Authorization": "Bearer mock-admin-token",
-            "X-User-Roles": "ADMIN,DISPATCH_MANAGER,WAREHOUSE_MANAGER",
-            "X-User-Name": "admin_user",
-        }
-        dispatch_headers = {
-            "Authorization": "Bearer mock-dispatch-token",
-            "X-User-Roles": "DISPATCH_MANAGER,DISPATCH_OPERATOR",
-            "X-User-Name": "dispatch_manager",
-        }
-        gate_headers = {
-            "Authorization": "Bearer mock-gate-token",
-            "X-User-Roles": "GATE_SECURITY",
-            "X-User-Name": "gate_security",
-        }
-        wh_headers = {
-            "Authorization": "Bearer mock-wh-token",
-            "X-User-Roles": "WAREHOUSE_MANAGER,STORE_MANAGER",
-            "X-User-Name": "warehouse_manager",
-        }
+        admin_headers = await database_session_headers("ADMIN")
+        dispatch_headers = await database_session_headers("DISPATCH")
+        gate_headers = await database_session_headers("GATE_SECURITY")
+        assembly_headers = await database_session_headers("ASSEMBLY_MANAGER")
 
         # =============================================================
         # 1. VERIFY PRE-GATE-EXIT STATE
@@ -123,7 +108,7 @@ async def test_e2e_prompt13_final_gate_exit_and_complete_audit():
         # =============================================================
         # 8. VERIFY ASSEMBLY FINAL STATE
         # =============================================================
-        res_ar = await client.get("/api/v1/assembly-requisitions", headers=wh_headers)
+        res_ar = await client.get("/api/v1/assembly-requisitions", headers=assembly_headers)
         assert res_ar.status_code == 200
         ar_list = res_ar.json()
         ar = next((a for a in ar_list if a.get("requisition_number") == "AR-2026-0002" or a.get("requisitionNumber") == "AR-2026-0002"), None)

@@ -293,6 +293,7 @@ function parseDamageNotificationMessage(msg?: string, notifObj?: any) {
 function parseGrnNotificationDetails(n: any) {
   if (!n) return null;
   const payloadData = extractGrnPayload(n);
+  if (!payloadData) return null;
   const msg = n.message || "";
   const title = n.title || "";
 
@@ -308,6 +309,7 @@ function parseGrnNotificationDetails(n: any) {
   return {
     title,
     grnNumber: payloadData.grnNumber,
+    asnNumber: payloadData.asnNumber,
     poNumber: payloadData.poNumber,
     supplierName: payloadData.supplierName,
     vehicleNumber: payloadData.vehicleNumber,

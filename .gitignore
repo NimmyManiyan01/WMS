@@ -9,7 +9,9 @@ media_uploads/
 .env.local
 .env.production
 !.env.example
+!.env.production.example
 *.env
+/deploy/secrets/
 
 # Python / Virtual Environments
 .venv/

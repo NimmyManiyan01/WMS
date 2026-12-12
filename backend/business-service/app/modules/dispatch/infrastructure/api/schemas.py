@@ -1,5 +1,5 @@
 from __future__ import annotations
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 
 class DispatchItemResponse(BaseModel):
@@ -18,8 +18,7 @@ class DispatchItemResponse(BaseModel):
     bin: str | None = None
     status: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class DispatchOrderResponse(BaseModel):
     id: str
@@ -41,17 +40,19 @@ class DispatchOrderResponse(BaseModel):
     priority: str = "Normal"
     notes: str | None = None
     current_location: str | None = None
-    distance_travelled_km: float = 0
-    remaining_distance_km: float = 0
-    eta_minutes: float = 0
+    distance_travelled_km: float | None = None
+    remaining_distance_km: float | None = None
+    eta_minutes: float | None = None
     route_path: str | None = None
     route_deviation: str | None = None
     driver_status: str | None = None
+    finished_goods_request_id: str | None = None
+    active_exception: dict | None = None
+    gate_exit: dict | None = None
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class DispatchListResponse(BaseModel):
     items: list[DispatchOrderResponse]
@@ -74,8 +75,7 @@ class DriverResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class VehicleResponse(BaseModel):
     id: str
@@ -103,5 +103,4 @@ class VehicleResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

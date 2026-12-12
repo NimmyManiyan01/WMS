@@ -1,3 +1,4 @@
+from tests.auth_support import secure_headers, database_session_headers
 import datetime
 from decimal import Decimal
 import uuid
@@ -148,7 +149,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
             # 4b. Seed GRN and Putaway Task for Foreign Key
             grn_id = uuid.uuid4()
             await session.execute(
-                text("INSERT INTO grn (id, grn_number, warehouse_id, status) VALUES (:id, :grn_num, 'WH-001', 'GRN_POSTED') ON CONFLICT DO NOTHING"),
+                text("INSERT INTO grn (id, grn_number, warehouse_id, status, created_at, updated_at) VALUES (:id, :grn_num, 'WH-001', 'GRN_POSTED', NOW(), NOW()) ON CONFLICT DO NOTHING"),
                 {"id": grn_id, "grn_num": "GRN-INIT-001"}
             )
             await session.flush()
@@ -207,10 +208,10 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
             zone_elec_id = z_elec.id
 
         # Authentication headers
-        assembly_headers = {"Authorization": "Bearer mock-jwt-assembly-token"}
-        warehouse_headers = {"Authorization": "Bearer mock-jwt-warehouse-token"}
-        store_keeper_mech_headers = {"Authorization": "Bearer mock-jwt-store-keeper-token"} # STR-002
-        store_manager_elec_headers = {"Authorization": "Bearer mock-jwt-store-manager-token"} # STR-001
+        assembly_headers = await database_session_headers("ASSEMBLY_MANAGER")
+        warehouse_headers = await database_session_headers("WAREHOUSE")
+        store_keeper_mech_headers = await database_session_headers("STORE_KEEPER", store_id=store_mech_id)
+        store_manager_elec_headers = await database_session_headers("STORE_MANAGER", store_id=store_elec_id)
 
         # -------------------------------------------------------------
         # 1. Assembly Creates Assembly Material Requisition
@@ -231,7 +232,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
                 }
             ],
         }
-        res_create = await client.post("/api/v1/assembly-requisitions", json=req_payload, headers=assembly_headers)
+        res_create = await client.post("/api/v1/assembly-requisitions", json=req_payload, headers=await secure_headers(assembly_headers))
         assert res_create.status_code == 201, res_create.text
         created_data = res_create.json()
         req_number = created_data.get("requisition_number") or created_data.get("requisitionNumber")
@@ -240,7 +241,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
         # -------------------------------------------------------------
         # 2. Assembly Views Own Requests
         # -------------------------------------------------------------
-        res_list = await client.get("/api/v1/assembly-requisitions", headers=assembly_headers)
+        res_list = await client.get("/api/v1/assembly-requisitions", headers=await secure_headers(assembly_headers))
         assert res_list.status_code == 200
         ar_list = res_list.json()
         matching_ar = next((m for m in ar_list if (m.get("requisition_number") or m.get("requisitionNumber")) == req_number), None)
@@ -257,7 +258,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
         res_fail_assign = await client.post(
             f"/api/v1/assembly-requisitions/{ar_id}/assign-store",
             json={"store_id": str(store_mech_id)},
-            headers=assembly_headers,
+            headers=await secure_headers(assembly_headers),
         )
         assert res_fail_assign.status_code == 403
 
@@ -265,7 +266,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
         res_assign = await client.post(
             f"/api/v1/assembly-requisitions/{ar_id}/assign-store",
             json={"store_id": str(store_mech_id)},
-            headers=warehouse_headers,
+            headers=await secure_headers(warehouse_headers),
         )
         assert res_assign.status_code == 200, res_assign.text
         assign_data = res_assign.json()
@@ -302,13 +303,13 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
         # 5. Store Keeper Scoped Task Listing
         # -------------------------------------------------------------
         # Mechanical Store Keeper sees the task
-        res_sk_tasks = await client.get("/api/storage/pickup-tasks", headers=store_keeper_mech_headers)
+        res_sk_tasks = await client.get("/api/storage/pickup-tasks", headers=await secure_headers(store_keeper_mech_headers))
         assert res_sk_tasks.status_code == 200
         mech_tasks = res_sk_tasks.json()
         assert any(t["id"] == task_id for t in mech_tasks)
 
         # Electrical Store Manager does NOT see Mechanical store task
-        res_elec_tasks = await client.get("/api/storage/pickup-tasks", headers=store_manager_elec_headers)
+        res_elec_tasks = await client.get("/api/storage/pickup-tasks", headers=await secure_headers(store_manager_elec_headers))
         assert res_elec_tasks.status_code == 200
         elec_tasks = res_elec_tasks.json()
         assert not any(t["id"] == task_id for t in elec_tasks)
@@ -316,16 +317,16 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
         # -------------------------------------------------------------
         # 6. IDOR Protection (Cross-Store Access Blocked)
         # -------------------------------------------------------------
-        res_idor_get = await client.get(f"/api/storage/pickup-tasks/{task_id}", headers=store_manager_elec_headers)
+        res_idor_get = await client.get(f"/api/storage/pickup-tasks/{task_id}", headers=await secure_headers(store_manager_elec_headers))
         assert res_idor_get.status_code == 403
 
-        res_idor_start = await client.post(f"/api/storage/pickup-tasks/{task_id}/start", headers=store_manager_elec_headers)
+        res_idor_start = await client.post(f"/api/storage/pickup-tasks/{task_id}/start", headers=await secure_headers(store_manager_elec_headers))
         assert res_idor_start.status_code == 403
 
         # -------------------------------------------------------------
         # 7. Start Pickup Task by Mechanical Store Keeper
         # -------------------------------------------------------------
-        res_start = await client.post(f"/api/storage/pickup-tasks/{task_id}/start", headers=store_keeper_mech_headers)
+        res_start = await client.post(f"/api/storage/pickup-tasks/{task_id}/start", headers=await secure_headers(store_keeper_mech_headers))
         assert res_start.status_code == 200
         started_task = res_start.json()
         assert started_task["status"] == "PICKING"
@@ -341,7 +342,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
                 "zone_scan": "Z-MECH-01",
                 "quantity": 10.0,
             },
-            headers=store_keeper_mech_headers,
+            headers=await secure_headers(store_keeper_mech_headers),
         )
         assert res_wrong_mat.status_code == 422
         assert "material" in res_wrong_mat.json()["detail"].lower()
@@ -354,7 +355,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
                 "zone_scan": "Z-ELEC-01", # Belongs to STR-001, not STR-002
                 "quantity": 10.0,
             },
-            headers=store_keeper_mech_headers,
+            headers=await secure_headers(store_keeper_mech_headers),
         )
         assert res_wrong_zone.status_code == 422
         assert "zone" in res_wrong_zone.json()["detail"].lower()
@@ -367,7 +368,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
                 "zone_scan": "Z-MECH-01",
                 "quantity": 9999.0,
             },
-            headers=store_keeper_mech_headers,
+            headers=await secure_headers(store_keeper_mech_headers),
         )
         assert res_over_qty.status_code == 422
 
@@ -381,7 +382,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
                 "zone_scan": "Z-MECH-01",
                 "quantity": 10.0,
             },
-            headers=store_keeper_mech_headers,
+            headers=await secure_headers(store_keeper_mech_headers),
         )
         assert res_complete.status_code == 200, res_complete.text
         complete_data = res_complete.json()
@@ -401,7 +402,7 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
                 "zone_scan": "Z-MECH-01",
                 "quantity": 10.0,
             },
-            headers=store_keeper_mech_headers,
+            headers=await secure_headers(store_keeper_mech_headers),
         )
         assert res_double_pick.status_code == 409
 
@@ -437,17 +438,21 @@ async def test_assembly_store_pickup_full_lifecycle_and_security():
                 select(AssemblyRequisitionModel).where(AssemblyRequisitionModel.id == uuid.UUID(ar_id))
             )
             ar_final = ar_check.scalar_one()
-            assert ar_final.status == "COMPLETED"
+            assert ar_final.status == "PICKED_UP"
 
 
 @pytest.mark.asyncio
 async def test_assembly_requisition_material_availability_and_store_assignment_gating():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        headers = {"Authorization": "Bearer local_dev_mock_token"}
+        headers = await database_session_headers("WAREHOUSE")
+        assembly_headers = await database_session_headers("ASSEMBLY_MANAGER", username="assembly-availability-test")
 
         # 1. Setup Material Master with limited stock (available = 15.0)
         async with session_scope() as session:
+            test_store = StoreModel(id=uuid.uuid4(), store_code="STR-AVAIL-TEST",
+                store_name="Availability Test Store", warehouse_id="WH-001", status="ACTIVE")
+            session.add(test_store)
             mat_res = await session.execute(
                 select(MaterialModel).where(MaterialModel.material_code == "MAT-AVAIL-TEST-01")
             )
@@ -507,7 +512,7 @@ async def test_assembly_requisition_material_availability_and_store_assignment_g
                     }
                 ],
             },
-            headers=headers,
+            headers=assembly_headers,
         )
         assert res_create.status_code == 201, res_create.text
         req_data = res_create.json()
@@ -525,13 +530,13 @@ async def test_assembly_requisition_material_availability_and_store_assignment_g
 
         # 3. Attempt to Assign Store during shortage -> Must be rejected with HTTP 400
         # Get a valid store id
-        stores_res = await client.get("/api/v1/stores", headers=headers)
+        stores_res = await client.get("/api/v1/stores", headers=await secure_headers(headers))
         store_id = stores_res.json()[0]["id"]
 
         res_assign_shortage = await client.post(
             f"/api/v1/assembly-requisitions/{req_id}/assign-store",
             json={"store_id": store_id},
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert res_assign_shortage.status_code == 400
         assert "Material shortage" in res_assign_shortage.text and "Store assignment unavailable" in res_assign_shortage.text
@@ -549,7 +554,7 @@ async def test_assembly_requisition_material_availability_and_store_assignment_g
         # 5. Fetch Requisition details -> Now allItemsAvailable = True & canAssignStore = True
         res_get = await client.get(
             f"/api/v1/assembly-requisitions/{req_id}",
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert res_get.status_code == 200
         get_data = res_get.json()
@@ -564,7 +569,7 @@ async def test_assembly_requisition_material_availability_and_store_assignment_g
         res_assign_ok = await client.post(
             f"/api/v1/assembly-requisitions/{req_id}/assign-store",
             json={"store_id": store_id},
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert res_assign_ok.status_code == 200, res_assign_ok.text
         assign_data = res_assign_ok.json()
@@ -574,7 +579,7 @@ async def test_assembly_requisition_material_availability_and_store_assignment_g
         # Verify Requisition status updated to ASSIGNED_TO_STORE
         res_get_assigned = await client.get(
             f"/api/v1/assembly-requisitions/{req_id}",
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert res_get_assigned.status_code == 200
         assert res_get_assigned.json()["status"] == "ASSIGNED_TO_STORE"
@@ -595,7 +600,8 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        headers = {"X-User-Roles": "WAREHOUSE,ADMIN", "X-User-Name": "warehouse_mgr"}
+        headers = await database_session_headers("WAREHOUSE", username="warehouse_mgr")
+        assembly_headers = await database_session_headers("ASSEMBLY_MANAGER", username="assembly-shortage-test")
 
         async with session_scope() as session:
             now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -682,7 +688,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
             # 4b. Seed GRN and Putaway Task for Foreign Key
             grn_id = uuid.uuid4()
             await session.execute(
-                text("INSERT INTO grn (id, grn_number, warehouse_id, status) VALUES (:id, :grn_num, 'WH-001', 'GRN_POSTED') ON CONFLICT DO NOTHING"),
+                text("INSERT INTO grn (id, grn_number, warehouse_id, status, created_at, updated_at) VALUES (:id, :grn_num, 'WH-001', 'GRN_POSTED', NOW(), NOW()) ON CONFLICT DO NOTHING"),
                 {"id": grn_id, "grn_num": "GRN-MOTOR-001"}
             )
             await session.flush()
@@ -757,7 +763,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
                     }
                 ],
             },
-            headers=headers,
+            headers=assembly_headers,
         )
         assert res_create.status_code == 201, res_create.text
         req_data = res_create.json()
@@ -775,7 +781,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
         # Step 3: Reserve Available Stock
         res_reserve = await client.post(
             f"/api/v1/assembly-requisitions/{req_id}/reserve-stock",
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert res_reserve.status_code == 200, res_reserve.text
         res_data = res_reserve.json()
@@ -789,7 +795,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
         # Verify duplicate reservation clicking does not duplicate / over-reserve
         res_reserve_again = await client.post(
             f"/api/v1/assembly-requisitions/{req_id}/reserve-stock",
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert res_reserve_again.status_code == 200
         assert float(res_reserve_again.json()["items"][0]["reservedQuantity"]) == 6.0
@@ -806,7 +812,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
         # Step 4: Create Material Request for remaining shortage (quantity strictly = 4)
         res_mr = await client.post(
             f"/api/v1/assembly-requisitions/{req_id}/create-material-request",
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert res_mr.status_code == 200, res_mr.text
         mr_data = res_mr.json()
@@ -818,7 +824,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
         # Step 5: Verify Store Login Visibility
         store_metrics_res = await client.get(
             f"/api/v1/stores/{store_res.id}/dashboard-metrics",
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert store_metrics_res.status_code == 200, store_metrics_res.text
         metrics_payload = store_metrics_res.json()
@@ -833,7 +839,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
         res_assign_fail = await client.post(
             f"/api/v1/assembly-requisitions/{req_id}/assign-store",
             json={"store_id": str(store_res.id)},
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert res_assign_fail.status_code == 400
         assert "shortage" in res_assign_fail.text.lower()
@@ -859,7 +865,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
             await session.commit()
 
         # Check requisition: canAssignStore becomes True
-        res_req_ready = await client.get(f"/api/v1/assembly-requisitions/{req_id}", headers=headers)
+        res_req_ready = await client.get(f"/api/v1/assembly-requisitions/{req_id}", headers=await secure_headers(headers))
         assert res_req_ready.status_code == 200
         assert res_req_ready.json()["canAssignStore"] is True
 
@@ -867,7 +873,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
         res_assign_ok = await client.post(
             f"/api/v1/assembly-requisitions/{req_id}/assign-store",
             json={"store_id": str(store_res.id)},
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert res_assign_ok.status_code == 200
         assert res_assign_ok.json()["status"] == "success"
@@ -954,7 +960,7 @@ async def test_assembly_requisition_automatic_store_assignment():
             # GRN and Putaway task for FK
             grn_id = uuid.uuid4()
             await session.execute(
-                text("INSERT INTO grn (id, grn_number, warehouse_id, status) VALUES (:id, :grn_num, 'WH-AUTO-01', 'GRN_POSTED') ON CONFLICT DO NOTHING"),
+                text("INSERT INTO grn (id, grn_number, warehouse_id, status, created_at, updated_at) VALUES (:id, :grn_num, 'WH-AUTO-01', 'GRN_POSTED', NOW(), NOW()) ON CONFLICT DO NOTHING"),
                 {"id": grn_id, "grn_num": f"GRN-AUTO-{uuid.uuid4().hex[:6]}"}
             )
             await session.flush()
@@ -993,11 +999,7 @@ async def test_assembly_requisition_automatic_store_assignment():
             session.add_all([stk, bal_a])
             await session.commit()
 
-        headers = {
-            "x-user-id": str(uuid.uuid4()),
-            "x-user-roles": "WAREHOUSE,WAREHOUSE_MANAGER",
-            "x-user-username": "warehouse_auto_test",
-        }
+        headers = await database_session_headers("WAREHOUSE", username="warehouse_auto_test")
 
         # 4. Create Assembly Requisition for 10 units
         create_res = await client.post(
@@ -1018,7 +1020,7 @@ async def test_assembly_requisition_automatic_store_assignment():
                     }
                 ],
             },
-            headers=headers,
+            headers=await database_session_headers("ASSEMBLY_MANAGER", username="assembly-auto-test"),
         )
         assert create_res.status_code == 201, create_res.text
         req_data = create_res.json()
@@ -1034,7 +1036,7 @@ async def test_assembly_requisition_automatic_store_assignment():
         assign_res = await client.post(
             f"/api/v1/assembly-requisitions/{req_id}/assign-store",
             json={},  # Empty payload -> system automatically determines Store
-            headers=headers,
+            headers=await secure_headers(headers),
         )
         assert assign_res.status_code == 200, assign_res.text
         assign_data = assign_res.json()

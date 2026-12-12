@@ -54,6 +54,7 @@ import {
   Trash2,
 } from "lucide-react";
 import QRCode from "qrcode";
+import storeDashboardBanner from "@/assets/store-dashboard-banner.png";
 import jsQR from "jsqr";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
 import { StatCard } from "@/components/wms/primitives";
@@ -105,6 +106,10 @@ type MyStoreSearch = {
     | "inventory"
     | "docks";
 };
+type Tab = NonNullable<MyStoreSearch["tab"]>;
+type StoreTab = Exclude<Tab, "dashboard">;
+const normalizeStoreTab = (tab: MyStoreSearch["tab"]): StoreTab =>
+  tab === "dashboard" || tab === "putaway" ? "overview" : tab ?? "overview";
 
 export const Route = createFileRoute("/my-store")({
   beforeLoad: () => requireRole(["STORE_MANAGER", "STORE_KEEPER", "ADMIN", "SUPERUSER"]),
@@ -341,6 +346,7 @@ interface InventoryBalance {
   warehouse_id: string;
   category?: string | null;
   location_code?: string | null;
+  bin_code?: string | null;
   store_id?: string | null;
   store_code?: string | null;
   store_name?: string | null;
@@ -488,21 +494,11 @@ function QrImageActions({
 
 function MyStorePage() {
   const searchParams = Route.useSearch();
-  const [activeTab, setActiveTab] = useState<
-    "overview" | "putaway" | "pickup" | "takeaway" | "history" | "zones" | "inventory" | "docks"
-  >(
-    searchParams.tab === "dashboard" || searchParams.tab === "putaway"
-      ? "overview"
-      : searchParams.tab || "overview",
-  );
+  const [activeTab, setActiveTab] = useState<StoreTab>(() => normalizeStoreTab(searchParams.tab));
 
   useEffect(() => {
     if (searchParams.tab) {
-      setActiveTab(
-        searchParams.tab === "dashboard" || searchParams.tab === "putaway"
-          ? "overview"
-          : searchParams.tab,
-      );
+      setActiveTab(normalizeStoreTab(searchParams.tab));
     }
   }, [searchParams.tab]);
   const [store, setStore] = useState<Store | null>(null);
@@ -1480,9 +1476,49 @@ function MyStorePage() {
 
   return (
     <AppShell
-      title="Store Management & Putaway Portal"
-      subtitle={`Authenticated as ${mounted ? user?.username || "Store Keeper" : "Store Keeper"} · Scoped to ${store?.store_name || "Store"}`}
-      bannerDetails={store ? (
+      title=""
+      mainClassName="bg-[#F5F8FF]"
+    >
+      <section aria-labelledby="store-dashboard-title" className="relative isolate mb-6 overflow-hidden rounded-2xl border border-[#102D57] bg-gradient-to-r from-[#071D3B] via-[#0B2A59] to-[#0866FF] shadow-lg shadow-[#071D3B]/20">
+        <div className="pointer-events-none absolute -left-20 -top-24 h-56 w-80 rounded-full bg-[#00D4FF]/20 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-20 right-1/3 h-48 w-72 rounded-full bg-[#0866FF]/30 blur-2xl" />
+        <div className="relative z-10 grid gap-4 px-6 py-6 sm:px-8 xl:grid-cols-[minmax(0,1fr)_300px] xl:items-center">
+          <div className="text-white">
+            <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#00D4FF]">
+              <span aria-hidden="true" className="h-5 w-1 shrink-0 rounded-full bg-[#00D4FF] shadow-[0_0_10px_3px_rgba(0,212,255,0.9)] motion-safe:animate-pulse" />
+              Store Manager Workspace
+            </div>
+            <div className="flex items-center gap-4">
+              <span className="hidden size-14 shrink-0 place-items-center rounded-2xl border border-white/20 bg-white/10 shadow-md backdrop-blur-md sm:grid">
+                <Building2 className="size-7 text-[#00D4FF]" />
+              </span>
+              <div>
+                <h1 id="store-dashboard-title" className="text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-4xl lg:text-[38px]">Store Management</h1>
+                <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-[#DCE6F3]/90 sm:text-base">
+                  Manage store inventory, rack locations, putaways, material issues, and stock balances in one centralized workspace.
+                </p>
+                <p className="mt-2 text-sm text-blue-100/80">Authenticated as {mounted ? user?.username || "Store Keeper" : "Store Keeper"} · Scoped to {store?.store_name || "Store"}</p>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm font-semibold text-white/95">
+              <span className="flex items-center gap-2"><PackageCheck className="size-4 text-[#00D4FF]" /> Smarter Putaway</span>
+              <span className="flex items-center gap-2"><Boxes className="size-4 text-[#00D4FF]" /> Better Inventory Control</span>
+              <span className="flex items-center gap-2"><Activity className="size-4 text-[#00D4FF]" /> Real-Time Visibility</span>
+            </div>
+          </div>
+          <img
+            src={storeDashboardBanner}
+            alt="Store manager workspace with inventory dashboard, barcode scanner, and stock control checklist"
+            className="pointer-events-none mx-auto w-full max-w-[280px] object-contain xl:justify-self-end"
+            style={{
+              maskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+              WebkitMaskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+              maskComposite: "intersect",
+              WebkitMaskComposite: "source-in",
+            }}
+          />
+          <div className="xl:col-span-2">
+          {store ? (
         <div className="flex flex-col gap-4 border-t border-white/15 pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white">
@@ -1512,19 +1548,21 @@ function MyStorePage() {
             </div>
           </div>
         </div>
-      ) : null}
-      actions={
+          ) : null}
+          </div>
+          <div className="flex justify-end xl:col-span-2">
         <Button
           variant="outline"
           size="sm"
           onClick={fetchStoreData}
           disabled={loading}
-          className="rounded-xl border-border/40"
+          className="rounded-xl border-white/30 bg-white/10 text-sm text-white hover:bg-white/20 hover:text-white"
         >
           <RefreshCw className={cn("size-3.5 mr-1.5", loading && "animate-spin")} /> Refresh
         </Button>
-      }
-    >
+          </div>
+        </div>
+      </section>
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20 text-muted-foreground gap-3">
           <Loader2 className="size-8 animate-spin text-primary" />
@@ -1785,7 +1823,7 @@ function MyStorePage() {
                     <button
                       key={metric.label}
                       type="button"
-                      onClick={() => setActiveTab(metric.tab as Tab)}
+                      onClick={() => setActiveTab(normalizeStoreTab(metric.tab as Tab))}
                       className="min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       <StatCard

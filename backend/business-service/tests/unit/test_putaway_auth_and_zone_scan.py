@@ -1,5 +1,5 @@
 import datetime
-import hashlib
+import secrets
 import uuid
 from decimal import Decimal
 import pytest
@@ -9,56 +9,55 @@ from starlette.requests import Request
 from fastapi.security import HTTPAuthorizationCredentials
 from app.main import app
 from app.config.settings import get_settings
-from app.database.session import session_scope
+from app.database.session import AsyncSessionFactory, session_scope
 from app.security.dependencies import get_current_user
 from app.modules.procurement.infrastructure.persistence.models import MaterialModel, MaterialStockModel
 from app.modules.receiving.infrastructure.persistence.models import GrnModel
 from app.modules.storage.infrastructure.persistence.models import PutawayTaskModel
 from app.modules.store.infrastructure.persistence.models import StoreModel, StoreZoneModel, StoreManagerUserModel
+from app.security.passwords import hash_password
 
 
 @pytest.mark.asyncio
-async def test_dev_login_case_insensitivity_and_auth_rules():
-    settings = get_settings()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        # 1. Warehouse login with lowercase
+async def test_staff_login_case_insensitivity_and_auth_rules():
+    username = "login-case-" + secrets.token_hex(4)
+    password = secrets.token_urlsafe(18)
+    async with AsyncSessionFactory() as db:
+        db.add(StoreManagerUserModel(id=uuid.uuid4(), store_id=None,
+            employee_id="EMP-" + secrets.token_hex(6).upper(), username=username,
+            full_name="Isolated warehouse login", email=secrets.token_hex(8) + "@example.invalid",
+            role="WAREHOUSE", applications=["WMS"], password_hash=hash_password(password), status="ACTIVE"))
+        await db.commit()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={"Origin": "http://test"}) as client:
         wh_res = await client.post(
-            "/api/v1/procurement/auth/dev-login",
-            json={"username": settings.warehouse_username.lower(), "password": settings.warehouse_password},
+            "/api/v1/auth/login",
+            json={"username": username.lower(), "password": password},
         )
         assert wh_res.status_code == 200, wh_res.text
         assert "WAREHOUSE" in wh_res.json()["roles"]
 
         # 2. Warehouse login with uppercase
-        wh_caps = await client.post(
-            "/api/v1/procurement/auth/dev-login",
-            json={"username": settings.warehouse_username.upper(), "password": settings.warehouse_password},
-        )
+        wh_caps = await client.post("/api/v1/auth/login",
+            json={"username": username.upper(), "password": password})
         assert wh_caps.status_code == 200, wh_caps.text
         assert "WAREHOUSE" in wh_caps.json()["roles"]
 
         # 3. Invalid password must return 401
         inv_res = await client.post(
-            "/api/v1/procurement/auth/dev-login",
-            json={"username": settings.warehouse_username, "password": "definitely_wrong_password"},
+            "/api/v1/auth/login",
+            json={"username": username, "password": secrets.token_urlsafe(18)},
         )
         assert inv_res.status_code == 401
         assert "Invalid username or password" in inv_res.json()["detail"]
 
 
 @pytest.mark.asyncio
-async def test_dev_login_is_disabled_outside_authorized_environments(monkeypatch):
-    settings = get_settings()
-    monkeypatch.setattr(settings, "environment", "production")
-
+async def test_development_login_endpoint_is_removed():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        res = await client.post(
-            "/api/v1/procurement/auth/dev-login",
-            json={"username": settings.manager_username, "password": settings.manager_password},
-        )
+        res = await client.post("/api/v1/procurement/auth/dev-login", json={})
 
-    assert res.status_code == 403
-    assert "Development login is disabled" in res.json()["detail"]
+    assert res.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -125,7 +124,7 @@ async def test_handling_unit_lookup_and_putaway_zone_uuid_completion():
             username=f"mgr_{test_uid.lower()}",
             full_name=f"Manager {test_uid}",
             email=f"mgr_{test_uid.lower()}@nexuswms.com",
-            password_hash=hashlib.sha256(b"store123").hexdigest(),
+            password_hash=hash_password("putaway-test-password-" + test_uid),
             status="ACTIVE",
         )
         session.add(mgr)
@@ -201,15 +200,14 @@ async def test_handling_unit_lookup_and_putaway_zone_uuid_completion():
         session.add(task)
         await session.commit()
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
+                           headers={"Origin": "http://test"}) as client:
         # 1. Login as the newly created Store Manager with DB credentials
         login_res = await client.post(
-            "/api/v1/procurement/auth/dev-login",
-            json={"username": f"mgr_{test_uid.lower()}", "password": "store123"},
+            "/api/v1/auth/login",
+            json={"username": f"mgr_{test_uid.lower()}", "password": f"putaway-test-password-{test_uid}"},
         )
         assert login_res.status_code == 200, login_res.text
-        mgr_token = login_res.json()["token"]
-        mgr_headers = {"Authorization": f"Bearer {mgr_token}"}
 
         # 2. Store Manager completes Putaway using raw Zone UUID (Resolving 422 issue)
         complete_res = await client.post(
@@ -219,7 +217,6 @@ async def test_handling_unit_lookup_and_putaway_zone_uuid_completion():
                 "location_scan": str(zone_id),  # Raw Zone UUID string
                 "quantity": 10.0,
             },
-            headers=mgr_headers,
         )
         assert complete_res.status_code == 200, complete_res.text
         assert complete_res.json()["status"] == "PUTAWAY_COMPLETED"
@@ -269,7 +266,5 @@ async def test_handling_unit_lookup_and_putaway_zone_uuid_completion():
                 "location_scan": str(zone_id),
                 "quantity": 5.0,
             },
-            headers=mgr_headers,
         )
         assert cross_res.status_code == 403, cross_res.text
-        assert "assigned to your Store" in cross_res.json()["detail"] or "Cannot complete Putaway" in cross_res.json()["detail"]

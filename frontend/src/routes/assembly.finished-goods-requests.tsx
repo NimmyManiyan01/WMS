@@ -334,6 +334,7 @@ function AssemblyFinishedGoodsRequests() {
     }
     for (let i = 0; i < bomRows.length; i++) {
       const r = bomRows[i];
+      if (!r) continue;
       if (!r.material_id && r.material_code === "CUSTOM") {
         if (!r.material_name.trim() || !r.uom.trim()) {
           toast.error(`Enter a custom material name and UOM for row ${i + 1}`);
@@ -500,6 +501,7 @@ function AssemblyFinishedGoodsRequests() {
     }
     for (let i = 0; i < mrModal.items.length; i++) {
       const it = mrModal.items[i];
+      if (!it) continue;
       if (!it.material_code?.trim() || !it.material_name?.trim()) {
         toast.error(`Please select or specify material for row ${i + 1}`);
         return;

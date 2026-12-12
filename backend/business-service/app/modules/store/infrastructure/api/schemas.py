@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class StoreCreate(BaseModel):
@@ -93,8 +93,7 @@ class BinResponse(BaseModel):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class BinQRResponse(BaseModel):
@@ -131,8 +130,7 @@ class ZoneResponse(BaseModel):
     updated_at: Optional[datetime] = None
     bins_count: Optional[int] = 0
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ZoneWithBinsResponse(BaseModel):
@@ -146,8 +144,7 @@ class ZoneWithBinsResponse(BaseModel):
     updated_at: Optional[datetime] = None
     bins: List[BinResponse] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StoreResponse(BaseModel):
@@ -165,8 +162,7 @@ class StoreResponse(BaseModel):
     zones_count: Optional[int] = 0
     bins_count: Optional[int] = 0
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StoreWithZonesResponse(BaseModel):
@@ -184,8 +180,7 @@ class StoreWithZonesResponse(BaseModel):
     zones: List[ZoneWithBinsResponse] = []
 
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StoreManagerOption(BaseModel):
@@ -200,7 +195,7 @@ class StoreManagerCreate(BaseModel):
     employee_id: str = Field(..., min_length=2, max_length=64)
     username: str = Field(..., min_length=2, max_length=64)
     email: str = Field(..., min_length=3, max_length=128)
-    password: str = Field(..., min_length=4, max_length=128)
+    password: str = Field(..., min_length=12, max_length=128)
     store_id: str = Field(..., description="UUID or Store Code of assigned store")
     status: str = Field(default="ACTIVE", max_length=32)
     role: str = Field(default="Store Manager", max_length=64)
@@ -210,7 +205,7 @@ class StoreManagerCreate(BaseModel):
 class StoreManagerUpdate(BaseModel):
     full_name: Optional[str] = Field(None, min_length=2, max_length=128)
     email: Optional[str] = Field(None, min_length=3, max_length=128)
-    password: Optional[str] = Field(None, min_length=4, max_length=128)
+    password: Optional[str] = Field(None, min_length=12, max_length=128)
     store_id: Optional[str] = Field(None, description="UUID or Store Code of assigned store")
     status: Optional[str] = Field(None, max_length=32)
     role: Optional[str] = Field(None, max_length=64)
@@ -238,8 +233,7 @@ class StoreManagerUserResponse(BaseModel):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 StoreManagerResponse = StoreManagerUserResponse

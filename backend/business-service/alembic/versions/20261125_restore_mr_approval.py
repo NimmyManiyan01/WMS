@@ -10,6 +10,10 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Older installs relied on startup schema repair to create this column.
+    # Fresh migration-only installs must also work without touching row values.
+    if "approval_history" not in {column["name"] for column in sa.inspect(op.get_bind()).get_columns("material_request")}:
+        op.add_column("material_request", sa.Column("approval_history", sa.JSON(), nullable=True))
     requests = sa.table(
         "material_request",
         sa.column("request_number", sa.String()),

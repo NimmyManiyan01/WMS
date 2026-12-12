@@ -18,7 +18,7 @@ function landscapeHeight(x: number, z: number) {
   const rearClearance = smooth((-z - 300) / 45);
   const approachClearance = smooth((Math.abs(x) - 9) / 20);
   const clearance = Math.max(sideClearance, rearClearance) * approachClearance;
-  const hills = [
+  const hills: Array<[number, number, number, number, number]> = [
     [-125, -65, 30, 68, 100],
     [-145, -230, 43, 85, 110],
     [125, -100, 36, 70, 120],
@@ -127,7 +127,7 @@ function WindGrass() {
       transform.scale.set(0.7 + random() * 0.7, height, 0.7 + random() * 0.7);
       transform.updateMatrix();
       matrices.set(transform.matrix.elements, i * 16);
-      color.set(grassColors[Math.floor(random() * grassColors.length)]);
+      color.set(grassColors[Math.floor(random() * grassColors.length)] ?? "#718451");
       color.toArray(colors, i * 3);
     }
 
@@ -161,7 +161,8 @@ function WindGrass() {
   }, [colors, matrices]);
 
   useFrame(({ clock }) => {
-    if (materialRef.current) materialRef.current.uniforms.uTime.value = clock.elapsedTime;
+    const timeUniform = materialRef.current?.uniforms.uTime;
+    if (timeUniform) timeUniform.value = clock.elapsedTime;
   });
 
   useEffect(() => () => geometry.dispose(), [geometry]);
@@ -204,7 +205,7 @@ export function NatureEnvironment() {
     const geometry = new THREE.PlaneGeometry(600, 700, 160, 180);
     geometry.rotateX(-Math.PI / 2);
     geometry.translate(0, 0, -170);
-    const vertices = geometry.attributes.position;
+    const vertices = geometry.getAttribute("position");
     const colors = new Float32Array(vertices.count * 3);
     const grass = new THREE.Color("#718451");
     const meadow = new THREE.Color("#9a9b66");
@@ -268,7 +269,7 @@ export function NatureEnvironment() {
             position: [x, y + height * (0.43 + tier * 0.21), z],
             scale: [radius, height * 0.56, radius],
             rotation: [0, angle + tier, 0],
-            color: foliage[(i + tier) % 3],
+            color: foliage[(i + tier) % 3] ?? "#52734d",
           });
         }
       } else {
@@ -300,7 +301,7 @@ export function NatureEnvironment() {
               (1.4 + random() * 0.5) * scale,
             ],
             rotation: [random() * 0.3, theta, random() * 0.25],
-            color: foliage[(i + cluster) % foliage.length],
+            color: foliage[(i + cluster) % foliage.length] ?? "#52734d",
           });
         }
       }

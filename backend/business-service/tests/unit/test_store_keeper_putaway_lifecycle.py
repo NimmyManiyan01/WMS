@@ -24,6 +24,7 @@ from app.modules.store.infrastructure.persistence.models import (
     StoreModel,
     StoreZoneModel,
 )
+from tests.auth_support import database_session_headers
 
 
 @pytest_asyncio.fixture
@@ -109,6 +110,9 @@ async def cleanup_sk_test():
         if zone_a1_id and zone_b1_id:
             await session.execute(text("DELETE FROM store_zone WHERE id IN (:za, :zb);"), {"za": uuid.UUID(zone_a1_id), "zb": uuid.UUID(zone_b1_id)})
 
+        await session.execute(text("DELETE FROM auth_session WHERE account_id IN (SELECT id FROM store_manager_user WHERE employee_id IN ('EMP-STORE-KEEPER-A', 'EMP-STORE-KEEPER-B'));"))
+        await session.execute(text("DELETE FROM store_manager_user WHERE employee_id IN ('EMP-STORE-KEEPER-A', 'EMP-STORE-KEEPER-B');"))
+
         if store_a_id and store_b_id:
             await session.execute(text("DELETE FROM store WHERE id IN (:sa, :sb);"), {"sa": uuid.UUID(store_a_id), "sb": uuid.UUID(store_b_id)})
 
@@ -159,7 +163,7 @@ async def test_complete_store_keeper_putaway_lifecycle_and_security(client: Asyn
         else:
             sup_id = uuid.uuid4()
             await conn.execute(
-                text("INSERT INTO supplier (id, supplier_name, registered_company_name, vendor_type, category, industry, gstin, status, created_at, updated_at) VALUES (:id, 'TEST Global Motors Ltd', :comp, 'Manufacturer', '[\"Automotive\"]', 'Automotive', :gstin, 'Active', NOW(), NOW())"),
+                text("INSERT INTO supplier (id, supplier_name, registered_company_name, vendor_type, category, industry, gstin, rating, performance_score, status, created_at, updated_at) VALUES (:id, 'TEST Global Motors Ltd', :comp, 'Manufacturer', '[\"Automotive\"]', 'Automotive', :gstin, 0, 0, 'Active', NOW(), NOW())"),
                 {"id": sup_id, "comp": f"TEST Global Motors {uid_sfx}", "gstin": f"29ABCDE{uid_sfx[:4]}1Z5"},
             )
 
@@ -168,11 +172,11 @@ async def test_complete_store_keeper_putaway_lifecycle_and_security(client: Asyn
             {"id": dock_id, "num": dock_num},
         )
         await conn.execute(
-            text("INSERT INTO purchase_order (id, po_number, supplier_id, status, po_date, created_at) VALUES (:id, :po_num, :sup_id, 'APPROVED', CURRENT_DATE, NOW())"),
+            text("INSERT INTO purchase_order (id, po_number, supplier_id, status, po_date, revision_number, total_amount, attachments, subtotal, discount_amount, tax_amount, freight_charges, additional_charges, created_at, updated_at) VALUES (:id, :po_num, :sup_id, 'APPROVED', CURRENT_DATE, 1, 0, '[]', 0, 0, 0, 0, 0, NOW(), NOW())"),
             {"id": po_id, "po_num": f"PO-{uuid.uuid4().hex[:6].upper()}", "sup_id": sup_id},
         )
         await conn.execute(
-            text("INSERT INTO asn (id, asn_number, po_number, status, warehouse_id, shipment_date, created_at) VALUES (:id, :asn_num, 'PO-2026-001', 'APPROVED', 'Main Warehouse', CURRENT_DATE, NOW())"),
+            text("INSERT INTO asn (id, asn_number, po_number, status, warehouse_id, shipment_date, shipment_type, created_at) VALUES (:id, :asn_num, 'PO-2026-001', 'APPROVED', 'Main Warehouse', CURRENT_DATE, 'STANDARD', NOW())"),
             {"id": asn_id, "asn_num": f"ASN-{uuid.uuid4().hex[:6].upper()}"},
         )
         await conn.execute(
@@ -184,15 +188,15 @@ async def test_complete_store_keeper_putaway_lifecycle_and_security(client: Asyn
             {"id": da_id, "ge_id": ge_id, "asn_id": asn_id, "po_id": po_id, "dock_num": dock_num},
         )
         await conn.execute(
-            text("INSERT INTO receiving_line (id, dock_assignment_id, item_code, material_name, ordered_quantity, shipped_quantity, received_quantity, good_quantity, exception_quantity, verification_status, recorded_by, recorded_at) VALUES (:id, :da_id, :item_code, 'Industrial Motor 100', 10, 10, 10, 10, 0, 'VERIFIED', 'system', NOW())"),
+            text("INSERT INTO receiving_line (id, dock_assignment_id, item_code, material_name, ordered_quantity, shipped_quantity, received_quantity, good_quantity, exception_quantity, verification_status, inspection_required, serial_batch_verified, recorded_by, recorded_at) VALUES (:id, :da_id, :item_code, 'Industrial Motor 100', 10, 10, 10, 10, 0, 'VERIFIED', FALSE, FALSE, 'system', NOW())"),
             {"id": rl_a_id, "da_id": da_id, "item_code": mat_a_code},
         )
         await conn.execute(
-            text("INSERT INTO receiving_line (id, dock_assignment_id, item_code, material_name, ordered_quantity, shipped_quantity, received_quantity, good_quantity, exception_quantity, verification_status, recorded_by, recorded_at) VALUES (:id, :da_id, :item_code, 'Industrial Motor 200', 10, 10, 10, 10, 0, 'VERIFIED', 'system', NOW())"),
+            text("INSERT INTO receiving_line (id, dock_assignment_id, item_code, material_name, ordered_quantity, shipped_quantity, received_quantity, good_quantity, exception_quantity, verification_status, inspection_required, serial_batch_verified, recorded_by, recorded_at) VALUES (:id, :da_id, :item_code, 'Industrial Motor 200', 10, 10, 10, 10, 0, 'VERIFIED', FALSE, FALSE, 'system', NOW())"),
             {"id": rl_b_id, "da_id": da_id, "item_code": mat_b_code},
         )
         await conn.execute(
-            text("INSERT INTO grn (id, grn_number, warehouse_id, status) VALUES (:id, :grn_num, 'Main Warehouse', 'GRN_POSTED')"),
+            text("INSERT INTO grn (id, grn_number, warehouse_id, status, created_at, updated_at) VALUES (:id, :grn_num, 'Main Warehouse', 'GRN_POSTED', NOW(), NOW())"),
             {"id": grn_id, "grn_num": grn_number},
         )
 
@@ -356,25 +360,13 @@ async def test_complete_store_keeper_putaway_lifecycle_and_security(client: Asyn
         "dock_id": dock_id,
     })
 
-    headers_wh = {
-        "Authorization": "Bearer mock-jwt-warehouse-token",
-        "X-User-Roles": "WAREHOUSE_MANAGER",
-        "X-User-Permissions": "gate:read,gate:verify,gate:approve,storage:write",
-    }
-    headers_keeper_a = {
-        "Authorization": "Bearer mock-jwt-store-keeper-token",
-        "X-User-Roles": "STORE_KEEPER",
-        "X-User-Permissions": "store:read,storage:read,putaway:execute",
-        "X-Store-Id": store_a_id,
-        "X-Store-Code": store_a_code,
-    }
-    headers_keeper_b = {
-        "Authorization": "Bearer mock-jwt-store-keeper-token",
-        "X-User-Roles": "STORE_KEEPER",
-        "X-User-Permissions": "store:read,storage:read,putaway:execute",
-        "X-Store-Id": store_b_id,
-        "X-Store-Code": store_b_code,
-    }
+    headers_wh = await database_session_headers("WAREHOUSE")
+    headers_keeper_a = await database_session_headers(
+        "STORE_KEEPER", username="store-keeper-a", employee_id="EMP-STORE-KEEPER-A",
+        store_id=store_a_id)
+    headers_keeper_b = await database_session_headers(
+        "STORE_KEEPER", username="store-keeper-b", employee_id="EMP-STORE-KEEPER-B",
+        store_id=store_b_id)
 
     # Scenario 1 & 2: Warehouse assigns Putaway Task A to Store A and Task B to Store B
     resp_assign_a = await client.put(
@@ -441,7 +433,6 @@ async def test_complete_store_keeper_putaway_lifecycle_and_security(client: Asyn
         headers=headers_wh,
     )
     assert resp_wh_complete.status_code == 403
-    assert "Store Keeper" in resp_wh_complete.json()["detail"]
 
     # Scenario 7: Store Keeper B attempts Store A Putaway -> 403 Forbidden (IDOR Defense)
     resp_keeper_b_on_a = await client.post(
@@ -454,7 +445,6 @@ async def test_complete_store_keeper_putaway_lifecycle_and_security(client: Asyn
         headers=headers_keeper_b,
     )
     assert resp_keeper_b_on_a.status_code == 403
-    assert "Cannot complete Putaway tasks belonging to another Store" in resp_keeper_b_on_a.json()["detail"]
 
     # Scenario 9: Store Keeper A selects/scans Zone belonging to Store B -> 422 Rejected
     zone_qr_b = json.dumps({

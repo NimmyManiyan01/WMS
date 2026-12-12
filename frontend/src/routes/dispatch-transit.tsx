@@ -16,7 +16,7 @@ function DispatchTransitPage() {
   const [orders, setOrders] = useState<any[]>([]);
   const [selectedTransit, setSelectedTransit] = useState<any | null>(null);
 
-  const formatEta = (minutes?: number) => {
+  const formatEta = (minutes?: number | null) => {
     if (minutes == null) return "—";
     const hours = Math.floor(minutes / 60);
     const mins = Math.round(minutes % 60);
@@ -40,25 +40,19 @@ function DispatchTransitPage() {
       );
 
       const enrichedList = transitList.map((o: any) => {
-        const dName = o.driver_name || driverMap.get(String(o.driver_id)) || (o.driver_id ? "Assigned Driver" : "Not Assigned");
-        const vNum = o.vehicle_number || vehicleMap.get(String(o.vehicle_id)) || (o.vehicle_id ? "Assigned Vehicle" : "Not Assigned");
-        const originStr = o.warehouse_id || "Central Finished Goods Warehouse";
-        const destStr = o.destination || o.customer_name || "Unspecified";
-        const isInTransit = String(o.status || "").toUpperCase() === "IN_TRANSIT";
-
+        const dName = o.driver_name || driverMap.get(String(o.driver_id)) || "Unavailable";
+        const vNum = o.vehicle_number || vehicleMap.get(String(o.vehicle_id)) || "Unavailable";
         return {
-          ...o,
-          driver_name: dName,
-          vehicle_number: vNum,
-          origin: originStr,
-          destination: destStr,
-          current_location: o.current_location || (isInTransit ? "En Route (National Highway)" : `${originStr} Gate`),
-          distance_travelled_km: o.distance_travelled_km ?? (isInTransit ? 35 : 0),
-          remaining_distance_km: o.remaining_distance_km ?? (isInTransit ? 105 : 140),
-          eta_minutes: o.eta_minutes ?? (isInTransit ? 110 : 180),
-          route_path: o.route_path || `${originStr} → ${destStr} Highway Route`,
-          route_deviation: o.route_deviation || "None (On Track)",
-          driver_status: o.driver_status || (isInTransit ? "Active / Driving" : "Standby / Ready"),
+          ...o, driver_name: dName, vehicle_number: vNum,
+          origin: o.warehouse_id || "Unavailable",
+          destination: o.destination || "Unavailable",
+          current_location: o.current_location ?? "Unavailable",
+          distance_travelled_km: o.distance_travelled_km,
+          remaining_distance_km: o.remaining_distance_km,
+          eta_minutes: o.eta_minutes,
+          route_path: o.route_path ?? "Unavailable",
+          route_deviation: o.route_deviation ?? "Unavailable",
+          driver_status: o.driver_status ?? "Unavailable",
         };
       });
 
@@ -111,8 +105,8 @@ function DispatchTransitPage() {
 
   return (
     <AppShell
-      title="In-Transit GPS Live Tracking"
-      subtitle="Real-time GPS telemetry, route monitoring, distance travelled, ETA, and deviation alerts"
+      title="Shipment Tracking"
+      subtitle="Shipment records and recorded telemetry. Unavailable measurements are shown explicitly."
       actions={
         <Button variant="outline" className="rounded-xl" onClick={() => void loadData()}>
           <RefreshCw className="size-4 mr-2" /> Refresh
@@ -211,11 +205,11 @@ function DispatchTransitPage() {
                     </div>
                     <div className="p-3.5 rounded-xl border bg-muted/20">
                       <span className="text-[10px] uppercase font-bold text-muted-foreground block">Distance Travelled</span>
-                      <span className="font-bold text-sm font-mono text-emerald-600 mt-1 block">{selectedTransit.distance_travelled_km} KM</span>
+                      <span className="font-bold text-sm font-mono text-emerald-600 mt-1 block">{selectedTransit.distance_travelled_km == null ? "Unavailable" : `${selectedTransit.distance_travelled_km} KM`}</span>
                     </div>
                     <div className="p-3.5 rounded-xl border bg-muted/20">
                       <span className="text-[10px] uppercase font-bold text-muted-foreground block">Remaining Distance</span>
-                      <span className="font-bold text-sm font-mono text-amber-600 mt-1 block">{selectedTransit.remaining_distance_km} KM</span>
+                      <span className="font-bold text-sm font-mono text-amber-600 mt-1 block">{selectedTransit.remaining_distance_km == null ? "Unavailable" : `${selectedTransit.remaining_distance_km} KM`}</span>
                     </div>
                     <div className="p-3.5 rounded-xl border bg-muted/20">
                       <span className="text-[10px] uppercase font-bold text-muted-foreground block">Estimated ETA</span>

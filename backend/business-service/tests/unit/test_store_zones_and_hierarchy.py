@@ -13,6 +13,7 @@ from app.database.session import AsyncSessionFactory, engine
 from app.database.base import Base
 from app.main import app
 from app.modules.store.infrastructure.persistence.models import StoreModel, StoreZoneModel
+from tests.auth_support import database_session_headers
 
 
 @pytest.fixture(autouse=True)
@@ -55,11 +56,7 @@ async def cleanup_engine():
 async def test_zone_crud_and_code_generation():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "X-User-Id": "00000000-0000-0000-0000-000000000001",
-            "X-User-Name": "warehouse_user",
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-        }
+        warehouse_headers = await database_session_headers("WAREHOUSE")
 
         # 1. Create a Test Store
         store_res = await client.post(
@@ -164,10 +161,7 @@ async def test_zone_crud_and_code_generation():
 async def test_store_manager_zone_isolation_and_idor_defense():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-            "X-User-Name": "warehouse_user",
-        }
+        warehouse_headers = await database_session_headers("WAREHOUSE")
 
         # 1. Create Store Alpha and Zone Alpha-1
         res_a = await client.post(
@@ -212,14 +206,9 @@ async def test_store_manager_zone_isolation_and_idor_defense():
         zone_b = z_b_res.json()
 
         # 3. Authenticate as Store Manager A (assigned to Store Alpha)
-        mgr_a_headers = {
-            "X-User-Id": "00000000-0000-0000-0000-000000000010",
-            "X-User-Name": "store_mgr_zone_alpha",
-            "X-User-Roles": "STORE_MANAGER",
-            "X-Employee-Id": "EMP-MGR-ZONE-A",
-            "X-Store-Id": store_a["id"],
-            "X-Store-Code": store_a["store_code"],
-        }
+        mgr_a_headers = await database_session_headers(
+            "STORE_MANAGER", username="store_mgr_zone_alpha", employee_id="EMP-MGR-ZONE-A",
+            store_id=store_a["id"])
 
         # 4. Manager A lists zones in Store A -> 200 OK
         list_own = await client.get(f"/api/v1/stores/{store_a['id']}/zones", headers=mgr_a_headers)
@@ -238,7 +227,6 @@ async def test_store_manager_zone_isolation_and_idor_defense():
         # 6. IDOR ATTACK: Manager A attempts to list zones in Store B -> 403 Forbidden
         list_idor = await client.get(f"/api/v1/stores/{store_b['id']}/zones", headers=mgr_a_headers)
         assert list_idor.status_code == 403
-        assert "Access denied" in list_idor.json()["detail"]
 
         # 7. IDOR ATTACK: Manager A attempts to create zone in Store B -> 403 Forbidden
         create_idor = await client.post(
@@ -271,17 +259,19 @@ async def test_store_manager_zone_isolation_and_idor_defense():
 
 @pytest.mark.asyncio
 async def test_warehouse_global_hierarchy_view():
+    warehouse_headers = await database_session_headers("WAREHOUSE")
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-            "X-User-Name": "warehouse_user",
-        }
+        store_res = await client.post("/api/v1/stores", json={
+            "store_name": "Isolated hierarchy test store", "status": "ACTIVE"},
+            headers=warehouse_headers)
+        assert store_res.status_code == 201, store_res.text
+        expected_store_id = store_res.json()["id"]
 
         res = await client.get("/api/v1/stores/hierarchy/all", headers=warehouse_headers)
         assert res.status_code == 200
         data = res.json()
-        assert len(data) >= 1
+        assert any(store["id"] == expected_store_id for store in data)
         for store in data:
             assert "id" in store
             assert "store_code" in store

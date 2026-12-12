@@ -41,10 +41,12 @@ import { cn } from "@/lib/utils";
 
 function formatDisplayDate(dateStr: string | null | undefined): string {
   if (!dateStr) return "—";
-  const clean = String(dateStr).split("T")[0];
+  const clean = String(dateStr).split("T")[0] ?? "";
   const parts = clean.split("-");
   if (parts.length === 3) {
-    const [year, month, day] = parts;
+    const year = parts[0] ?? "";
+    const month = parts[1] ?? "";
+    const day = parts[2] ?? "";
     const months = [
       "Jan",
       "Feb",
@@ -153,123 +155,16 @@ function MRPriorityBadge({ priority }: { priority: string }) {
   );
 }
 
-const sampleMaterialRequests = [
-  {
-    id: "mr-demo-1",
-    requestNumber: "MR-202611-0012",
-    request_number: "MR-202611-0012",
-    status: "Approved",
-    priority: "HIGH",
-    warehouseId: "WH-NORTH-01",
-    requestedBy: "Ramesh Sharma",
-    requiredDate: "2026-11-20",
-    department: "Main Assembly Line 2",
-    remarks: "[Note to Procurement: Urgent sourcing required for upcoming pump batch production]",
-    items: [
-      { materialCode: "RM-STL-402", materialName: "Stainless Steel Shaft 40mm", category: "Raw Material", quantity: 50, uom: "PCS" },
-      { materialCode: "RM-BRG-6204", materialName: "Deep Groove Ball Bearing 6204", category: "Hardware", quantity: 100, uom: "PCS" },
-      { materialCode: "RM-SL-008", materialName: "Nitrile O-Ring Seal 50mm", category: "Seals", quantity: 200, uom: "PCS" },
-    ],
-    approvalHistory: [
-      { status: "Submitted", actor: "Ramesh Sharma (Warehouse Mgr)", timestamp: "2026-11-10T09:30:00Z", comments: "Requisition raised for line shortage" },
-      { status: "Approved", actor: "Arun Verma (Operations Head)", timestamp: "2026-11-11T14:15:00Z", comments: "Approved for procurement processing" },
-    ],
-  },
-  {
-    id: "mr-demo-2",
-    requestNumber: "MR-202611-0011",
-    request_number: "MR-202611-0011",
-    status: "Converted to RFQ",
-    priority: "MEDIUM",
-    warehouseId: "WH-CENTRAL-DC",
-    requestedBy: "Priya Nair",
-    requiredDate: "2026-11-25",
-    department: "Packaging & Crating",
-    remarks: "Standard quarterly replenishment for corrugated boxes and heavy-duty bubble wrap",
-    items: [
-      { materialCode: "PKG-BOX-500", materialName: "Corrugated Box 500x400x300mm 5-Ply", category: "Packaging", quantity: 1500, uom: "PCS" },
-      { materialCode: "PKG-TP-48", materialName: "BOPP Packing Tape 48mm Brown", category: "Packaging", quantity: 120, uom: "ROLLS" },
-    ],
-    approvalHistory: [
-      { status: "Submitted", actor: "Priya Nair", timestamp: "2026-11-08T11:00:00Z", comments: "Quarterly packaging requirement" },
-      { status: "Approved", actor: "Arun Verma", timestamp: "2026-11-09T10:00:00Z", comments: "Approved" },
-      { status: "Converted to RFQ", actor: "Procurement Team", timestamp: "2026-11-10T16:20:00Z", comments: "RFQ-2026-0044 created and published to 4 vendors" },
-    ],
-  },
-  {
-    id: "mr-demo-3",
-    requestNumber: "MR-202611-0010",
-    request_number: "MR-202611-0010",
-    status: "Submitted",
-    priority: "HIGH",
-    warehouseId: "WH-SOUTH-02",
-    requestedBy: "Vikram Malhotra",
-    requiredDate: "2026-11-18",
-    department: "Sub-Assembly Fabrication",
-    remarks: "[Note to Procurement: Vendor sourcing needed - Existing vendor failed quality test]",
-    items: [
-      { materialCode: "RM-COP-W08", materialName: "Enamelled Copper Winding Wire 0.8mm", category: "Raw Material", quantity: 80, uom: "KG" },
-      { materialCode: "INS-SH-05", materialName: "Nomex Insulation Sheet 0.5mm", category: "Electrical", quantity: 45, uom: "SQM" },
-    ],
-    approvalHistory: [
-      { status: "Submitted", actor: "Vikram Malhotra", timestamp: "2026-11-12T08:00:00Z", comments: "Pending manager sign-off" },
-    ],
-  },
-  {
-    id: "mr-demo-4",
-    requestNumber: "MR-202611-0009",
-    request_number: "MR-202611-0009",
-    status: "PO Created",
-    priority: "LOW",
-    warehouseId: "WH-NORTH-01",
-    requestedBy: "Kavita Sen",
-    requiredDate: "2026-11-30",
-    department: "MRO Maintenance",
-    remarks: "Hydraulic oil and machine lubrication lubricants for periodic maintenance",
-    items: [
-      { materialCode: "LUB-HYD-68", materialName: "Industrial Hydraulic Oil ISO VG 68", category: "Consumables", quantity: 4, uom: "BARRELS" },
-      { materialCode: "LUB-GRS-EP2", materialName: "Lithium EP-2 Multi-Purpose Grease", category: "Consumables", quantity: 25, uom: "KG" },
-    ],
-    approvalHistory: [
-      { status: "Submitted", actor: "Kavita Sen", timestamp: "2026-11-05T14:30:00Z", comments: "Maintenance requisition" },
-      { status: "Approved", actor: "Arun Verma", timestamp: "2026-11-06T09:00:00Z", comments: "Approved" },
-      { status: "PO Created", actor: "Procurement Manager", timestamp: "2026-11-08T15:00:00Z", comments: "PO-2026-0189 issued to Servo Lubricants Ltd" },
-    ],
-  },
-  {
-    id: "mr-demo-5",
-    requestNumber: "MR-202611-0008",
-    request_number: "MR-202611-0008",
-    status: "Fulfilled",
-    priority: "MEDIUM",
-    warehouseId: "WH-CENTRAL-DC",
-    requestedBy: "Ramesh Sharma",
-    requiredDate: "2026-11-05",
-    department: "Foundry & Casting",
-    remarks: "Alloy ingots delivery completed and accepted into quarantine store",
-    items: [
-      { materialCode: "RM-ALU-6061", materialName: "Aluminium Alloy Ingot Grade 6061", category: "Raw Material", quantity: 500, uom: "KG" },
-    ],
-    approvalHistory: [
-      { status: "Submitted", actor: "Ramesh Sharma", timestamp: "2026-10-25T10:00:00Z", comments: "Batch replenishment" },
-      { status: "Approved", actor: "Arun Verma", timestamp: "2026-10-26T11:00:00Z", comments: "Approved" },
-      { status: "PO Created", actor: "Procurement Team", timestamp: "2026-10-28T16:00:00Z", comments: "PO-2026-0174 created" },
-      { status: "Fulfilled", actor: "Store Receiving", timestamp: "2026-11-05T12:00:00Z", comments: "GRN-2026-0922 completed. Goods received and stored." },
-    ],
-  },
-];
-
 function MaterialRequests() {
   const canCreateRfq = hasRole("PROCUREMENT");
   const location = useRouterState({ select: (state) => state.location });
   const routeParams = new URLSearchParams(location.searchStr || "");
   const routeStatus = routeParams.get("status");
-  const [requests, setRequests] = useState<any[]>(sampleMaterialRequests);
-  const [supplierAvailability, setSupplierAvailability] = useState<Record<string, true | string>>({
-    "mr-demo-1": true,
-  });
+  const [requests, setRequests] = useState<any[]>([]);
+  const [supplierAvailability, setSupplierAvailability] = useState<Record<string, true | string>>({});
   const [categoryRfqOptions, setCategoryRfqOptions] = useState<Record<string, { key: string; label: string }[]>>({});
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<any>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -280,27 +175,20 @@ function MaterialRequests() {
     return "all";
   });
 
-  const timeoutPromise = <T,>(promise: Promise<T>, ms = 2500, fallback: T): Promise<T> => {
-    return Promise.race([
-      promise,
-      new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
-    ]).catch(() => fallback);
-  };
-
   const fetchData = async () => {
     try {
       setLoading(true);
-      const data = await timeoutPromise(api.getMaterialRequests(), 2500, []);
-      if (Array.isArray(data) && data.length > 0) {
-        setRequests(data);
-        void fetchSupplierAvailability(data);
-      } else {
-        setRequests(sampleMaterialRequests);
-      }
+      setLoadError(null);
+      const data = await api.getMaterialRequests();
+      const rows = Array.isArray(data) ? data : [];
+      setRequests(rows);
+      void fetchSupplierAvailability(rows);
     } catch (error) {
       console.error("Failed to fetch material requests:", error);
-      toast.error("Failed to load material requests");
-      setRequests(sampleMaterialRequests);
+      const message = error instanceof Error ? error.message : "Unable to load material requests";
+      setLoadError(message);
+      toast.error("Failed to load material requests", { description: message });
+      setRequests([]);
     } finally {
       setLoading(false);
     }
@@ -440,7 +328,7 @@ function MaterialRequests() {
         options[request.id] = keys
           .filter((key) => !covered.has(key) && registeredCategories.some((registered) => registered.has(key)))
           .map((key) => ({ key, label: categories.get(key)! }));
-        if (options[request.id].length) return [request.id, ""] as const;
+        if (options[request.id]?.length) return [request.id, ""] as const;
 
         const uncovered = keys.filter(
           (key) => !covered.has(key) && !registeredCategories.some((registered) => registered.has(key)),
@@ -642,6 +530,12 @@ function MaterialRequests() {
         {loading ? (
           <div className="flex h-64 items-center justify-center">
             <Loader2 className="size-8 animate-spin text-[#0866FF]" />
+          </div>
+        ) : loadError ? (
+          <div role="alert" className="flex flex-col items-center gap-3 rounded-2xl border border-rose-200 bg-white p-10 text-center">
+            <p className="font-semibold text-rose-700">Material requests could not be loaded.</p>
+            <p className="text-sm text-muted-foreground">{loadError}</p>
+            <Button variant="outline" onClick={() => void fetchData()}>Retry</Button>
           </div>
         ) : filteredRequests.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border-2 border-dashed border-[#DCE6F3] bg-white">
@@ -855,7 +749,7 @@ function MaterialRequests() {
                       <Label className="text-[10px] uppercase font-bold text-[#526580]">
                         Department
                       </Label>
-                      <p className="font-bold text-sm text-[#101D3A]">{selectedRequest.department || "General Operations"}</p>
+                      <p className="font-bold text-sm text-[#101D3A]">{selectedRequest.department || "—"}</p>
                     </div>
                     <div className="space-y-1">
                       <Label className="text-[10px] uppercase font-bold text-[#526580]">
@@ -875,7 +769,7 @@ function MaterialRequests() {
                       <Label className="text-[10px] uppercase font-bold text-[#526580]">
                         Warehouse
                       </Label>
-                      <p className="font-bold text-sm text-[#101D3A]">{selectedRequest.warehouseId || selectedRequest.warehouse_id || "Main Warehouse"}</p>
+                      <p className="font-bold text-sm text-[#101D3A]">{selectedRequest.warehouseId || selectedRequest.warehouse_id || "—"}</p>
                     </div>
                     <div className="space-y-1">
                       <Label className="text-[10px] uppercase font-bold text-[#526580]">

@@ -63,6 +63,7 @@ from app.modules.store.infrastructure.persistence.models import (
     StoreModel,
     StoreZoneModel,
 )
+from tests.auth_support import database_session_headers
 
 
 @pytest.fixture
@@ -119,6 +120,8 @@ async def cleanup_e2e():
             await session.execute(text("DELETE FROM store_zone WHERE zone_code = :za;"), {"za": zone_code_a})
 
         if store_code_a and store_code_b:
+            await session.execute(text("DELETE FROM auth_session WHERE account_id IN (SELECT id FROM store_manager_user WHERE store_id IN (SELECT id FROM store WHERE store_code IN (:sa, :sb)));"), {"sa": store_code_a, "sb": store_code_b})
+            await session.execute(text("DELETE FROM store_manager_user WHERE store_id IN (SELECT id FROM store WHERE store_code IN (:sa, :sb));"), {"sa": store_code_a, "sb": store_code_b})
             await session.execute(text("DELETE FROM store WHERE store_code IN (:sa, :sb);"), {"sa": store_code_a, "sb": store_code_b})
 
         if dock_code_a and dock_code_b:
@@ -303,30 +306,13 @@ async def test_full_putaway_end_to_end_verification(cleanup_e2e):
             bin_b_id = bin_b.id
 
         # Headers for different roles
-        headers_wh = {
-            "X-User-Roles": "WAREHOUSE_MANAGER,WAREHOUSE",
-            "X-User-Name": wh_user,
-            "X-User-Subject": wh_user,
-        }
-        headers_sm_a = {
-            "X-User-Roles": "STORE_MANAGER",
-            "X-User-Name": sm_user_a,
-            "X-User-Subject": sm_user_a,
-            "X-User-Store-Id": str(store_a_id),
-            "X-User-Store-Code": store_code_a,
-        }
-        headers_sm_b = {
-            "X-User-Roles": "STORE_MANAGER",
-            "X-User-Name": sm_user_b,
-            "X-User-Subject": sm_user_b,
-            "X-User-Store-Id": str(store_b_id),
-            "X-User-Store-Code": store_code_b,
-        }
-        headers_unauth = {
-            "X-User-Roles": "SECURITY_GUARD",
-            "X-User-Name": "guard_dan",
-            "X-User-Subject": "guard_dan",
-        }
+        headers_wh = await database_session_headers("WAREHOUSE")
+        headers_sm_a = await database_session_headers(
+            "STORE_MANAGER", username=sm_user_a, employee_id=sm_user_a, store_id=str(store_a_id))
+        headers_sm_b = await database_session_headers(
+            "STORE_MANAGER", username=sm_user_b, employee_id=sm_user_b, store_id=str(store_b_id))
+        headers_unauth = await database_session_headers(
+            "SECURITY_GUARD", username="guard-" + uid_suffix, employee_id="EMP-GUARD-" + uid_suffix)
 
         # -------------------------------------------------------------
         # STEP 1: Complete Business Inbound Flow
@@ -405,7 +391,6 @@ async def test_full_putaway_end_to_end_verification(cleanup_e2e):
                 item_code=mat_code,
                 qr_code=grn_qr_code,
                 qr_payload=f'{{"grn_number":"{grn_num}","item_code":"{mat_code}","batch_number":"BATCH-E2E-001"}}',
-                generated_by="qc_inspector_1",
             )
             uow.session.add(qr_record)
 

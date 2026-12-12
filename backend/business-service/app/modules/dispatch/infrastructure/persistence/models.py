@@ -1,6 +1,7 @@
 from __future__ import annotations
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Numeric, DateTime, Text, ForeignKey, Boolean
+import uuid
+from sqlalchemy import Column, String, Numeric, DateTime, Text, ForeignKey, Boolean, JSON, UniqueConstraint, CheckConstraint
 from sqlalchemy.orm import relationship
 from app.database.base import Base, GUID
 
@@ -10,8 +11,10 @@ class DispatchModel(Base):
     id = Column(GUID, primary_key=True)
     dispatch_number = Column(String(64), unique=True, index=True, nullable=False)
     order_number = Column(String(64), index=True, nullable=False)
+    finished_goods_request_id = Column(GUID, ForeignKey("finished_goods_request.id", ondelete="RESTRICT"), nullable=True, index=True)
+    gate_exit_details = Column(JSON, nullable=True)
     customer_name = Column(String(255), nullable=False)
-    warehouse_id = Column(String(64), nullable=False, default="WH-01")
+    warehouse_id = Column(String(64), nullable=False)
     dispatch_type = Column(String(64), nullable=True, default="Standard")
     status = Column(String(32), nullable=False, default="DRAFT")
     driver_id = Column(String(36), nullable=True)
@@ -33,18 +36,53 @@ class DispatchModel(Base):
     notes = Column(Text, nullable=True)
 
     # GPS Telemetry fields
-    current_location = Column(String(255), nullable=True, default="Bangalore Origin")
-    distance_travelled_km = Column(Numeric(10, 2), nullable=False, default=0.0)
-    remaining_distance_km = Column(Numeric(10, 2), nullable=False, default=140.0)
-    eta_minutes = Column(Numeric(10, 2), nullable=False, default=180.0)
-    route_path = Column(String(255), nullable=True, default="Bangalore - Ramanagara - Mandya - Mysore")
-    route_deviation = Column(String(128), nullable=True, default="None (On Track)")
-    driver_status = Column(String(64), nullable=True, default="Active / Driving")
+    current_location = Column(String(255), nullable=True)
+    distance_travelled_km = Column(Numeric(10, 2), nullable=True)
+    remaining_distance_km = Column(Numeric(10, 2), nullable=True)
+    eta_minutes = Column(Numeric(10, 2), nullable=True)
+    route_path = Column(String(255), nullable=True)
+    route_deviation = Column(String(128), nullable=True)
+    driver_status = Column(String(64), nullable=True)
+    telemetry_recorded_at = Column(DateTime(timezone=True), nullable=True)
 
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     items = relationship("DispatchItemModel", back_populates="dispatch_order", cascade="all, delete-orphan")
+    gate_exceptions = relationship("DispatchGateExceptionModel", lazy="selectin", cascade="all, delete-orphan")
+
+
+class DispatchStockAllocationModel(Base):
+    __tablename__ = "dispatch_stock_allocation"
+    __table_args__ = (UniqueConstraint("dispatch_item_id", "balance_id", name="uq_dispatch_item_balance"),
+                     CheckConstraint("quantity > 0", name="ck_dispatch_allocation_positive"))
+    id = Column(GUID, primary_key=True, default=uuid.uuid4)
+    dispatch_id = Column(GUID, ForeignKey("dispatch_order.id", ondelete="RESTRICT"), nullable=False, index=True)
+    dispatch_item_id = Column(GUID, ForeignKey("dispatch_item.id", ondelete="RESTRICT"), nullable=False)
+    balance_id = Column(GUID, ForeignKey("inventory_location_balance.id", ondelete="RESTRICT"), nullable=False)
+    quantity = Column(Numeric(18, 4), nullable=False)
+    status = Column(String(16), nullable=False, default="RESERVED")
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class DispatchGateExceptionModel(Base):
+    __tablename__ = "dispatch_gate_exception"
+    id = Column(GUID, primary_key=True, default=uuid.uuid4)
+    dispatch_id = Column(GUID, ForeignKey("dispatch_order.id", ondelete="CASCADE"), nullable=False, index=True)
+    expected_vehicle = Column(String(64), nullable=True)
+    expected_driver = Column(String(128), nullable=True)
+    actual_vehicle = Column(String(64), nullable=True)
+    actual_driver = Column(String(128), nullable=True)
+    verification_result = Column(String(32), nullable=False)
+    mismatch_reason = Column(Text, nullable=False)
+    security_officer_id = Column(String(128), nullable=False)
+    status = Column(String(16), nullable=False, default="OPEN")
+    resolution_action = Column(String(32), nullable=True)
+    resolution_notes = Column(Text, nullable=True)
+    resolved_by = Column(String(128), nullable=True)
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
 class DispatchItemModel(Base):

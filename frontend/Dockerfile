@@ -1,13 +1,14 @@
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
-COPY package.json ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:20-alpine
+FROM node:22-alpine
 WORKDIR /app
-RUN npm install -g serve
-COPY --from=build /app/dist /app/dist
-EXPOSE 5173
-CMD ["serve", "-s", "dist", "-l", "5173"]
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
+COPY --from=build --chown=node:node /app/.output /app/.output
+USER node
+EXPOSE 3000
+CMD ["node", ".output/server/index.mjs"]

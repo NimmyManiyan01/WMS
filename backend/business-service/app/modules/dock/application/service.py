@@ -465,8 +465,8 @@ class DockAllocationService:
             except Exception:
                 pass
 
-        dock.status = DockStatus.OCCUPIED.value
-        await DockAllocationService._sync_warehouse_dock_status(session, dock.dock_code, "OCCUPIED")
+        dock.status = DockStatus.RESERVED.value
+        await DockAllocationService._sync_warehouse_dock_status(session, dock.dock_code, "RESERVED")
 
         # Update GateEntryModel and DockAssignmentModel
         await DockAllocationService._sync_gate_entry_status(
@@ -534,7 +534,7 @@ class DockAllocationService:
             pass
 
         material_text = req.material_reference or req.material_description
-        notif_msg = f"Dock {dock.dock_code} has been assigned to vehicle {req.vehicle_number}."
+        notif_msg = f"Gate Pass {req.existing_gate_pass_id}: Dock {dock.dock_code} has been assigned to vehicle {req.vehicle_number}."
         if material_text:
             notif_msg = f"{notif_msg[:-1]} for material {material_text}."
         
@@ -548,8 +548,8 @@ class DockAllocationService:
                 asn_number=asn_number,
                 gate_pass_number=req.existing_gate_pass_id,
                 vehicle_number=req.vehicle_number,
-                supplier_name=req.vendor_reference,
                 dock_code=dock.dock_code,
+                supplier_name=req.vendor_reference,
                 link=f"/grn?tab=wizard&gatePassId={req.existing_gate_pass_id}&dock={dock.dock_code}",
             )
         )
@@ -561,6 +561,9 @@ class DockAllocationService:
                 title="DOCK ALLOCATED",
                 message=notif_msg,
                 link=f"/dock-management?requestId={req.id}",
+                gate_pass_number=req.existing_gate_pass_id,
+                vehicle_number=req.vehicle_number,
+                dock_code=dock.dock_code,
             )
         )
 
@@ -571,6 +574,9 @@ class DockAllocationService:
                 title="DOCK ALLOCATED",
                 message=notif_msg,
                 link=f"/dock-management?requestId={req.id}",
+                gate_pass_number=req.existing_gate_pass_id,
+                vehicle_number=req.vehicle_number,
+                dock_code=dock.dock_code,
             )
         )
 
@@ -838,7 +844,7 @@ class DockAllocationService:
 
         session.add(
             NotificationModel(
-                user_role="STORE_MANAGER",
+                user_role="STORE_MANAGER", recipient_store_id=req.assigned_store_id,
                 title="VEHICLE ARRIVED AT DOCK",
                 message=f"Vehicle {req.vehicle_number} has arrived at Dock {dock_code} for Gate Pass {req.existing_gate_pass_id}.",
                 link=f"/dock-management?requestId={req.id}",
@@ -861,6 +867,14 @@ class DockAllocationService:
         previous_status = req.status
         req.status = "OCCUPIED"
         req.started_at = datetime.now(timezone.utc)
+        if req.assigned_dock_id:
+            dock = await session.get(DockMasterModel, req.assigned_dock_id)
+            if dock:
+                dock.status = DockStatus.OCCUPIED.value
+                dock.updated_at = datetime.now(timezone.utc)
+                await DockAllocationService._sync_warehouse_dock_status(
+                    session, dock.dock_code, DockStatus.OCCUPIED.value
+                )
 
         session.add(
             DockAllocationHistoryModel(

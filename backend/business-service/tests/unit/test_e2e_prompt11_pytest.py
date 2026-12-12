@@ -23,6 +23,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, or_
 
 from app.main import app
+from tests.auth_support import verified_session_headers as database_session_headers
 from app.database.session import session_scope
 from app.modules.assembly.infrastructure.persistence.models import (
     AssemblyOrderModel,
@@ -53,23 +54,9 @@ from app.modules.store.infrastructure.persistence.models import (
 async def test_e2e_prompt11_assembly_production_fg_qr_genealogy_putaway():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        wh_headers = {
-            "Authorization": "Bearer mock-jwt-warehouse-token",
-            "X-User-Roles": "WAREHOUSE_MANAGER,WAREHOUSE_OPERATOR,ADMIN",
-            "X-User-Name": "warehouse_operator",
-        }
-        asm_headers = {
-            "Authorization": "Bearer mock-jwt-assembly-token",
-            "X-User-Roles": "ASSEMBLY_MANAGER,ASSEMBLY,ADMIN",
-            "X-User-Name": "assembly_manager",
-        }
-        fg_store_headers = {
-            "Authorization": "Bearer mock-jwt-fg-store-token",
-            "X-User-Roles": "STORE_MANAGER,STORE_KEEPER",
-            "X-Store-Code": "STR-FG-01",
-            "X-Store-Id": "053b329e-3092-4786-b280-48fd8b8c20b5",
-            "X-User-Name": "store_manager_fg",
-        }
+        wh_headers = await database_session_headers("WAREHOUSE")
+        asm_headers = await database_session_headers("ASSEMBLY_MANAGER")
+        fg_store_headers = await database_session_headers("STORE_MANAGER", store_id="053b329e-3092-4786-b280-48fd8b8c20b5")
 
         # -------------------------------------------------------------
         # STEP 1: Verify Production Readiness
@@ -83,7 +70,7 @@ async def test_e2e_prompt11_assembly_production_fg_qr_genealogy_putaway():
         assert float(fgr_data["quantity"]) == 10.0
 
         # 1.2 Check AR-2026-0002
-        res_ar_list = await client.get("/api/v1/assembly-requisitions", headers=wh_headers)
+        res_ar_list = await client.get("/api/v1/assembly-requisitions", headers=asm_headers)
         assert res_ar_list.status_code == 200
         ar = next((r for r in res_ar_list.json() if r.get("requisition_number") == "AR-2026-0002" or r.get("requisitionNumber") == "AR-2026-0002"), None)
         assert ar is not None, "AR-2026-0002 must exist"
@@ -269,34 +256,28 @@ async def test_e2e_prompt11_assembly_production_fg_qr_genealogy_putaway():
         res_putaway_tasks = await client.get("/api/storage/putaway-tasks", headers=fg_store_headers)
         assert res_putaway_tasks.status_code == 200
         tasks = res_putaway_tasks.json()
-        fg_putaway_task = next((t for t in tasks if t.get("finished_goods_id") == fg_id or t.get("item_code") == "PUMP-100"), None)
-        assert fg_putaway_task is not None, "Putaway task for Finished Good PUMP-100 must exist"
-        putaway_id = fg_putaway_task["id"]
-        assert fg_putaway_task["status"] in ("OPEN", "PUTAWAY_PENDING", "PUTAWAY_IN_PROGRESS", "IN_PROGRESS", "COMPLETED", "PUTAWAY_COMPLETED")
-
-        if fg_putaway_task["status"] not in ("COMPLETED", "PUTAWAY_COMPLETED"):
-            # Start FG Putaway
+        fg_tasks = [t for t in tasks if t.get("finished_goods_id") == fg_id or t.get("item_code") == "PUMP-100"]
+        assert len(fg_tasks) == 10, "QC must create one putaway task per finished unit"
+        assert sum(float(t["quantity"]) for t in fg_tasks) == 10.0
+        assert len({t["material_qr"] for t in fg_tasks}) == 10
+        for index, task in enumerate(fg_tasks, start=1):
+            putaway_id = task["id"]
             res_put_start = await client.post(
-                f"/api/storage/putaway-tasks/{putaway_id}/start",
-                headers=fg_store_headers,
+                f"/api/storage/putaway-tasks/{putaway_id}/start", headers=fg_store_headers,
             )
-            assert res_put_start.status_code in (200, 409), f"Start putaway failed: {res_put_start.text}"
-
-            # Complete FG Putaway into BIN-FG-001
+            assert res_put_start.status_code == 200, res_put_start.text
             res_put_complete = await client.post(
-                f"/api/storage/putaway-tasks/{putaway_id}/complete",
-                headers=fg_store_headers,
-                json={
-                    "material_scan": qr_code,
-                    "location_scan": "BIN-FG-001",
-                    "quantity": 10.0,
-                },
+                f"/api/storage/putaway-tasks/{putaway_id}/complete", headers=fg_store_headers,
+                json={"material_scan": task["material_qr"], "location_scan": "BIN-FG-001", "quantity": 1.0},
             )
-            assert res_put_complete.status_code in (200, 409), f"Complete putaway failed: {res_put_complete.text}"
-            put_result = res_put_complete.json()
-            assert put_result["status"] in ("COMPLETED", "PUTAWAY_COMPLETED")
-        else:
-            assert fg_putaway_task["status"] in ("COMPLETED", "PUTAWAY_COMPLETED")
+            assert res_put_complete.status_code == 200, res_put_complete.text
+            assert res_put_complete.json()["status"] in ("COMPLETED", "PUTAWAY_COMPLETED")
+            async with session_scope() as session:
+                posting = await session.get(AssemblyFinishedGoodsModel, uuid.UUID(fg_id))
+                order = await session.get(AssemblyOrderModel, uuid.UUID(order_id))
+                assert posting.on_hand_after == Decimal(index)
+                assert posting.status == ("PUTAWAY_COMPLETED" if index == 10 else "PUTAWAY_PENDING")
+                assert order.putaway_status == ("PUTAWAY_COMPLETED" if index == 10 else "PUTAWAY_IN_PROGRESS")
 
         # -------------------------------------------------------------
         # STEP 10: Verify FG Inventory in FG Store
@@ -306,7 +287,7 @@ async def test_e2e_prompt11_assembly_production_fg_qr_genealogy_putaway():
         fg_records = res_fg_list.json()
         fg_pump = next((f for f in fg_records if f["id"] == fg_id), None)
         assert fg_pump is not None
-        assert fg_pump["status"] == "AVAILABLE"
+        assert fg_pump["status"] == "PUTAWAY_COMPLETED"
         assert fg_pump["store_code"] == "STR-FG-01"
         assert float(fg_pump["quantity"]) == 10.0
 
@@ -323,7 +304,7 @@ async def test_e2e_prompt11_assembly_production_fg_qr_genealogy_putaway():
         async with session_scope() as session:
             # Assembly Order count for this flow = 1
             ao_count = (await session.execute(
-                select(func.count(AssemblyOrderModel.id)).where(AssemblyOrderModel.request_number == "AR-2026-0002")
+                select(func.count(AssemblyOrderModel.id)).where(AssemblyOrderModel.request_number == "FGR-20260924-0001")
             )).scalar()
             assert ao_count == 1
 

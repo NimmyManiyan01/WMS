@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.main import app
+from tests.auth_support import verified_session_headers as database_session_headers
 from app.database.session import session_scope
 from app.modules.gate.infrastructure.persistence.models import (
     DockAssignmentModel,
@@ -46,12 +47,7 @@ from app.modules.dispatch.infrastructure.persistence.models import DispatchModel
 async def test_e2e_prompt9_dock_release_and_putaway_flow():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        store_headers = {
-            "Authorization": "Bearer mock-jwt-store-mgr-token",
-            "X-User-Roles": "STORE_MANAGER,STORE_KEEPER",
-            "X-Store-Id": "9e93cb84-e799-424c-a0e5-ce06175222ec",
-            "X-Store-Code": "STR-1E6BD7",
-        }
+        store_headers = await database_session_headers("STORE_MANAGER", store_id="9e93cb84-e799-424c-a0e5-ce06175222ec")
 
         # 1. VERIFY DOCK RELEASE STATE
         async with session_scope() as session:

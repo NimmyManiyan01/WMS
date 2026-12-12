@@ -21,6 +21,7 @@ from app.modules.store.infrastructure.persistence.models import (
     StoreModel,
     StoreZoneModel,
 )
+from tests.auth_support import database_session_headers
 
 
 @pytest_asyncio.fixture
@@ -42,7 +43,7 @@ async def test_putaway_destination_assignment_and_validation(client: AsyncClient
     grn_number = f"GRN-{uuid.uuid4().hex[:6].upper()}"
     async with engine.begin() as conn:
         await conn.execute(
-            text("INSERT INTO grn (id, grn_number, warehouse_id, status) VALUES (:id, :grn_num, 'Main Warehouse', 'GRN_POSTED')"),
+            text("INSERT INTO grn (id, grn_number, warehouse_id, status, created_at, updated_at) VALUES (:id, :grn_num, 'Main Warehouse', 'GRN_POSTED', NOW(), NOW())"),
             {"id": grn_id, "grn_num": grn_number},
         )
 
@@ -110,11 +111,7 @@ async def test_putaway_destination_assignment_and_validation(client: AsyncClient
         zone_b1_id = str(zone_b1.id)
         task_id = str(task.id)
 
-    headers_wh = {
-        "Authorization": "Bearer mock-jwt-warehouse-token",
-        "X-User-Roles": "WAREHOUSE_MANAGER,ADMIN",
-        "X-User-Permissions": "gate:read,gate:verify,gate:approve",
-    }
+    headers_wh = await database_session_headers("WAREHOUSE")
 
     # Test 1: Cross-store mismatch (Store A + Zone B1) -> Rejected 422
     resp_mismatch = await client.put(
@@ -168,7 +165,7 @@ async def test_putaway_qr_scanning_and_completion_flow(client: AsyncClient):
         else:
             sup_id = uuid.uuid4()
             await conn.execute(
-                text("INSERT INTO supplier (id, supplier_name, registered_company_name, vendor_type, category, industry, gstin, status, created_at, updated_at) VALUES (:id, 'Global Motors Ltd', :comp, 'Manufacturer', '[\"Automotive\"]', 'Automotive', :gstin, 'Active', NOW(), NOW())"),
+                text("INSERT INTO supplier (id, supplier_name, registered_company_name, vendor_type, category, industry, gstin, rating, performance_score, status, created_at, updated_at) VALUES (:id, 'Global Motors Ltd', :comp, 'Manufacturer', '[\"Automotive\"]', 'Automotive', :gstin, 0, 0, 'Active', NOW(), NOW())"),
                 {"id": sup_id, "comp": f"Global Motors {uuid.uuid4().hex[:6]}", "gstin": f"29ABCDE{uuid.uuid4().hex[:4].upper()}1Z5"},
             )
 
@@ -177,11 +174,11 @@ async def test_putaway_qr_scanning_and_completion_flow(client: AsyncClient):
             {"id": dock_id, "num": dock_num},
         )
         await conn.execute(
-            text("INSERT INTO purchase_order (id, po_number, supplier_id, status, po_date, created_at) VALUES (:id, :po_num, :sup_id, 'APPROVED', CURRENT_DATE, NOW())"),
+            text("INSERT INTO purchase_order (id, po_number, supplier_id, status, po_date, revision_number, total_amount, attachments, subtotal, discount_amount, tax_amount, freight_charges, additional_charges, created_at, updated_at) VALUES (:id, :po_num, :sup_id, 'APPROVED', CURRENT_DATE, 1, 0, '[]', 0, 0, 0, 0, 0, NOW(), NOW())"),
             {"id": po_id, "po_num": f"PO-{uuid.uuid4().hex[:6].upper()}", "sup_id": sup_id},
         )
         await conn.execute(
-            text("INSERT INTO asn (id, asn_number, po_number, status, warehouse_id, shipment_date, created_at) VALUES (:id, :asn_num, 'PO-2026-001', 'APPROVED', 'Main Warehouse', CURRENT_DATE, NOW())"),
+            text("INSERT INTO asn (id, asn_number, po_number, status, warehouse_id, shipment_date, shipment_type, created_at) VALUES (:id, :asn_num, 'PO-2026-001', 'APPROVED', 'Main Warehouse', CURRENT_DATE, 'STANDARD', NOW())"),
             {"id": asn_id, "asn_num": f"ASN-{uuid.uuid4().hex[:6].upper()}"},
         )
         await conn.execute(
@@ -193,11 +190,11 @@ async def test_putaway_qr_scanning_and_completion_flow(client: AsyncClient):
             {"id": da_id, "ge_id": ge_id, "asn_id": asn_id, "po_id": po_id, "dock_num": dock_num},
         )
         await conn.execute(
-            text("INSERT INTO receiving_line (id, dock_assignment_id, item_code, material_name, ordered_quantity, shipped_quantity, received_quantity, good_quantity, exception_quantity, verification_status, recorded_by, recorded_at) VALUES (:id, :da_id, 'MOTOR-001', 'Industrial Motor', 10, 10, 10, 10, 0, 'VERIFIED', 'system', NOW())"),
+            text("INSERT INTO receiving_line (id, dock_assignment_id, item_code, material_name, ordered_quantity, shipped_quantity, received_quantity, good_quantity, exception_quantity, verification_status, inspection_required, serial_batch_verified, recorded_by, recorded_at) VALUES (:id, :da_id, 'MOTOR-001', 'Industrial Motor', 10, 10, 10, 10, 0, 'VERIFIED', FALSE, FALSE, 'system', NOW())"),
             {"id": rl_id, "da_id": da_id},
         )
         await conn.execute(
-            text("INSERT INTO grn (id, grn_number, warehouse_id, status) VALUES (:id, :grn_num, 'Main Warehouse', 'GRN_POSTED')"),
+            text("INSERT INTO grn (id, grn_number, warehouse_id, status, created_at, updated_at) VALUES (:id, :grn_num, 'Main Warehouse', 'GRN_POSTED', NOW(), NOW())"),
             {"id": grn_id, "grn_num": grn_number},
         )
 
@@ -307,18 +304,10 @@ async def test_putaway_qr_scanning_and_completion_flow(client: AsyncClient):
         store_id = str(store.id)
         store_code = store.store_code
 
-    headers_wh = {
-        "Authorization": "Bearer mock-jwt-warehouse-token",
-        "X-User-Roles": "WAREHOUSE_MANAGER,ADMIN",
-        "X-User-Permissions": "gate:read,gate:verify,gate:approve,storage:write",
-    }
-    headers_keeper = {
-        "Authorization": "Bearer mock-jwt-store-keeper-token",
-        "X-User-Roles": "STORE_KEEPER",
-        "X-User-Permissions": "store:read,storage:read,putaway:execute",
-        "X-Store-Id": store_id,
-        "X-Store-Code": store_code,
-    }
+    headers_wh = await database_session_headers("WAREHOUSE")
+    headers_keeper = await database_session_headers(
+        "STORE_KEEPER", username="putaway-zone-keeper", employee_id="EMP-PUTAWAY-ZONE-KEEPER",
+        store_id=store_id)
 
     # Assign location to ensure storage_location exists
     assign_resp = await client.put(
@@ -419,11 +408,7 @@ async def test_putaway_qr_scanning_and_completion_flow(client: AsyncClient):
 @pytest.mark.asyncio
 async def test_inventory_locations_enriched_with_store_and_zone(client: AsyncClient):
     """GET /api/storage/putaway-tasks/inventory-locations returns Store and Zone details."""
-    headers_wh = {
-        "Authorization": "Bearer mock-jwt-warehouse-token",
-        "X-User-Roles": "WAREHOUSE_MANAGER",
-        "X-User-Permissions": "gate:read",
-    }
+    headers_wh = await database_session_headers("WAREHOUSE")
     resp = await client.get("/api/storage/putaway-tasks/inventory-locations", headers=headers_wh)
     assert resp.status_code == 200
     data = resp.json()

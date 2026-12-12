@@ -6,9 +6,9 @@ See .env.example at the service root for the full list.
 """
 from functools import lru_cache
 from pathlib import Path
-from typing import List
+from typing import List, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
@@ -18,20 +18,22 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=SERVICE_ROOT / ".env",
         env_file_encoding="utf-8",
+        secrets_dir=Path("/run/secrets") if Path("/run/secrets").is_dir() else None,
+        hide_input_in_errors=True,
         extra="ignore"
     )
 
     # --- Service identity -------------------------------------------------
     service_name: str = "business-service"
-    environment: str = Field(default="local")  # local | dev | staging | prod
+    environment: Literal["local", "dev", "development", "test", "staging", "prod", "production"] = "local"
     api_prefix: str = "/api"
     log_level: str = "INFO"
     log_json: bool = Field(default=False)
 
     # --- Database -----------------------------------------------------------
     database_url: str = Field(
-        default="postgresql+asyncpg://ams_business:ams_business@localhost:5432/ams_business",
-        description="Async SQLAlchemy URL for the business database (one DB per deployable unit).",
+        default="postgresql+asyncpg://localhost/ams_business",
+        description="Async SQLAlchemy URL for the business database (one DB per deployable unit).", repr=False,
     )
     database_pool_size: int = 10
     database_max_overflow: int = 20
@@ -45,16 +47,13 @@ class Settings(BaseSettings):
         description="Run the slow, idempotent legacy schema-repair routine during startup.",
     )
 
-    # --- Auth / JWT (validated locally, never call the Java service per-request) ---
-    auth_service_base_url: str = Field(default="http://auth-service:8080")
-    jwt_jwks_url: str = Field(
-        default="http://auth-service:8080/.well-known/jwks.json",
-        description="JWKS endpoint on the Java auth-service; fetched and cached, not called per-request.",
-    )
-    jwt_issuer: str = Field(default="ams-auth-service")
-    jwt_audience: str = Field(default="ams-business-service")
-    jwt_algorithm: str = Field(default="RS256")
-    jwks_cache_ttl_seconds: int = Field(default=300)
+    # --- Python sessions / public origin -----------------------------------
+    public_app_url: str = "http://localhost:8080"
+    auth_cookie_name: str = "warehub_session"
+    auth_cookie_secure: bool = True
+    auth_session_seconds: int = Field(default=28800, ge=300, le=86400)
+    auth_remember_seconds: int = Field(default=604800, ge=300, le=2592000)
+    auth_login_limit: int = Field(default=10, ge=1, le=100)
 
     # --- Kafka ---------------------------------------------------------------
     kafka_bootstrap_servers: str = Field(default="localhost:9092")
@@ -64,14 +63,15 @@ class Settings(BaseSettings):
     kafka_security_protocol: str = Field(default="PLAINTEXT")
 
     # --- Redis (caching, rate limiting, idempotency keys) ---------------------
-    redis_url: str = Field(default="redis://localhost:6379/0")
+    # Redis was unused and is intentionally not required.
+    kafka_enabled: bool = True
 
     # --- Outbox relay ----------------------------------------------------------
     outbox_poll_interval_seconds: int = Field(default=2)
     outbox_batch_size: int = Field(default=100)
 
     # --- Gemini document extraction ------------------------------------------
-    gemini_api_key: str = Field(default="")
+    gemini_api_key: str = Field(default="", repr=False)
     gemini_model: str = Field(default="gemini-3.1-flash-lite-preview")
 
     # --- CORS ------------------------------------------------------------------
@@ -82,38 +82,30 @@ class Settings(BaseSettings):
     otel_enabled: bool = Field(default=False)
     prometheus_enabled: bool = Field(default=True)
 
-    # --- Role Credentials ---------------------------------------------------------
-    admin_username: str = Field(default="admin")
-    admin_password: str = Field(default="admin")
-    procurement_username: str = Field(default="procurement")
-    procurement_password: str = Field(default="procurement")
-    finance_username: str = Field(default="finance")
-    finance_password: str = Field(default="finance")
-    warehouse_username: str = Field(default="warehouse")
-    warehouse_password: str = Field(default="warehouse")
-    approval_manager_username: str = Field(default="manager")
-    approval_manager_password: str = Field(default="manager123")
-    assembly_manager_username: str = Field(default="assembly_manager")
-    assembly_manager_password: str = Field(default="assembly123")
-    gate_security_username: str = Field(default="gate_entry")
-    gate_security_password: str = Field(default="gate123")
-    gate_entry_username: str = Field(default="gate_entry")
-    gate_entry_password: str = Field(default="gate123")
-    supplier_username: str = Field(default="supplier")
-    supplier_password: str = Field(default="supplier123")
-    grn_username: str = Field(default="grn")
-    grn_password: str = Field(default="grn123")
-    dispatch_username: str = Field(default="dispatch")
-    dispatch_password: str = Field(default="dispatch123")
-
     # --- Email SMTP Settings ----------------------------------------------------
     email_host: str = Field(default="smtp.gmail.com")
     email_port: int = Field(default=587)
     email_timeout_seconds: int = Field(default=8, ge=1, le=60)
     email_host_user: str = Field(default="")
-    email_host_password: str = Field(default="")
+    email_host_password: str = Field(default="", repr=False)
     email_from_name: str = Field(default="Warehub 360 degree Procurement")
     procurement_email: str = Field(default="")
+    warehouse_email: str = Field(default="")
+
+    @model_validator(mode="after")
+    def production_configuration(self):
+        if self.environment.lower() in {"prod", "production", "staging"}:
+            if not self.public_app_url.startswith("https://") or not self.auth_cookie_secure:
+                raise ValueError("Production requires HTTPS and secure session cookies")
+            if self.database_auto_create_schema or self.database_legacy_schema_repair:
+                raise ValueError("Production schema changes must use reviewed Alembic migrations")
+            if any(o == "*" or not o.startswith("https://") for o in self.cors_allow_origins):
+                raise ValueError("Production CORS origins must be explicit HTTPS origins")
+            from sqlalchemy.engine import make_url
+            url = make_url(self.database_url)
+            if url.drivername != "postgresql+asyncpg" or not url.host or not url.username or len(url.password or "") < 20:
+                raise ValueError("Production requires PostgreSQL credentials with a password of at least 20 characters")
+        return self
 
 
 @lru_cache

@@ -690,6 +690,8 @@ class NotificationModel(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID, primary_key=True, default=uuid.uuid4)
     user_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    recipient_supplier_id: Mapped[uuid.UUID | None] = mapped_column(GUID, nullable=True, index=True)
+    recipient_store_id: Mapped[uuid.UUID | None] = mapped_column(GUID, nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(256), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     link: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)

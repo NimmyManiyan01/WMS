@@ -2,6 +2,7 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient, ASGITransport
 from app.main import app
+from tests.auth_support import verified_session_headers as database_session_headers
 
 
 @pytest.mark.asyncio
@@ -9,26 +10,10 @@ async def test_e2e_prompt12_dispatch_picking_packing_loading_ready_for_gate_exit
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # Headers for role separation
-        admin_headers = {
-            "Authorization": "Bearer mock-admin-token",
-            "X-User-Roles": "ADMIN,DISPATCH_MANAGER,WAREHOUSE_MANAGER",
-            "X-User-Name": "admin_user",
-        }
-        dispatch_headers = {
-            "Authorization": "Bearer mock-dispatch-token",
-            "X-User-Roles": "DISPATCH_MANAGER,DISPATCH_OPERATOR",
-            "X-User-Name": "dispatch_manager",
-        }
-        warehouse_headers = {
-            "Authorization": "Bearer mock-wh-token",
-            "X-User-Roles": "WAREHOUSE_MANAGER,STORE_MANAGER",
-            "X-User-Name": "warehouse_manager",
-        }
-        gate_headers = {
-            "Authorization": "Bearer mock-gate-token",
-            "X-User-Roles": "GATE_SECURITY",
-            "X-User-Name": "gate_security",
-        }
+        admin_headers = await database_session_headers("ADMIN")
+        dispatch_headers = await database_session_headers("DISPATCH")
+        warehouse_headers = await database_session_headers("WAREHOUSE")
+        gate_headers = await database_session_headers("GATE_SECURITY")
 
         # -------------------------------------------------------------
         # STEP 1: Verify Finished Goods Availability (PUMP-100 x 10 PCS)
@@ -39,7 +24,7 @@ async def test_e2e_prompt12_dispatch_picking_packing_loading_ready_for_gate_exit
         fg_pump = next((f for f in fg_list if f.get("product_code") == "PUMP-100"), None)
         assert fg_pump is not None, "Finished Good PUMP-100 must exist in FG Store"
         assert float(fg_pump["quantity"]) >= 10.0, f"Expected 10.0 PCS, got {fg_pump['quantity']}"
-        assert fg_pump["status"] == "AVAILABLE"
+        assert fg_pump["status"] == "PUTAWAY_COMPLETED"
         assert fg_pump["store_code"] == "STR-FG-01"
         fg_serial = fg_pump.get("serial_number") or "SN-AO-2026-0001-2E9BE0"
         print(f"[OK] FG Verified: ID={fg_pump['id']}, Serial={fg_serial}, Qty={fg_pump['quantity']}, Store={fg_pump['store_code']}")
@@ -82,6 +67,12 @@ async def test_e2e_prompt12_dispatch_picking_packing_loading_ready_for_gate_exit
                     }
                 ],
             }
+            source = await client.get("/api/v1/assembly/finished-goods-requests/FGR-20260924-0001", headers=admin_headers)
+            assert source.status_code == 200, source.text
+            source_id = source.json()["id"]
+            release = await client.post(f"/api/v1/procurement/finished-goods-requests/{source_id}/ready-to-dispatch", headers=admin_headers)
+            assert release.status_code == 200, release.text
+            create_payload["finished_goods_request_id"] = source_id
             res_create = await client.post("/api/dispatches", headers=dispatch_headers, json=create_payload)
             assert res_create.status_code == 201, f"Create dispatch failed: {res_create.text}"
             e2e_dispatch = res_create.json()

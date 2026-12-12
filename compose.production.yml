@@ -1,0 +1,177 @@
+name: ${COMPOSE_PROJECT_NAME:-warehub360}
+
+x-api: &api
+  image: warehub360-api:${APP_VERSION:-local}
+  build: ./backend/business-service
+  environment:
+    ENVIRONMENT: production
+    PUBLIC_APP_URL: https://${PUBLIC_HOST:?Set PUBLIC_HOST}
+    CORS_ALLOW_ORIGINS: '["https://${PUBLIC_HOST:?Set PUBLIC_HOST}"]'
+    AUTH_COOKIE_SECURE: "true"
+    AUTH_COOKIE_NAME: __Host-warehub_session
+    AUTH_SESSION_SECONDS: ${AUTH_SESSION_SECONDS:-28800}
+    AUTH_REMEMBER_SECONDS: ${AUTH_REMEMBER_SECONDS:-604800}
+    DATABASE_AUTO_CREATE_SCHEMA: "false"
+    DATABASE_LEGACY_SCHEMA_REPAIR: "false"
+    LOG_JSON: "true"
+    KAFKA_ENABLED: "true"
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    EMAIL_HOST: ${EMAIL_HOST:-}
+    EMAIL_PORT: ${EMAIL_PORT:-587}
+    EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+    EMAIL_FROM_NAME: WareHub360
+    PROCUREMENT_EMAIL: ${PROCUREMENT_EMAIL:-}
+    GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite-preview}
+  secrets:
+    - database_url
+    - email_host_password
+    - gemini_api_key
+  networks: [private, egress]
+  init: true
+  security_opt: [no-new-privileges:true]
+
+x-logging: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  business-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ams_business}
+      POSTGRES_USER: ${POSTGRES_USER:-ams_business}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - business-db-data:/var/lib/postgresql/data
+    networks: [private]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: warehub360-kafka:${APP_VERSION:-local}
+    build: ./deploy/kafka
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:?Set KAFKA_CLUSTER_ID}
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes: [kafka-data:/var/lib/kafka/data]
+    networks: [private]
+    healthcheck:
+      test: [CMD-SHELL, /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 40s
+
+  migrate:
+    <<: *api
+    profiles: [tools]
+    command: [python, -m, scripts.migrate_production]
+    depends_on:
+      business-db: {condition: service_healthy}
+
+  business-service:
+    <<: *api
+    restart: unless-stopped
+    logging: *bounded-logs
+    # One worker: APScheduler and outbox relay live inside this process.
+    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000", --no-proxy-headers, --no-access-log]
+    volumes: [media-uploads:/app/media_uploads]
+    depends_on:
+      business-db: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8000/health/ready]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  frontend:
+    image: warehub360-web:${APP_VERSION:-local}
+    build: ./frontend
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment: {NODE_ENV: production, HOST: 0.0.0.0, PORT: "3000"}
+    networks: [private]
+    init: true
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://localhost:3000/login]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  nginx:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?Set PUBLIC_HOST}
+      NGINX_ENVSUBST_FILTER: PUBLIC_HOST
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${TLS_CERT_DIR:?Set absolute TLS_CERT_DIR}:/etc/letsencrypt:ro
+      - acme-webroot:/var/www/certbot:ro
+    networks: [private, egress]
+    depends_on: [frontend, business-service]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD-SHELL, 'wget --no-check-certificate -q -O /dev/null --header="Host: $${PUBLIC_HOST}" https://127.0.0.1/login']
+      interval: 20s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+
+  certbot:
+    image: certbot/certbot:v4.0.0
+    profiles: [certificates]
+    ports: ["80:80"]
+    volumes:
+      - ${TLS_CERT_DIR:?Set absolute TLS_CERT_DIR}:/etc/letsencrypt
+      - acme-webroot:/var/www/certbot
+    networks: [egress]
+
+networks:
+  private: {internal: true}
+  egress: {}
+
+volumes:
+  # External: Compose cannot accidentally create a fresh business database volume.
+  business-db-data:
+    external: true
+    name: ${BUSINESS_DB_VOLUME:?Set the exact existing Docker volume name}
+  media-uploads:
+    external: true
+    name: ${MEDIA_VOLUME:?Set the prepared persistent upload volume name}
+  kafka-data: {}
+  acme-webroot: {}
+
+secrets:
+  postgres_password: {file: ./deploy/secrets/postgres_password}
+  database_url: {file: ./deploy/secrets/database_url}
+  email_host_password: {file: ./deploy/secrets/email_host_password}
+  gemini_api_key: {file: ./deploy/secrets/gemini_api_key}

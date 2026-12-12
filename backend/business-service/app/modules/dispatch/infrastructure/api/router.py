@@ -3,7 +3,9 @@ import datetime
 from decimal import Decimal
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import String, select
+from sqlalchemy import String, select, or_, func
+from typing import Literal
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -25,7 +27,8 @@ from app.modules.dispatch.infrastructure.persistence.repository_impl import (
     SQLAlchemyDriverRepository,
     SQLAlchemyVehicleRepository,
 )
-from app.modules.dispatch.infrastructure.persistence.models import DispatchModel, DriverModel, VehicleModel
+from app.modules.dispatch.infrastructure.persistence.models import DispatchModel, DriverModel, VehicleModel, DispatchGateExceptionModel
+from app.modules.dispatch.infrastructure.inventory import lock_dispatch, reserve_inventory, settle_inventory
 from app.modules.dispatch.infrastructure.api.schemas import (
     DispatchOrderResponse,
     DispatchItemResponse,
@@ -36,6 +39,28 @@ from app.modules.dispatch.infrastructure.api.schemas import (
 from app.security.dependencies import get_current_user, CurrentUser
 
 router = APIRouter(tags=["Finished Goods Dispatch"])
+
+
+class GateExitEvidence(BaseModel):
+    vehicle_verified: bool
+    driver_verified: bool
+    remarks: str | None = Field(default=None, max_length=4000)
+    vehicle_photo_base64: str | None = Field(default=None, max_length=2_000_000)
+
+
+class GateMismatchReport(BaseModel):
+    verification_result: Literal["VEHICLE_MISMATCH", "DRIVER_MISMATCH", "BOTH_MISMATCH"]
+    mismatch_reason: str = Field(min_length=1, max_length=4000)
+    actual_vehicle: str | None = Field(default=None, max_length=64)
+    actual_driver: str | None = Field(default=None, max_length=128)
+
+
+class GateMismatchResolution(BaseModel):
+    resolution_action: Literal["UPDATE_MANIFEST", "CONFIRM_CLEARED"]
+    resolution_notes: str = Field(min_length=1, max_length=4000)
+    new_vehicle_number: str | None = Field(default=None, max_length=64)
+    new_driver_name: str | None = Field(default=None, max_length=128)
+    new_driver_phone: str | None = Field(default=None, max_length=32)
 
 
 def _to_dispatch_dto(o, *, driver_name: str | None = None, vehicle_number: str | None = None) -> DispatchOrderResponse:
@@ -84,6 +109,9 @@ def _to_dispatch_dto(o, *, driver_name: str | None = None, vehicle_number: str |
         route_path=o.route_path,
         route_deviation=o.route_deviation,
         driver_status=o.driver_status,
+        finished_goods_request_id=o.finished_goods_request_id,
+        active_exception=o.active_exception,
+        gate_exit=o.gate_exit,
         created_at=o.created_at,
         updated_at=o.updated_at,
     )
@@ -240,14 +268,34 @@ async def create_dispatch(
 ):
     uc = _get_use_cases(db)
     try:
-        source_request = await db.scalar(select(FinishedGoodsRequestModel).where(
-            FinishedGoodsRequestModel.request_number == cmd.order_number
-        ).with_for_update())
+        if cmd.finished_goods_request_id:
+            try:
+                request_id = uuid.UUID(cmd.finished_goods_request_id)
+            except ValueError:
+                raise HTTPException(422, "Invalid finished goods request ID")
+            source_request = await db.scalar(select(FinishedGoodsRequestModel).where(
+                FinishedGoodsRequestModel.id == request_id).with_for_update())
+            if source_request is None:
+                raise HTTPException(404, "Finished goods request not found")
+        else:
+            source_request = await db.scalar(select(FinishedGoodsRequestModel).where(
+                FinishedGoodsRequestModel.request_number == cmd.order_number
+            ).with_for_update())
+        for item in cmd.items:
+            quantity = Decimal(str(item.quantity_ordered))
+            if not quantity.is_finite() or quantity <= 0 or quantity != quantity.quantize(Decimal("0.0001")):
+                raise HTTPException(422, "Dispatch requires positive quantities with at most four decimal places")
+            if any((item.quantity_reserved, item.quantity_picked, item.quantity_packed, item.quantity_loaded)):
+                raise HTTPException(422, "New dispatch progress must start at zero")
+            item.quantity_available = 0  # resolved from inventory only when reserved
+            item.quantity_pending = item.quantity_ordered
+
         if source_request and source_request.status != "READY_FOR_DISPATCH":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This finished goods request is not ready for dispatch")
         if source_request:
             active_dispatch = await db.scalar(select(DispatchModel.id).where(
-                DispatchModel.order_number == source_request.request_number,
+                or_(DispatchModel.order_number == source_request.request_number,
+                    DispatchModel.finished_goods_request_id == source_request.id),
                 DispatchModel.status != "CANCELLED",
             ).limit(1))
             if active_dispatch:
@@ -282,6 +330,9 @@ async def create_dispatch(
         # Set transport assignments atomically without advancing the draft's
         # picking/packing lifecycle through the separate allocation endpoints.
         dispatch_model = await db.get(DispatchModel, uuid.UUID(order.id))
+        if source_request:
+            dispatch_model.finished_goods_request_id = source_request.id
+            order.finished_goods_request_id = str(source_request.id)
         if assigned_driver:
             order.driver_id = dispatch_model.driver_id = str(assigned_driver.id)
             assigned_driver.status = "ASSIGNED"
@@ -340,6 +391,7 @@ async def update_dispatch_details(
     return response
 
 
+@router.get("/api/v1/dispatch/{dispatch_id}", response_model=DispatchOrderResponse)
 @router.get("/api/dispatches/{dispatch_id}", response_model=DispatchOrderResponse)
 async def get_dispatch(
     dispatch_id: str,
@@ -362,6 +414,8 @@ async def reserve_dispatch_stock(
 ):
     uc = _get_use_cases(db)
     try:
+        locked = await lock_dispatch(db, dispatch_id)
+        await reserve_inventory(db, locked)
         order = await uc.reserve_stock(dispatch_id)
         db.add(NotificationModel(
             id=uuid.uuid4(),
@@ -373,6 +427,9 @@ async def reserve_dispatch_stock(
         ))
         await db.commit()
         return _to_dispatch_dto(order)
+    except HTTPException:
+        await db.rollback()
+        raise
     except ValueError as e:
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -553,32 +610,135 @@ async def verify_dispatch_final(
 
 @router.post("/api/dispatches/{dispatch_id}/dispatch", response_model=DispatchOrderResponse)
 async def dispatch_order(
-    dispatch_id: str,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    _user: CurrentUser = Depends(get_current_user),
+    dispatch_id: str, db: Annotated[AsyncSession, Depends(get_db)],
+    _user: CurrentUser = Depends(get_current_user), evidence: GateExitEvidence | None = None,
 ):
     uc = _get_use_cases(db)
     try:
+        locked = await lock_dispatch(db, dispatch_id)
+        order = await uc.get_dispatch(dispatch_id)
+        order.require_status("READY_FOR_GATE_EXIT")
+        order.require_complete_loading()
+        if evidence and not (evidence.vehicle_verified and evidence.driver_verified):
+            raise HTTPException(409, "Both driver and vehicle verification are required")
+        driver = await db.get(DriverModel, uuid.UUID(order.driver_id))
+        vehicle = await db.get(VehicleModel, uuid.UUID(order.vehicle_id))
+        if not driver or not driver.is_active or driver.status != "ASSIGNED" or not vehicle or not vehicle.is_active or vehicle.status != "ASSIGNED" or not all((
+            vehicle.insurance_valid, vehicle.fitness_valid, vehicle.permit_valid, vehicle.puc_valid,
+        )):
+            raise HTTPException(409, "Assigned driver and vehicle must be active and roadworthy")
+        await settle_inventory(db, locked, _user, ship=True)
         order = await uc.dispatch_order(dispatch_id)
+        locked.gate_exit_details = {
+            "dispatch_id": str(locked.id), "security_officer_id": _user.username,
+            "vehicle_verified": evidence.vehicle_verified if evidence else None,
+            "driver_verified": evidence.driver_verified if evidence else None,
+            "remarks": evidence.remarks if evidence else None,
+            "vehicle_photo_base64": evidence.vehicle_photo_base64 if evidence else None,
+            "status": "DISPATCHED", "exit_completed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
         source_request = await db.scalar(select(FinishedGoodsRequestModel).where(
-            FinishedGoodsRequestModel.request_number == order.order_number
+            or_(FinishedGoodsRequestModel.id == locked.finished_goods_request_id,
+                FinishedGoodsRequestModel.request_number == order.order_number)
         ).with_for_update())
         if source_request:
             source_request.status = "DISPATCHED"
             source_request.updated_at = datetime.datetime.now()
-        db.add(NotificationModel(
-            id=uuid.uuid4(),
-            user_role="DISPATCH",
-            title="Gate Out Approved",
+        db.add(NotificationModel(id=uuid.uuid4(), user_role="DISPATCH", title="Gate Out Approved",
             message=f"Outbound gate exit authorized for Dispatch Order {order.dispatch_number}.",
-            link="/dispatch-gate-out",
-            created_at=datetime.datetime.now(),
-        ))
+            link="/dispatch-gate-out", created_at=datetime.datetime.now()))
+        await db.flush()
+        result = await uc.get_dispatch(dispatch_id)
         await db.commit()
-        return _to_dispatch_dto(order)
-    except ValueError as e:
+        return _to_dispatch_dto(result, driver_name=driver.driver_name, vehicle_number=vehicle.vehicle_number)
+    except HTTPException:
         await db.rollback()
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+        raise
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(409, str(exc))
+
+
+def gate_exception_response(record, order):
+    return {"id": str(record.id), "dispatch_id": str(order.id), "dispatch_number": order.dispatch_number,
+        **{field: getattr(record, field) for field in (
+            "expected_vehicle", "expected_driver", "actual_vehicle", "actual_driver", "verification_result",
+            "mismatch_reason", "security_officer_id", "status", "resolution_action", "resolution_notes",
+            "resolved_by", "resolved_at", "created_at", "updated_at")}}
+
+
+@router.post("/api/v1/dispatch/{dispatch_id}/report-mismatch")
+async def report_gate_mismatch(dispatch_id: str, payload: GateMismatchReport,
+    db: Annotated[AsyncSession, Depends(get_db)], user: CurrentUser = Depends(get_current_user)):
+    order = await lock_dispatch(db, dispatch_id)
+    if order.status != "READY_FOR_GATE_EXIT":
+        raise HTTPException(409, "Mismatch reporting requires READY_FOR_GATE_EXIT")
+    if not payload.mismatch_reason.strip():
+        raise HTTPException(422, "Mismatch reason is required")
+    driver = await db.get(DriverModel, uuid.UUID(order.driver_id)) if order.driver_id else None
+    vehicle = await db.get(VehicleModel, uuid.UUID(order.vehicle_id)) if order.vehicle_id else None
+    record = DispatchGateExceptionModel(dispatch_id=order.id, expected_vehicle=order.vehicle_number or (vehicle.vehicle_number if vehicle else None),
+        expected_driver=order.driver_name or (driver.driver_name if driver else None),
+        actual_vehicle=payload.actual_vehicle, actual_driver=payload.actual_driver,
+        verification_result=payload.verification_result, mismatch_reason=payload.mismatch_reason.strip(),
+        security_officer_id=user.username, status="OPEN")
+    db.add(record)
+    order.status = "GATE_EXIT_MISMATCH"
+    await db.flush()
+    result = gate_exception_response(record, order)
+    await db.commit()
+    return result
+
+
+@router.post("/api/v1/dispatch/{dispatch_id}/resolve-mismatch")
+async def resolve_gate_mismatch(dispatch_id: str, payload: GateMismatchResolution,
+    db: Annotated[AsyncSession, Depends(get_db)], user: CurrentUser = Depends(get_current_user)):
+    order = await lock_dispatch(db, dispatch_id)
+    record = await db.scalar(select(DispatchGateExceptionModel).where(
+        DispatchGateExceptionModel.dispatch_id == order.id, DispatchGateExceptionModel.status == "OPEN").with_for_update())
+    if order.status != "GATE_EXIT_MISMATCH" or not record:
+        raise HTTPException(409, "No active gate mismatch exists for this dispatch")
+    if not payload.resolution_notes.strip():
+        raise HTTPException(422, "Resolution notes are required")
+    old_driver_id, old_vehicle_id = order.driver_id, order.vehicle_id
+    if payload.resolution_action == "UPDATE_MANIFEST":
+        if payload.new_vehicle_number:
+            vehicle = await db.scalar(select(VehicleModel).where(
+                func.upper(VehicleModel.vehicle_number) == payload.new_vehicle_number.strip().upper()).with_for_update())
+            if not vehicle or not vehicle.is_active or (vehicle.status != "AVAILABLE" and str(vehicle.id) != order.vehicle_id):
+                raise HTTPException(409, "Replacement vehicle must be registered, active and available")
+            order.vehicle_id, order.vehicle_number = str(vehicle.id), vehicle.vehicle_number
+            vehicle.status = "ASSIGNED"
+        if payload.new_driver_name:
+            drivers = (await db.scalars(select(DriverModel).where(
+                DriverModel.driver_name == payload.new_driver_name.strip(), DriverModel.is_active.is_(True)).with_for_update())).all()
+            if len(drivers) != 1 or (drivers[0].status != "AVAILABLE" and str(drivers[0].id) != order.driver_id):
+                raise HTTPException(409, "Replacement driver must be uniquely registered, active and available")
+            order.driver_id, order.driver_name = str(drivers[0].id), drivers[0].driver_name
+            drivers[0].status = "ASSIGNED"
+            if payload.new_driver_phone:
+                drivers[0].phone = payload.new_driver_phone
+        # Release replaced transport resources only if no other active shipment
+        # references them. Both replacements and releases commit atomically.
+        for old_id, new_id, model, field in (
+            (old_driver_id, order.driver_id, DriverModel, DispatchModel.driver_id),
+            (old_vehicle_id, order.vehicle_id, VehicleModel, DispatchModel.vehicle_id),
+        ):
+            if old_id and old_id != new_id:
+                used = await db.scalar(select(DispatchModel.id).where(field == old_id,
+                    DispatchModel.id != order.id, DispatchModel.status.notin_(["CANCELLED", "DELIVERED", "CLOSED"])).limit(1))
+                if not used:
+                    previous = await db.get(model, uuid.UUID(old_id), with_for_update=True)
+                    if previous:
+                        previous.status = "AVAILABLE"
+    now = datetime.datetime.now(datetime.timezone.utc)
+    record.status, record.resolution_action = "RESOLVED", payload.resolution_action
+    record.resolution_notes, record.resolved_by = payload.resolution_notes.strip(), user.username
+    record.resolved_at = record.updated_at = now
+    order.status = "READY_FOR_GATE_EXIT"
+    result = gate_exception_response(record, order)
+    await db.commit()
+    return result
 
 
 @router.post("/api/dispatches/{dispatch_id}/transit", response_model=DispatchOrderResponse)
@@ -660,12 +820,16 @@ async def cancel_order(
         if existing_status in {"DISPATCHED", "GATE_OUT", "EXIT_COMPLETED", "IN_TRANSIT", "DELIVERED", "CLOSED", "RETURNED"}:
             raise HTTPException(status_code=409, detail="A dispatch that has left the warehouse cannot be cancelled")
         source_request = await db.scalar(select(FinishedGoodsRequestModel).where(
-            FinishedGoodsRequestModel.request_number == existing.order_number
+            or_(FinishedGoodsRequestModel.id == (uuid.UUID(existing.finished_goods_request_id) if existing.finished_goods_request_id else None),
+                    FinishedGoodsRequestModel.request_number == existing.order_number)
         ).with_for_update())
+        locked = await lock_dispatch(db, dispatch_id)
+        await settle_inventory(db, locked, _user, ship=False)
         order = await uc.cancel_order(dispatch_id)
         if source_request and source_request.status == "DISPATCH_CREATED":
             other_dispatch = await db.scalar(select(DispatchModel.id).where(
-                DispatchModel.order_number == existing.order_number,
+                or_(DispatchModel.order_number == existing.order_number,
+                    DispatchModel.finished_goods_request_id == source_request.id),
                 DispatchModel.id != uuid.UUID(order.id),
                 DispatchModel.status != "CANCELLED",
             ).limit(1))

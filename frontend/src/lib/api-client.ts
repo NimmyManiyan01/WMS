@@ -1,19 +1,13 @@
 /**
  * Central API Client using native fetch.
  * Links frontend components to the backend python business-service (port 8000)
- * and Java auth-service (port 8080).
+ * with Python database-backed authentication.
  */
 import QRCode from "qrcode";
 
 export const BUSINESS_API_URL =
-  (typeof import.meta !== "undefined" &&
-    (import.meta.env?.VITE_BUSINESS_API_URL || import.meta.env?.VITE_BUSINESS_SERVICE_URL)) ||
-  (typeof window !== "undefined"
-    ? window.location.hostname.includes("loca.lt")
-      ? "https://wms-mobile-backend-8000.loca.lt"
-      : `${window.location.protocol}//${window.location.hostname}:8000`
-    : "http://localhost:8000");
-import { clearAuthSession, getAuthToken, storeAuthSession, getUserInfo } from "./auth-utils";
+  import.meta.env.VITE_BUSINESS_API_URL || import.meta.env.VITE_BUSINESS_SERVICE_URL || "";
+import { clearAuthSession, storeAuthSession } from "./auth-utils";
 function getApiErrorMessage(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== "object") return fallback;
 
@@ -85,7 +79,6 @@ function normalizeQuantityValues(value: unknown, key = ""): unknown {
 
 // Request helper with automatic header injection
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const token = getAuthToken();
   const headers = new Headers(options.headers || {});
 
   // Fetch treats a string body as plain text unless its media type is declared.
@@ -94,46 +87,15 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  // Inject Bearer Authorization header if token exists
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
-  } else {
-    // Local dev auto-fallback headers for local environment security dependencies
-    headers.set("Authorization", "Bearer local_dev_mock_token");
-  }
-
-  // Inject user roles and store context headers from session when available
-  try {
-    const userInfo = getUserInfo();
-    // The backend handles role headers before bearer auth. Let the supplier
-    // token supply both the role and the supplier identity for ownership checks.
-    if (userInfo && !(token && userInfo.roles?.includes("SUPPLIER"))) {
-      if (userInfo.roles && userInfo.roles.length > 0 && !headers.has("X-User-Roles")) {
-        headers.set("X-User-Roles", userInfo.roles.join(","));
-      }
-      if ((userInfo.store_id || userInfo.storeId) && !headers.has("X-Store-Id")) {
-        headers.set("X-Store-Id", userInfo.store_id || userInfo.storeId!);
-      }
-      if ((userInfo.store_code || userInfo.storeCode) && !headers.has("X-Store-Code")) {
-        headers.set("X-Store-Code", userInfo.store_code || userInfo.storeCode!);
-      }
-      if (userInfo.username && !headers.has("X-User-Name")) {
-        headers.set("X-User-Name", userInfo.username);
-      }
-      if (userInfo.employee_id && !headers.has("X-Employee-Id")) {
-        headers.set("X-Employee-Id", userInfo.employee_id);
-      }
-    }
-  } catch {
-    // Ignore if running in non-browser context
-  }
-
+  // Browser authentication uses the HttpOnly cookie; no role/identity headers.
   const response = await fetch(url, {
     ...options,
+    credentials: "include",
     headers,
   });
 
   if (!response.ok) {
+    if (response.status === 401) clearAuthSession();
     const errorText = await response.text();
     let errorMessage = "API request failed";
     try {
@@ -163,119 +125,18 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 
 export const api = {
   // Authentication Use Cases
-  async login(
-    username: string,
-    password: string,
-    rememberMe = false,
-  ): Promise<{
-    token: string;
-    username: string;
-    roles: string[];
-    supplierId?: string;
-    mustChangePassword?: boolean;
-    applications?: string[];
-  }> {
-    if (username.startsWith("supplier_")) {
-      const response = await request<any>(
-        `${BUSINESS_API_URL}/api/v1/procurement/auth/supplier-login`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, password }),
-        },
-      );
-      const supplierUser = {
-        token: response.token,
-        username: response.username,
-        roles: ["SUPPLIER"],
-        supplierId: response.supplierId,
-        mustChangePassword: response.mustChangePassword,
-      };
-      storeAuthSession(supplierUser, rememberMe);
-      return supplierUser;
-    }
-    try {
-      const response = await request<any>(`${BUSINESS_API_URL}/api/v1/procurement/auth/dev-login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
-      });
-      const devUser = {
-        token: response.token,
-        username: response.username,
-        roles: response.roles || [],
-        employee_id: response.employee_id,
-        full_name: response.full_name,
-        store_id: response.store_id,
-        store_code: response.store_code,
-        applications: response.applications || [],
-      };
-      storeAuthSession(devUser, rememberMe);
-      return devUser;
-    } catch (e: unknown) {
-      const status =
-        typeof e === "object" && e !== null && "status" in e
-          ? Number((e as { status?: number }).status)
-          : undefined;
-
-      if (status === 401 || status === 403) {
-        throw e;
-      }
-
-      if (!(e instanceof TypeError)) {
-        throw e;
-      }
-
-      console.warn("Dev server login failed, falling back to client-side mock:", e.message);
-      const isProcurement = username.toLowerCase().includes("procurement");
-      const isFinance = username.toLowerCase().includes("finance");
-      const isWarehouse = username.toLowerCase().includes("warehouse");
-      const isGate = username.toLowerCase().includes("gate");
-      const isGrn =
-        username.toLowerCase().includes("grn") || username.toLowerCase().includes("receiving");
-      const isAssembly = username.toLowerCase().includes("assembly");
-      const isStore = username.toLowerCase().includes("store");
-      const mockUser = {
-        token: isFinance
-          ? "mock-jwt-finance-token"
-          : isProcurement
-            ? "mock-jwt-procurement-token"
-            : isWarehouse
-              ? "mock-jwt-warehouse-token"
-              : isGate
-                ? "mock-jwt-gate-entry-token"
-                : isGrn
-                  ? "mock-jwt-grn-token"
-                  : isAssembly
-                    ? "mock-jwt-assembly-manager-token"
-                    : isStore
-                      ? "mock-jwt-store-manager-token"
-                      : "mock-jwt-admin-token",
-        username,
-        roles: isFinance
-          ? ["FINANCE"]
-          : isProcurement
-            ? ["PROCUREMENT"]
-            : isWarehouse
-              ? ["WAREHOUSE"]
-              : isGate
-                ? ["GATE_SECURITY"]
-                : isGrn
-                  ? ["GRN"]
-                  : isAssembly
-                    ? ["ASSEMBLY_MANAGER"]
-                    : isStore
-                      ? ["STORE_MANAGER"]
-                      : ["ADMIN"],
-        employee_id: "EMP-DEV-01",
-        full_name: username,
-        store_code: isStore ? "STR-001" : undefined,
-      };
-      storeAuthSession(mockUser, rememberMe);
-      return mockUser;
-    }
+  async login(username: string, password: string, rememberMe = false): Promise<any> {
+    const user = await request<any>(`${BUSINESS_API_URL}/api/v1/auth/login`, {
+      method: "POST",
+      body: JSON.stringify({ username, password, remember_me: rememberMe, client: "browser" }),
+    });
+    storeAuthSession(user, rememberMe);
+    return user;
   },
 
+  async currentUser(): Promise<any> {
+    return request<any>(`${BUSINESS_API_URL}/api/v1/auth/me`);
+  },
   async changePassword(data: any): Promise<any> {
     return request<any>(`${BUSINESS_API_URL}/api/v1/procurement/auth/change-password`, {
       method: "POST",
@@ -299,8 +160,14 @@ export const api = {
       supplierName: response.supplierName || response.supplier_name || response.username,
       roles: ["SUPPLIER"],
       supplierId: response.supplierId || response.supplier_id,
-      mustChangePassword: false,
+      mustChangePassword: response.mustChangePassword || response.must_change_password,
+      expires_at: response.expires_at,
     };
+    if (supplierUser.mustChangePassword) {
+      clearAuthSession();
+      window.location.replace("/login?setup=1");
+      throw new Error("Set your permanent password to continue");
+    }
     storeAuthSession(supplierUser, true);
     return {
       ...supplierUser,
@@ -319,7 +186,8 @@ export const api = {
 
   async verifyMagicToken(token: string): Promise<any> {
     return request<any>(
-      `${BUSINESS_API_URL}/api/v1/procurement/auth/verify-magic-token?token=${encodeURIComponent(token)}`,
+      `${BUSINESS_API_URL}/api/v1/procurement/auth/verify-magic-token`,
+      { method: "POST", body: JSON.stringify({ token }) },
     );
   },
 
@@ -327,7 +195,8 @@ export const api = {
     return request<any>(`${BUSINESS_API_URL}/api/v1/procurement/rfqs/${rfqId}`);
   },
 
-  logout() {
+  async logout() {
+    await request<void>(`${BUSINESS_API_URL}/api/v1/auth/logout`, { method: "POST" });
     clearAuthSession();
   },
 
@@ -816,10 +685,10 @@ export const api = {
     dispatchId: string,
     payload: { vehicle_verified: boolean; driver_verified: boolean; remarks?: string; vehicle_photo_base64?: string },
   ): Promise<any> {
-    void payload;
     return request<any>(`${BUSINESS_API_URL}/api/dispatches/${encodeURIComponent(dispatchId)}/dispatch`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     });
   },
 
@@ -856,12 +725,6 @@ export const api = {
     });
   },
 
-  async seedSampleDispatches(force = false): Promise<any> {
-    const url = `${BUSINESS_API_URL}/api/v1/dispatch/seed-sample${force ? "?force=true" : ""}`;
-    return request<any>(url, {
-      method: "POST",
-    });
-  },
   async getDashboardStats(): Promise<any> {
     return request<any>(`${BUSINESS_API_URL}/api/dashboard/stats`);
   },
@@ -874,11 +737,6 @@ export const api = {
     });
   },
 
-  async resetGateEntries(): Promise<any> {
-    return request<any>(`${BUSINESS_API_URL}/api/gate-entries/reset-dev-entries`, {
-      method: "POST",
-    });
-  },
 
   async scanGateEntry(formData: FormData): Promise<any> {
     return request<any>(`${BUSINESS_API_URL}/api/gate-entries/scan`, {
@@ -912,16 +770,11 @@ export const api = {
       throw new Error("Allow pop-ups to print the gate pass");
     }
 
-    const token = getAuthToken();
-    const headers = new Headers();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
-    } else {
-      headers.set("Authorization", "Bearer local_dev_mock_token");
-    }
+      const headers = new Headers();
 
     try {
       const response = await fetch(`${BUSINESS_API_URL}/api/gate-entries/${id}/pass`, {
+        credentials: "include",
         headers,
       });
 
@@ -1531,17 +1384,12 @@ export const api = {
     );
   },
   async downloadPoPdf(id: string, poNumber?: string): Promise<void> {
-    const token = getAuthToken();
-    const headers = new Headers();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
-    } else {
-      headers.set("Authorization", "Bearer local_dev_mock_token");
-    }
+      const headers = new Headers();
 
     const response = await fetch(
       `${BUSINESS_API_URL}/api/v1/procurement/purchase-orders/${id}/pdf`,
       {
+        credentials: "include",
         headers,
       },
     );
@@ -2736,9 +2584,7 @@ export const api = {
     formData: FormData,
     context?: { grnId?: string; itemCode?: string },
   ): Promise<any> {
-    const token = getAuthToken();
-    const headers: Record<string, string> = {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
+      const headers: Record<string, string> = {};
     let resolvedLineId = grnLineId;
     if (context?.grnId && context.itemCode) {
       const detail = await request<any>(
@@ -2758,6 +2604,7 @@ export const api = {
       `${BUSINESS_API_URL}/api/receiving/grn/lines/${encodeURIComponent(resolvedLineId)}/damage-evidence${queryString ? `?${queryString}` : ""}`,
       {
         method: "POST",
+        credentials: "include",
         headers,
         body: formData,
       },
@@ -2818,11 +2665,10 @@ export const api = {
     );
   },
   async uploadGrnDocument(grnId: string, formData: FormData): Promise<any> {
-    const token = getAuthToken();
-    const headers: Record<string, string> = {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
+      const headers: Record<string, string> = {};
     const res = await fetch(`${BUSINESS_API_URL}/api/receiving/grn/${grnId}/documents`, {
       method: "POST",
+      credentials: "include",
       headers,
       body: formData,
     });

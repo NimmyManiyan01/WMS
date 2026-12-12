@@ -4,6 +4,8 @@ Provides automatic sequential Store, Zone & Bin Code generation, Store -> Zone -
 Store Manager User provisioning, Bin QR codes, and strict IDOR protection.
 """
 from __future__ import annotations
+from app.security.passwords import hash_password
+from app.config.settings import get_settings
 
 import hashlib
 import json
@@ -154,63 +156,11 @@ def _to_manager_response(mgr: StoreManagerUserModel, store: Optional[StoreModel]
 
 
 def _store_manager_matches(store: StoreModel, user: CurrentUser) -> bool:
-    """Check if a store belongs to the authenticated store manager."""
-    identifiers = {
-        str(user.subject or "").strip().lower(),
-        str(user.username or "").strip().lower(),
-    }
-    identifiers.discard("")
-    if user.raw_claims:
-        if "store_id" in user.raw_claims and user.raw_claims["store_id"]:
-            if str(store.id).lower() == str(user.raw_claims["store_id"]).lower():
-                return True
-        if "store_code" in user.raw_claims and user.raw_claims["store_code"]:
-            if store.store_code.lower() == str(user.raw_claims["store_code"]).lower():
-                return True
-        if "employee_id" in user.raw_claims and user.raw_claims["employee_id"]:
-            identifiers.add(str(user.raw_claims["employee_id"]).strip().lower())
-        if "full_name" in user.raw_claims and user.raw_claims["full_name"]:
-            identifiers.add(str(user.raw_claims["full_name"]).strip().lower())
-        if "username" in user.raw_claims and user.raw_claims["username"]:
-            identifiers.add(str(user.raw_claims["username"]).strip().lower())
-
-    if store.store_manager_id and store.store_manager_id.strip().lower() in identifiers:
-        return True
-    if store.store_manager_name and store.store_manager_name.strip().lower() in identifiers:
-        return True
-
-    return False
+    return bool(user.raw_claims.get("store_id") and str(store.id) == str(user.raw_claims["store_id"]))
 
 
 async def _is_store_authorized(session: AsyncSession, store: StoreModel, user: CurrentUser) -> bool:
-    """Check if the user is authorized for the given store (Warehouse/Admin or assigned Store Manager)."""
-    if _is_warehouse_or_admin(user):
-        return True
-    if _store_manager_matches(store, user):
-        return True
-
-    identifiers = {
-        str(user.subject or "").strip().lower(),
-        str(user.username or "").strip().lower(),
-        str(user.raw_claims.get("employee_id") or "").strip().lower() if user.raw_claims else "",
-        str(user.raw_claims.get("username") or "").strip().lower() if user.raw_claims else "",
-        str(user.raw_claims.get("sub") or "").strip().lower() if user.raw_claims else "",
-    }
-    identifiers.discard("")
-    if not identifiers:
-        return False
-
-    mgr_stmt = select(StoreManagerUserModel).where(
-        StoreManagerUserModel.store_id == store.id,
-        or_(
-            func.lower(StoreManagerUserModel.username).in_(identifiers),
-            func.lower(StoreManagerUserModel.employee_id).in_(identifiers),
-            func.lower(StoreManagerUserModel.full_name).in_(identifiers),
-            func.lower(StoreManagerUserModel.email).in_(identifiers),
-        )
-    )
-    res = await session.execute(mgr_stmt)
-    return res.scalars().first() is not None
+    return _is_warehouse_or_admin(user) or _store_manager_matches(store, user)
 
 
 async def _resolve_store(session: AsyncSession, id_or_code: str) -> Optional[StoreModel]:
@@ -416,6 +366,7 @@ async def list_store_managers(
     stmt = (
         select(StoreManagerUserModel)
         .options(selectinload(StoreManagerUserModel.store))
+        .where(func.replace(func.upper(StoreManagerUserModel.role), " ", "_") == "STORE_MANAGER")
         .order_by(StoreManagerUserModel.employee_id.asc())
     )
     res = await uow.session.execute(stmt)
@@ -464,7 +415,7 @@ async def create_store_manager(
         )
 
     now = datetime.now(timezone.utc)
-    hashed_pwd = hashlib.sha256(payload.password.encode()).hexdigest()
+    hashed_pwd = hash_password(payload.password)
 
     new_manager = StoreManagerUserModel(
         id=uuid.uuid4(),
@@ -544,7 +495,7 @@ async def update_store_manager(
     if payload.email:
         mgr.email = payload.email.strip().lower()
     if payload.password:
-        mgr.password_hash = hashlib.sha256(payload.password.encode()).hexdigest()
+        mgr.password_hash = hash_password(payload.password)
     if payload.status:
         mgr.status = payload.status.strip().upper()
     if payload.role is not None:
@@ -1106,6 +1057,10 @@ async def list_stores(
     user: CurrentUser = Depends(get_current_user),
 ) -> List[StoreResponse]:
     stmt = select(StoreModel).order_by(StoreModel.store_code.asc())
+    is_dispatch = "DISPATCH" in user.roles and not _is_warehouse_or_admin(user)
+    if is_dispatch:
+        from app.modules.dispatch.infrastructure.inventory import fg_store_filter
+        stmt = stmt.where(fg_store_filter())
 
     if status_filter and status_filter.upper() != "ALL":
         stmt = stmt.where(func.upper(StoreModel.status) == status_filter.strip().upper())
@@ -1135,7 +1090,7 @@ async def list_stores(
     b_counts_res = await uow.session.execute(b_counts_stmt)
     b_counts_map = {row[0]: row[1] for row in b_counts_res.fetchall()}
 
-    if not _is_warehouse_or_admin(user):
+    if not _is_warehouse_or_admin(user) and not is_dispatch:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: Only Warehouse or Admin users can view the global Store Master list.",

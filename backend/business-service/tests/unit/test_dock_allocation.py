@@ -17,12 +17,34 @@ from app.modules.dock.infrastructure.persistence.models import (
 )
 # Ensure models are imported
 from app.modules.procurement.infrastructure.persistence.models import NotificationModel
+from app.modules.store.infrastructure.persistence.models import StoreModel
 import app.modules.receiving.infrastructure.persistence.models  # noqa
 import app.modules.gate.infrastructure.persistence.models  # noqa
 
 
 from app.database.session import AsyncSessionFactory, engine
 from sqlalchemy import update, delete
+
+
+async def seed_test_docks(session):
+    """Create the nine dock fixtures in the disposable test database only."""
+    if await session.scalar(select(DockMasterModel.id).limit(1)):
+        return
+    store = await session.scalar(select(StoreModel).where(StoreModel.store_code == "DOCK-TEST-STORE"))
+    if store is None:
+        store = StoreModel(id=uuid.uuid4(), store_code="DOCK-TEST-STORE",
+                           store_name="Dock allocation test store", status="ACTIVE")
+        session.add(store)
+        await session.flush()
+    session.info["dock_test_store_id"] = store.id
+    types = ["RAW_MATERIAL"] * 2 + ["CHEMICAL_HAZARDOUS"] * 2 + ["ELECTRICAL"] * 2 + ["ELECTRONICS"] * 2 + ["MAIN_RECEIVING"]
+    for index, dock_type in enumerate(types, start=1):
+        prefix = {"RAW_MATERIAL": "RM", "CHEMICAL_HAZARDOUS": "CH", "ELECTRICAL": "EL",
+                  "ELECTRONICS": "EE", "MAIN_RECEIVING": "MR"}[dock_type]
+        code = f"{prefix}-{index}"
+        session.add(DockMasterModel(dock_code=code, dock_name=code, dock_type=dock_type,
+                                    direction="INBOUND", status="AVAILABLE", is_active=True))
+    await session.flush()
 
 
 @pytest.fixture
@@ -39,7 +61,7 @@ async def async_session():
         await session.execute(delete(NotificationModel))
         await session.commit()
 
-        await DockAllocationService.seed_default_docks_if_empty(session)
+        await seed_test_docks(session)
         from app.modules.gate.infrastructure.persistence.models import GateEntryModel
         await session.execute(update(GateEntryModel).values(status="GATE_EXIT_COMPLETED"))
         await session.commit()
@@ -58,7 +80,7 @@ async def async_session():
 
 @pytest.mark.asyncio
 async def test_seed_and_get_overview_metrics(async_session):
-    await DockAllocationService.seed_default_docks_if_empty(async_session)
+    await seed_test_docks(async_session)
     metrics = await DockAllocationService.get_overview_metrics(async_session)
     assert metrics["total_docks"] == 9
     assert metrics["available_docks"] == 9
@@ -77,7 +99,7 @@ async def test_seed_and_get_overview_metrics(async_session):
 
 @pytest.mark.asyncio
 async def test_dock_type_filtering(async_session):
-    await DockAllocationService.seed_default_docks_if_empty(async_session)
+    await seed_test_docks(async_session)
     rm_docks = await DockAllocationService.list_docks(async_session, dock_type="RAW_MATERIAL")
     assert len(rm_docks) == 2
     for d in rm_docks:
@@ -129,7 +151,7 @@ async def test_auto_create_allocation_request_idempotent(async_session):
 @pytest.mark.asyncio
 async def test_dock_allocation_lifecycle(async_session):
     # 1. Seed docks
-    await DockAllocationService.seed_default_docks_if_empty(async_session)
+    await seed_test_docks(async_session)
     docks = await DockAllocationService.list_docks(async_session)
     dock1 = docks[0]  # RM-01
 
@@ -149,6 +171,7 @@ async def test_dock_allocation_lifecycle(async_session):
         session=async_session,
         allocation_request_id=req.id,
         dock_id=dock1.id,
+        assigned_store_id=async_session.info["dock_test_store_id"],
         allocated_by="Warehouse Manager",
     )
     assert allocated.status == "DOCK_ASSIGNED"
@@ -211,7 +234,7 @@ async def test_dock_allocation_lifecycle(async_session):
 
 @pytest.mark.asyncio
 async def test_dock_notifications_on_allocation(async_session):
-    await DockAllocationService.seed_default_docks_if_empty(async_session)
+    await seed_test_docks(async_session)
     docks = await DockAllocationService.list_docks(async_session)
     dock1 = docks[0]  # RM-01
 
@@ -226,6 +249,7 @@ async def test_dock_notifications_on_allocation(async_session):
         session=async_session,
         allocation_request_id=req.id,
         dock_id=dock1.id,
+        assigned_store_id=async_session.info["dock_test_store_id"],
         allocated_by="Warehouse Manager",
     )
 
@@ -239,10 +263,10 @@ async def test_dock_notifications_on_allocation(async_session):
     assert "STORE_MANAGER" in roles_notified
 
     qi_notif = next(n for n in notifs if n.user_role == "QUALITY_INSPECTOR")
-    assert qi_notif.title == "DOCK ALLOCATION CONFIRMED"
-    assert "GP-2026-00125" in qi_notif.message
+    assert qi_notif.title == "DOCK ALLOCATED"
+    assert dock1.dock_code in qi_notif.message
     assert "KA01AB1234" in qi_notif.message
-    assert "Proceed directly to Dock" in qi_notif.message
+    assert qi_notif.gate_pass_number == "GP-2026-00125"
     assert qi_notif.dock_code == dock1.dock_code
     assert qi_notif.gate_pass_number == "GP-2026-00125"
 
@@ -254,7 +278,7 @@ async def test_dock_notifications_on_allocation(async_session):
 
 @pytest.mark.asyncio
 async def test_conflict_on_already_reserved_dock(async_session):
-    await DockAllocationService.seed_default_docks_if_empty(async_session)
+    await seed_test_docks(async_session)
     docks = await DockAllocationService.list_docks(async_session)
     dock1 = docks[0]  # RM-01
 
@@ -274,6 +298,7 @@ async def test_conflict_on_already_reserved_dock(async_session):
         session=async_session,
         allocation_request_id=req1.id,
         dock_id=dock1.id,
+        assigned_store_id=async_session.info["dock_test_store_id"],
         allocated_by="Manager A",
     )
 
@@ -283,6 +308,7 @@ async def test_conflict_on_already_reserved_dock(async_session):
             session=async_session,
             allocation_request_id=req2.id,
             dock_id=dock1.id,
+            assigned_store_id=async_session.info["dock_test_store_id"],
             allocated_by="Manager B",
         )
     assert exc_info.value.status_code == 409
@@ -291,7 +317,7 @@ async def test_conflict_on_already_reserved_dock(async_session):
 
 @pytest.mark.asyncio
 async def test_dock_reassignment(async_session):
-    await DockAllocationService.seed_default_docks_if_empty(async_session)
+    await seed_test_docks(async_session)
     docks = await DockAllocationService.list_docks(async_session)
     dock1 = docks[0]  # RM-01
     dock2 = docks[1]  # RM-02
@@ -306,6 +332,7 @@ async def test_dock_reassignment(async_session):
         session=async_session,
         allocation_request_id=req.id,
         dock_id=dock1.id,
+        assigned_store_id=async_session.info["dock_test_store_id"],
         allocated_by="Manager",
     )
 

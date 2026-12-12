@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 import uuid
+from decimal import Decimal
 
 class DispatchStatus(str, Enum):
     DRAFT = "DRAFT"
@@ -17,6 +18,7 @@ class DispatchStatus(str, Enum):
     LOADING_STARTED = "LOADING_STARTED"
     LOADING_VERIFIED = "LOADING_VERIFIED"
     READY_FOR_GATE_EXIT = "READY_FOR_GATE_EXIT"
+    GATE_EXIT_MISMATCH = "GATE_EXIT_MISMATCH"
     DISPATCHED = "DISPATCHED"
     IN_TRANSIT = "IN_TRANSIT"
     DELIVERED = "DELIVERED"
@@ -47,7 +49,7 @@ class DispatchOrder:
     dispatch_number: str = field(default_factory=lambda: f"FG-DISP-{datetime.now().year}-{uuid.uuid4().hex[:6].upper()}")
     order_number: str = ""
     customer_name: str = ""
-    warehouse_id: str = "WH-01"
+    warehouse_id: str = ""
     dispatch_type: str | None = "Standard"
     status: DispatchStatus = DispatchStatus.DRAFT
     items: list[DispatchItem] = field(default_factory=list)
@@ -69,22 +71,37 @@ class DispatchOrder:
     transporter: str | None = None
     notes: str | None = None
     current_location: str | None = None
-    distance_travelled_km: float = 0.0
-    remaining_distance_km: float = 0.0
-    eta_minutes: float = 0.0
+    distance_travelled_km: float | None = None
+    remaining_distance_km: float | None = None
+    eta_minutes: float | None = None
     route_path: str | None = None
     route_deviation: str | None = None
     driver_status: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     recorded_events: list[object] = field(default_factory=list, repr=False)
+    finished_goods_request_id: str | None = None
+    active_exception: dict | None = None
+    gate_exit: dict | None = None
+
+    def require_status(self, *allowed):
+        if self.status.value not in allowed:
+            raise ValueError(f"Invalid dispatch status {self.status.value}; required: {', '.join(allowed)}")
+
+    def require_complete_loading(self):
+        if not self.items or any(item.quantity_ordered <= 0 or not (
+            item.quantity_ordered == item.quantity_reserved == item.quantity_picked == item.quantity_packed == item.quantity_loaded
+        ) for item in self.items):
+            raise ValueError("Every mandatory item must be fully reserved, picked, packed and loaded")
+        if not self.driver_id or not self.vehicle_id or not self.route_code:
+            raise ValueError("Driver, vehicle and route assignment are required")
 
     @classmethod
     def create(
         cls,
         order_number: str,
         customer_name: str,
-        warehouse_id: str = "WH-01",
+        warehouse_id: str = "",
         dispatch_type: str | None = "Standard",
         items: list[DispatchItem] | None = None,
         delivery_address: str | None = None,
@@ -132,6 +149,9 @@ class DispatchOrder:
         return order
 
     def reserve_stock(self) -> None:
+        self.require_status("DRAFT")
+        if not self.items or any(item.quantity_ordered <= 0 for item in self.items):
+            raise ValueError("Dispatch requires positive item quantities")
         for item in self.items:
             qty_to_reserve = item.quantity_ordered
             if item.quantity_available < qty_to_reserve:
@@ -140,12 +160,13 @@ class DispatchOrder:
                     f"Available: {item.quantity_available}, Required: {qty_to_reserve}"
                 )
             item.quantity_reserved = qty_to_reserve
-            item.quantity_available = max(0.0, item.quantity_available - qty_to_reserve)
+            item.quantity_available = float(max(Decimal(0), Decimal(str(item.quantity_available)) - Decimal(str(qty_to_reserve))))
             item.status = "RESERVED"
         self.status = DispatchStatus.STOCK_RESERVED
         self.updated_at = datetime.now(timezone.utc)
 
     def start_picking(self) -> None:
+        self.require_status("STOCK_RESERVED")
         self.status = DispatchStatus.PICKING_IN_PROGRESS
         self.updated_at = datetime.now(timezone.utc)
 
@@ -176,6 +197,7 @@ class DispatchOrder:
         self.updated_at = datetime.now(timezone.utc)
 
     def start_packing(self) -> None:
+        self.require_status("PICKED")
         self.status = DispatchStatus.PACKING_IN_PROGRESS
         self.updated_at = datetime.now(timezone.utc)
 
@@ -200,54 +222,71 @@ class DispatchOrder:
         self.updated_at = datetime.now(timezone.utc)
 
     def allocate_driver(self, driver_id: str) -> None:
+        self.require_status("PACKED")
         self.driver_id = driver_id
         self.status = DispatchStatus.DRIVER_ALLOCATED
         self.updated_at = datetime.now(timezone.utc)
 
     def allocate_vehicle(self, vehicle_id: str) -> None:
+        self.require_status("DRIVER_ALLOCATED")
         self.vehicle_id = vehicle_id
         self.status = DispatchStatus.VEHICLE_ALLOCATED
         self.updated_at = datetime.now(timezone.utc)
 
     def assign_route(self, route_code: str) -> None:
+        self.require_status("VEHICLE_ALLOCATED")
         self.route_code = route_code
         self.status = DispatchStatus.ROUTE_ASSIGNED
         self.updated_at = datetime.now(timezone.utc)
 
     def start_loading(self) -> None:
+        self.require_status("ROUTE_ASSIGNED")
         self.status = DispatchStatus.LOADING_STARTED
         self.updated_at = datetime.now(timezone.utc)
 
     def verify_loading(self) -> None:
+        self.require_status("LOADING_STARTED")
+        if any(item.quantity_packed != item.quantity_ordered or item.quantity_packed <= 0 for item in self.items):
+            raise ValueError("Complete mandatory packing before verifying loading")
         for item in self.items:
-            item.quantity_loaded = float(item.quantity_packed or item.quantity_ordered)
+            item.quantity_loaded = float(item.quantity_packed)
+            item.quantity_pending = 0.0
             item.status = "LOADED"
         self.status = DispatchStatus.LOADING_VERIFIED
         self.updated_at = datetime.now(timezone.utc)
 
     def verify_final(self) -> None:
+        self.require_status("LOADING_VERIFIED")
+        self.require_complete_loading()
         self.status = DispatchStatus.READY_FOR_GATE_EXIT
         self.updated_at = datetime.now(timezone.utc)
 
     def dispatch(self) -> None:
+        self.require_status("READY_FOR_GATE_EXIT")
+        self.require_complete_loading()
         for item in self.items:
             item.status = "DISPATCHED"
         self.status = DispatchStatus.DISPATCHED
         self.updated_at = datetime.now(timezone.utc)
 
     def transit(self) -> None:
+        self.require_status("DISPATCHED")
         self.status = DispatchStatus.IN_TRANSIT
         self.updated_at = datetime.now(timezone.utc)
 
     def deliver(self) -> None:
+        self.require_status("IN_TRANSIT")
         self.status = DispatchStatus.DELIVERED
         self.updated_at = datetime.now(timezone.utc)
 
     def close(self) -> None:
+        self.require_status("DELIVERED")
         self.status = DispatchStatus.CLOSED
         self.updated_at = datetime.now(timezone.utc)
 
     def cancel(self) -> None:
+        if self.status in {DispatchStatus.DISPATCHED, DispatchStatus.IN_TRANSIT, DispatchStatus.DELIVERED, DispatchStatus.CLOSED}:
+            raise ValueError("A dispatched shipment cannot release its stock by cancellation")
         self.status = DispatchStatus.CANCELLED
         self.updated_at = datetime.now(timezone.utc)
 

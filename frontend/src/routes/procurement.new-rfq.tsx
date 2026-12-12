@@ -209,7 +209,7 @@ function NewRfq() {
       warehouse: mr.warehouseId || mr.warehouse_id || mr.warehouse || "Main Warehouse",
       required_delivery_date:
         mr.requiredDate || mr.required_date
-          ? String(mr.requiredDate || mr.required_date).split("T")[0]
+          ? (String(mr.requiredDate || mr.required_date).split("T")[0] ?? "")
           : "",
       remarks: mr.remarks || "",
     }));
@@ -305,7 +305,8 @@ function NewRfq() {
         let fromRequestId = new URLSearchParams(window.location.search).get("fromRequestId");
         if (!fromRequestId && typeof window !== "undefined") {
           const match = window.location.href.match(/fromRequestId=([^&]+)/);
-          if (match) fromRequestId = decodeURIComponent(match[1]);
+          const matchedRequestId = match?.[1];
+          if (matchedRequestId) fromRequestId = decodeURIComponent(matchedRequestId);
         }
 
         if (fromRequestId) {

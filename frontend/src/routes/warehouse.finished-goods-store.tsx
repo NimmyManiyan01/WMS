@@ -22,12 +22,14 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api-client";
+import { hasRole } from "@/lib/auth-utils";
 
 export const Route = createFileRoute("/warehouse/finished-goods-store")({ component: FinishedGoodsStore });
 type Tab = "putaway" | "pickup" | "inventory";
 type DeleteTarget = { type: "zone" | "bin"; item: any } | null;
 
 function FinishedGoodsStore() {
+  const canExecutePutaway = hasRole(["STORE_MANAGER", "STORE_KEEPER", "ADMIN", "SUPERUSER"]);
   const [tab, setTab] = useState<Tab>("putaway");
   const [store, setStore] = useState<any>(null);
   const [putaways, setPutaways] = useState<any[]>([]);
@@ -68,7 +70,7 @@ function FinishedGoodsStore() {
       }), api.getPutawayTasks().catch(() => []),
       api.getPickupTasks().catch(() => []), api.getInventoryLocationBalances().catch(() => []),
     ]);
-    const storeRows = Array.isArray(stores) ? stores : Array.isArray(stores?.items) ? stores.items : [];
+    const storeRows = Array.isArray(stores) ? stores : [];
     const fg = storeRows.find((s: any) => {
       const storeType = String(s.store_type || s.storeType || "").toUpperCase().replace(/[\s-]+/g, "_");
       const storeName = String(s.store_name || s.storeName || "").toUpperCase();
@@ -105,7 +107,7 @@ function FinishedGoodsStore() {
 
   const pendingPutaways = useMemo(() => putaways.filter((t) => !["COMPLETED", "STORED", "PUTAWAY_COMPLETED"].includes(String(t.status).toUpperCase())), [putaways]);
   const pendingPickups = useMemo(() => pickups.filter((t) => !["COMPLETED", "CANCELLED"].includes(String(t.status).toUpperCase())), [pickups]);
-  const storedUnits = inventory.reduce((sum, row) => sum + Number(row.available_quantity || row.quantity || 0), 0);
+  const storedUnits = inventory.reduce((sum, row) => sum + Number(row.available_quantity ?? row.quantity ?? 0), 0);
   const selectedZone = zones.find((zone) => zone.id === selectedZoneId) || zones[0];
   const nextZoneName = nextOrderedName("Zone", zoneHistory.map((zone) => zone.zone_name), 1);
   const nextBinName = nextOrderedName(
@@ -314,7 +316,7 @@ function FinishedGoodsStore() {
         </div>
       </Card>
       <div className="flex gap-2 overflow-x-auto rounded-2xl border bg-card p-2">{([["putaway", "Putaway Tasks", PackageCheck], ["pickup", "Pickup & Dispatch", Truck], ["inventory", "Store Inventory", Boxes]] as const).map(([value, label, Icon]) => <Button key={value} variant={tab === value ? "default" : "ghost"} className="shrink-0 rounded-xl" onClick={() => setTab(value)}><Icon className="mr-2 size-4" />{label}</Button>)}<Button variant="ghost" className="ml-auto shrink-0 rounded-xl" onClick={() => void load()}><RefreshCw className={loading ? "mr-2 size-4 animate-spin" : "mr-2 size-4"} />Refresh</Button></div>
-      {tab === "putaway" && <Card className="rounded-2xl p-5"><h2 className="text-lg font-bold">Assembly Finished Goods Putaway</h2><p className="text-sm text-muted-foreground">Scan the finished-product QR after Assembly completes production.</p><QrScanWidget onDetected={(code) => void scanAndStore(code)} disabled={busy} /><TaskList tasks={pendingPutaways} empty="No Assembly finished-goods are waiting for putaway." onViewQr={(task) => void viewTaskQr(task)} /></Card>}
+      {tab === "putaway" && <Card className="rounded-2xl p-5"><h2 className="text-lg font-bold">Assembly Finished Goods Putaway</h2><p className="text-sm text-muted-foreground">Scan the finished-product QR after Assembly completes production.</p>{canExecutePutaway ? <QrScanWidget onDetected={(code) => void scanAndStore(code)} disabled={busy} /> : <p className="mt-3 text-sm text-muted-foreground">Putaway tracking is read-only for Warehouse. Assigned Store personnel confirm physical putaway.</p>}<TaskList tasks={pendingPutaways} empty="No Assembly finished-goods are waiting for putaway." onViewQr={(task) => void viewTaskQr(task)} /></Card>}
       {tab === "pickup" && <Card className="rounded-2xl p-5"><h2 className="text-lg font-bold">Finished Goods Pickup & Dispatch</h2><p className="text-sm text-muted-foreground">Monitor finished goods issued from this store for dispatch.</p><TaskList tasks={pickups} empty="No finished-goods pickup tasks." /></Card>}
       {tab === "inventory" && <Card className="rounded-2xl p-5"><h2 className="text-lg font-bold">Finished Goods Inventory</h2><p className="text-sm text-muted-foreground">Current quantity stored by material and location.</p><div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b text-xs uppercase text-muted-foreground"><tr><th className="p-3">Material</th><th className="p-3">Location</th><th className="p-3">Available</th><th className="p-3">Total</th></tr></thead><tbody>{inventory.map((row, i) => <tr key={row.id || i} className="border-b last:border-0"><td className="p-3 font-semibold">{row.material_name || row.material_code}</td><td className="p-3 font-mono text-muted-foreground">{row.zone_code && row.bin_code ? `${row.zone_code} / ${row.bin_code}` : row.location_code || "—"}</td><td className="p-3 font-bold text-emerald-600">{row.available_quantity ?? 0}</td><td className="p-3">{row.quantity ?? row.total_quantity ?? 0}</td></tr>)}</tbody></table>{!loading && inventory.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No finished goods stored yet.</p>}</div></Card>}
     </div>

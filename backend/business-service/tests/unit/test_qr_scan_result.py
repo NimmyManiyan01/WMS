@@ -6,6 +6,7 @@ from app.database.session import get_uow
 from app.modules.receiving.infrastructure.api.router import lookup_qr_code
 from app.security.dependencies import CurrentUser
 from fastapi import HTTPException
+from app.modules.receiving.infrastructure.persistence.models import GrnBatchQrModel
 
 
 @pytest.mark.asyncio
@@ -18,7 +19,9 @@ async def test_qr_lookup_good_stock_item():
             permissions=["receiving:read"],
             raw_claims={},
         )
-        # MAT-001 in DB
+        uow.session.add(GrnBatchQrModel(
+            item_code="MAT-001", qr_code="QR-MAT-MAT-001", qr_payload='{"item_code":"MAT-001"}'))
+        await uow.session.commit()
         res = await lookup_qr_code(code="QR-MAT-MAT-001", uow=uow, _user=user)
         assert res.material_code == "MAT-001"
         assert res.stock_status == "AVAILABLE"

@@ -11,8 +11,14 @@ Integration tests for FastAPI REST APIs:
 import base64
 import pytest
 from httpx import ASGITransport, AsyncClient
+import uuid
+from datetime import date
 
 from app.main import app
+from app.database.session import AsyncSessionFactory
+from app.modules.procurement.infrastructure.persistence.models import PurchaseOrderModel
+from app.modules.store.infrastructure.persistence.models import StoreManagerUserModel
+from app.security.passwords import hash_password
 
 
 @pytest.fixture
@@ -21,11 +27,28 @@ def anyio_backend():
 
 
 @pytest.fixture
-async def client():
+async def client(isolated_schema):
+    password = "gate-api-test-password-123"
+    async with AsyncSessionFactory() as db:
+        db.add(StoreManagerUserModel(id=uuid.uuid4(), store_id=None,
+            employee_id="EMP-GATE-API-TEST", username="gate-api-test",
+            full_name="Gate API Test", email="gate-api-test@example.invalid",
+            role="GATE_SECURITY", applications=["WMS"], password_hash=hash_password(password),
+            status="ACTIVE"))
+        for number in ("PO-1001", "PO-1003", "PO-1003-DIFF", "PO-1004", "PO-1005"):
+            db.add(PurchaseOrderModel(id=uuid.uuid4(), po_number=number,
+                po_date=date(2026, 9, 1), status="ISSUED", supplier_name="Isolated Test Supplier",
+                supplier_email="supplier@example.invalid", warehouse_id="WH-TEST",
+                delivery_warehouse_name="Main Warehouse"))
+        await db.commit()
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://testserver",
+        headers={"Origin": "http://test"},
     ) as ac:
+        login = await ac.post("/api/v1/auth/login", json={
+            "username": "gate-api-test", "password": password})
+        assert login.status_code == 200, login.text
         yield ac
 
 
@@ -76,11 +99,11 @@ async def test_anpr_ocr_preview_full_match(client: AsyncClient):
 @pytest.mark.anyio
 async def test_purchase_order_lookup_endpoint(client: AsyncClient):
     """Verify /api/gate/test/purchase-orders returns stored PO records."""
-    response = await client.get("/api/gate/test/purchase-orders")
+    response = await client.get("/api/v1/procurement/purchase-orders")
     assert response.status_code == 200, f"PO List failed: {response.text}"
     records = response.json()
     assert isinstance(records, list)
-    po_numbers = [r["poNumber"] for r in records]
+    po_numbers = [r.get("po_number", r.get("poNumber")) for r in records]
     assert "PO-1001" in po_numbers
 
 
@@ -104,15 +127,13 @@ async def test_anpr_ocr_preview_unscheduled_arrival(client: AsyncClient):
 @pytest.mark.anyio
 async def test_gate_entry_lifecycle_create_verify_lookup(client: AsyncClient):
     """Test full Gate Entry lifecycle: Reset -> Create -> Lookup -> Supervisor Approval."""
-    # 1. Reset dev entries
-    reset_res = await client.post("/api/gate-entries/reset-dev-entries")
-    assert reset_res.status_code == 200
-
     # 2. Create Gate Entry
     img_b64 = make_dummy_image_base64()
     create_payload = {
         "vehiclePlate": "KA-05-MN-5678",
         "poNumber": "PO-1001",
+        "supplier_name": "Isolated Test Supplier",
+        "total_quantity": 12,
         "documentImageBase64": img_b64,
     }
 
@@ -126,7 +147,7 @@ async def test_gate_entry_lifecycle_create_verify_lookup(client: AsyncClient):
     assert gate_entry_number.startswith("GE-")
     assert created_data["vehiclePlate"] == "KA-05-MN-5678"
     assert created_data["poNumber"] == "PO-1001"
-    assert created_data["status"] == "PO_VERIFIED"
+    assert created_data["status"] == "AWAITING_DOCK"
     assert created_data["ocrResult"] is not None
 
 
@@ -153,13 +174,12 @@ async def test_gate_entry_lifecycle_create_verify_lookup(client: AsyncClient):
 @pytest.mark.anyio
 async def test_duplicate_active_gate_entry_rejection(client: AsyncClient):
     """Test that creating a second active Gate Entry for the same PO is rejected with HTTP 400, while same vehicle with different PO succeeds."""
-    # 1. Reset state
-    await client.post("/api/gate-entries/reset-dev-entries")
-
     img_b64 = make_dummy_image_base64()
     payload = {
         "vehiclePlate": "TS-09-EA-1122",
         "poNumber": "PO-1003",
+        "supplier_name": "Isolated Test Supplier",
+        "total_quantity": 12,
         "anprImageBase64": img_b64,
         "documentImageBase64": img_b64,
     }
@@ -178,6 +198,8 @@ async def test_duplicate_active_gate_entry_rejection(client: AsyncClient):
     payload_diff_po = {
         "vehiclePlate": "TS-09-EA-1122",
         "poNumber": "PO-1003-DIFF",
+        "supplier_name": "Isolated Test Supplier",
+        "total_quantity": 12,
         "anprImageBase64": img_b64,
         "documentImageBase64": img_b64,
     }
@@ -188,12 +210,12 @@ async def test_duplicate_active_gate_entry_rejection(client: AsyncClient):
 @pytest.mark.anyio
 async def test_supervisor_rejection_flow(client: AsyncClient):
     """Test supervisor rejection workflow."""
-    await client.post("/api/gate-entries/reset-dev-entries")
-
     img_b64 = make_dummy_image_base64()
     create_payload = {
         "vehiclePlate": "TN-01-ZZ-9988",
         "poNumber": "PO-1004",
+        "supplier_name": "Isolated Test Supplier",
+        "total_quantity": 12,
         "anprImageBase64": img_b64,
         "documentImageBase64": img_b64,
     }
@@ -216,12 +238,12 @@ async def test_supervisor_rejection_flow(client: AsyncClient):
 @pytest.mark.anyio
 async def test_verify_gate_entry_move_to_unscheduled(client: AsyncClient):
     """Test /api/gate-entries/{entry_id}/verify with UNSCHEDULED_ARRIVAL action."""
-    await client.post("/api/gate-entries/reset-dev-entries")
-
     img_b64 = make_dummy_image_base64()
     create_payload = {
         "vehiclePlate": "MH-04-XX-1122",
         "poNumber": "PO-1005",
+        "supplier_name": "Isolated Test Supplier",
+        "total_quantity": 12,
         "documentImageBase64": img_b64,
     }
 

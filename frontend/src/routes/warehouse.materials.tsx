@@ -768,8 +768,8 @@ function WarehouseMaterials() {
   );
   const hasDuplicateSpecCode =
     new Set(
-      variantsList.map((variant) => variant.variant_code.trim().toUpperCase()).filter(Boolean),
-    ).size !== variantsList.filter((variant) => variant.variant_code.trim()).length;
+      variantsList.map((variant) => (variant.variant_code ?? "").trim().toUpperCase()).filter(Boolean),
+    ).size !== variantsList.filter((variant) => (variant.variant_code ?? "").trim()).length;
   const hasMissingSpecUom = variantsList.some((variant) => !(variant.uom || baseUom).trim());
   const createValidationErrors = [
     !trimmedCreateCode ? "Material Code is required." : "",

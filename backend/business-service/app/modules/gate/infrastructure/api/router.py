@@ -363,7 +363,7 @@ def get_gate_repo() -> InMemoryGateEntryRepository:
 
 def _generate_gate_entry_number() -> str:
     """Generate sequential Gate Entry Number: GE-YYYYMMDD-<6-HEX-SUFFIX>"""
-    today_str = datetime.datetime.utcnow().strftime("%Y%m%d")
+    today_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
     hex_suffix = uuid.uuid4().hex[:6].upper()
     return f"GE-{today_str}-{hex_suffix}"
 
@@ -567,7 +567,7 @@ async def _save_gate_entry(session, entry: GateEntry, document_data: bytes | Non
 @preview_router.get("/purchase-orders/{po_number}", response_model=PurchaseOrderRecordDto)
 async def get_purchase_order(
     po_number: str,
-    _user: CurrentUser = Depends(require_permission("receiving:read")),
+    _user: CurrentUser = Depends(require_permission("gate:read")),
     uow: UnitOfWork = Depends(get_uow),
 ) -> PurchaseOrderRecordDto:
     """Return the canonical PO used to populate the goods-receipt form."""
@@ -937,33 +937,6 @@ async def create_gate_entry(
     )
 
 
-@router.post("/reset-dev-entries")
-async def reset_dev_entries(
-    uow: UnitOfWork = Depends(get_uow),
-    _user: CurrentUser = Depends(require_permission("gate:write")),
-):
-    """Clear active gate entries and assignments for testing in dev mode."""
-    try:
-        # Clear child/dependent records first to satisfy foreign key constraints
-        await uow.session.execute(delete(GateExitModel))
-        await uow.session.execute(delete(VehicleExitApprovalModel))
-        await uow.session.execute(delete(ReceivingLineModel))
-        await uow.session.execute(delete(DockAssignmentModel))
-        await uow.session.execute(delete(GateEntryAuditLogModel))
-        await uow.session.execute(delete(GateEntryModel))
-
-        # Reset all docks to AVAILABLE
-        from sqlalchemy import update
-        await uow.session.execute(
-            update(DockModel).values(status="AVAILABLE")
-        )
-
-        await uow.session.commit()
-        return {"message": "Active dev gate entries and assignments cleared successfully"}
-    except Exception as e:
-        await uow.session.rollback()
-        logger.error(f"Failed to reset gate entries: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Database reset failed: {str(e)}")
 
 
 @router.get("/inbound-arrivals")
@@ -1342,18 +1315,10 @@ async def assign_arrival_dock(
         store = store_res.scalars().first()
 
     if store is None:
-        dock_wh = (dock.warehouse_id or "").strip().upper()
-        store_stmt = select(StoreModel).where(func.upper(StoreModel.status) == "ACTIVE")
-        if dock_wh:
-            store_stmt = store_stmt.where(func.upper(StoreModel.warehouse_id) == dock_wh)
-        store_res = await uow.session.execute(store_stmt.order_by(StoreModel.store_code).limit(1))
-        store = store_res.scalars().first()
-
-    if store is None:
         detail = (
             f"Store '{raw_store_id}' does not exist"
             if raw_store_id
-            else "No active store is available for this dock warehouse"
+            else "A store_id is required for dock assignment"
         )
         raise HTTPException(status_code=422, detail=detail)
 
@@ -3162,6 +3127,9 @@ async def list_gate_entries(
             GateEntryModel.gate_entry_number != "",
             GateEntryModel.status.notin_(["REJECTED", "CANCELLED", "DRAFT"])
         ).order_by(GateEntryModel.created_at.desc())
+        if set(_user.roles) & {"STORE_MANAGER", "STORE_KEEPER"}:
+            query = query.where(GateEntryModel.id.in_(select(DockAssignmentModel.gate_entry_id).where(
+                DockAssignmentModel.assigned_store_id == uuid.UUID(_user.raw_claims["store_id"]))))
         if status:
             query = query.where(GateEntryModel.status == status.strip().upper())
         result = await uow.session.execute(query)

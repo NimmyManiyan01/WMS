@@ -42,7 +42,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api-client";
-import { requireRole } from "@/lib/auth-utils";
+import { hasRole, requireRole } from "@/lib/auth-utils";
 
 export const Route = createFileRoute("/vehicle-exit")({
   // This screen is linked from the gate-security sidebar, which is also
@@ -50,7 +50,7 @@ export const Route = createFileRoute("/vehicle-exit")({
   // consistent with that navigation visibility so clicking the item does not
   // immediately redirect the user away.
   beforeLoad: () =>
-    requireRole(["WAREHOUSE", "WAREHOUSE_MANAGER", "GATE_SECURITY", "GATE_OPERATOR", "ADMIN", "SUPERUSER"]),
+    requireRole(["WAREHOUSE", "WAREHOUSE_MANAGER", "GATE_SECURITY", "GATE_OPERATOR", "DISPATCH", "ADMIN", "SUPERUSER"]),
   head: () => ({ meta: [{ title: "Vehicle Exit · Outbound Gate Security · Warehub 360 degree" }] }),
   component: VehicleExit,
 });
@@ -111,6 +111,8 @@ export interface OutboundDispatch {
 }
 
 function VehicleExit() {
+  const canApproveGateExit = hasRole(["GATE_SECURITY", "GATE_OPERATOR", "ADMIN", "SUPERUSER"]);
+  const canResolveExceptions = hasRole(["DISPATCH", "ADMIN", "SUPERUSER"]);
   const [dispatches, setDispatches] = useState<OutboundDispatch[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -352,23 +354,6 @@ function VehicleExit() {
     }
   }
 
-  async function handleSeedTestData() {
-    try {
-      setLoading(true);
-      const res = await api.seedSampleDispatches(true);
-      toast.success("Test dispatches generated", {
-        description: `Generated ${res.count || 3} sample READY_FOR_GATE_EXIT dispatches with complete manifest details.`,
-      });
-      await loadQueue(true);
-    } catch (error: any) {
-      toast.error("Failed to seed test dispatches", {
-        description: error.message || "Ensure server is running.",
-      });
-    } finally {
-      setLoading(false);
-    }
-  }
-
   return (
     <AppShell
       title="Outbound Vehicle Exit"
@@ -576,7 +561,7 @@ function VehicleExit() {
                         </div>
                       ) : null}
 
-                      {isMismatch ? (
+                      {isMismatch && canResolveExceptions ? (
                         <>
                           <Button
                             variant="destructive"
@@ -781,14 +766,16 @@ function VehicleExit() {
               )}
 
               {/* Already Completed Notice */}
-              {selectedDispatch.status === "GATE_OUT" || selectedDispatch.status === "EXIT_COMPLETED" ? (
+              {["GATE_OUT", "EXIT_COMPLETED", "DISPATCHED"].includes(selectedDispatch.status) ? (
                 <div className="rounded-xl border border-success/30 bg-success-soft p-3 text-xs text-success font-medium flex items-center gap-2">
                   <CheckCircle2 className="size-4 shrink-0" />
                   <span>
                     Gate Exit already completed on {selectedDispatch.gate_exit?.exit_completed_at ? new Date(selectedDispatch.gate_exit.exit_completed_at).toLocaleString() : "record"} by {selectedDispatch.gate_exit?.security_officer_id || "Security"}.
                   </span>
                 </div>
-              ) : selectedDispatch.status === "GATE_EXIT_MISMATCH" ? (
+              ) : !canApproveGateExit ? (
+                <p className="rounded-xl border p-3 text-sm text-muted-foreground">Tracking is read-only here. Gate Security authorizes final gate exit.</p>
+              ) : selectedDispatch.status === "GATE_EXIT_MISMATCH" && canResolveExceptions ? (
                 <div className="flex justify-end pt-2">
                   <Button
                     variant="destructive"
@@ -941,7 +928,7 @@ function VehicleExit() {
               <Button variant="outline" className="rounded-xl border-[#DCE6F3] px-5 text-xs font-semibold text-[#101D3A] hover:bg-[#F5F8FF]" onClick={() => setSelectedDispatch(null)}>
                 Close
               </Button>
-              {selectedDispatch.status === "READY_FOR_GATE_EXIT" && (
+              {canApproveGateExit && selectedDispatch.status === "READY_FOR_GATE_EXIT" && (
                 <Button
                   className="rounded-xl bg-[#0866FF] px-5 text-xs font-bold text-white hover:bg-[#0054D6]"
                   disabled={!vehicleVerified || !driverVerified || submitting}

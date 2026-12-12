@@ -15,6 +15,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.database.session import UnitOfWork, get_uow
+from app.security.dependencies import CurrentUser, get_current_user
 from app.modules.assembly.infrastructure.persistence.models import (
     AssemblyMaterialReservationModel,
     AssemblyMaterialConsumptionModel,
@@ -557,7 +558,7 @@ async def post_finished_goods(uow: UnitOfWork, order: AssemblyOrderModel, passed
         uow.session.add(
             NotificationModel(
                 id=uuid.uuid4(),
-                user_role="STORE_MANAGER",
+                user_role="STORE_MANAGER", recipient_store_id=fg_store.id if fg_store else None,
                 title=f"New Finished Goods Putaway Task",
                 message=f"Assembly completed {passed_quantity:g} PCS of {order.product_name} ({code}). Putaway task {task_number} is ready for store putaway.",
                 link="/my-store?tab=putaway",
@@ -715,21 +716,30 @@ async def reserve_order_materials(uow: UnitOfWork, order: AssemblyOrderModel, re
     return updates
 
 
-async def create_order_for_issue(uow: UnitOfWork, task: PickTaskModel, issue: MaterialIssueModel) -> AssemblyOrderModel:
+async def create_order_for_issue(uow: UnitOfWork, task: PickTaskModel, issue: MaterialIssueModel) -> AssemblyOrderModel | None:
     existing = await uow.session.scalar(select(AssemblyOrderModel).where(AssemblyOrderModel.material_issue_id == issue.id))
     if existing:
         return existing
+    # A component issue is not a production demand. Require the approved
+    # finished-goods handoff that identifies the product and target quantity.
+    demand = await uow.session.scalar(select(FinishedGoodsRequestModel).where(
+        FinishedGoodsRequestModel.request_number == task.request_number,
+        FinishedGoodsRequestModel.status.in_(["SENT_TO_ASSEMBLY", "IN_PROGRESS"]),
+        FinishedGoodsRequestModel.quantity > 0,
+    ))
+    if not demand or not (demand.finished_goods_name or "").strip():
+        return None
     now = datetime.now()
     count = await uow.session.scalar(select(func.count(AssemblyOrderModel.id))) or 0
     order = AssemblyOrderModel(
         id=uuid.uuid4(), order_number=f"AO-{now.year}-{count + 1:04d}", material_request_id=task.request_id,
         pick_task_id=task.id, material_issue_id=issue.id, request_number=task.request_number,
-        department=task.department, product_name=task.department or "Assembly Order", items=task.items,
+        department=task.department, product_name=demand.finished_goods_name, items=task.items,
         # The source pick task has already been issued to production, so these
         # materials are ready for assembly and must not be reserved a second time.
         status="READY", priority="MEDIUM", required_date=None, assigned_team=None,
         assembly_steps=default_assembly_steps(),
-        planned_quantity=Decimal("1"), completed_quantity=Decimal("0"),
+        planned_quantity=demand.quantity, completed_quantity=Decimal("0"),
         rejected_quantity=Decimal("0"), created_by=issue.received_by, created_at=now, updated_at=now,
     )
     uow.session.add(order)
@@ -755,8 +765,8 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
     # keep the existing AssemblyOrder schema intact and make this handoff
     # idempotent across refreshes.
     fgr_result = await uow.session.execute(select(FinishedGoodsRequestModel).where(
-        FinishedGoodsRequestModel.status.in_(["SENT_TO_ASSEMBLY", "IN_PROGRESS"])
-    ))
+        FinishedGoodsRequestModel.status.in_(["SENT_TO_ASSEMBLY", "IN_PROGRESS", "COMPLETED", "CANCELLED"])
+    ).order_by(FinishedGoodsRequestModel.id).with_for_update())
     for fgr in fgr_result.scalars().all():
         existing_order = await uow.session.scalar(select(AssemblyOrderModel).where(
             AssemblyOrderModel.request_number == fgr.request_number
@@ -767,7 +777,27 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
             if fgr.status == "SENT_TO_ASSEMBLY":
                 fgr.status = "IN_PROGRESS"
                 fgr.updated_at = datetime.now()
+                if existing_order.status in {"COMPLETED", "CLOSED"}:
+                    existing_order.status = "READY"
+                    existing_order.updated_at = datetime.now()
+            elif fgr.status == "COMPLETED" and existing_order.status != "COMPLETED":
+                existing_order.status = "COMPLETED"
+                existing_order.completed_at = datetime.now()
+                existing_order.updated_at = datetime.now()
+            elif fgr.status == "CANCELLED" and existing_order.status != "CLOSED":
+                existing_order.status = "CLOSED"
+                existing_order.updated_at = datetime.now()
             continue
+        if fgr.status not in {"SENT_TO_ASSEMBLY", "IN_PROGRESS"} or fgr.quantity <= 0 or not (fgr.finished_goods_name or "").strip():
+            continue
+        bom = await uow.session.scalar(select(BillOfMaterialsModel).options(selectinload(BillOfMaterialsModel.items)).where(
+            BillOfMaterialsModel.status == "ACTIVE",
+            BillOfMaterialsModel.product_code == fgr.finished_goods_code if fgr.finished_goods_code else
+            BillOfMaterialsModel.product_name == fgr.finished_goods_name,
+        ).order_by(BillOfMaterialsModel.created_at.desc()).limit(1))
+        requirements = [{"material_code": item.material_code, "material_name": item.material_name,
+                         "quantity": float(item.quantity_per_unit * fgr.quantity), "uom": item.uom}
+                        for item in (bom.items if bom else []) if item.quantity_per_unit > 0]
         now = datetime.now()
         request_id, pick_id, issue_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
         uow.session.add(MaterialRequestModel(
@@ -799,7 +829,7 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
             id=uuid.uuid4(), order_number=f"AO-{now.year}-{count + 1:04d}",
             material_request_id=request_id, pick_task_id=pick_id, material_issue_id=issue_id,
             request_number=fgr.request_number, department="Assembly", product_name=fgr.finished_goods_name,
-            items=[], status="READY", priority="HIGH" if fgr.required_date <= now.date() else "MEDIUM",
+            items=requirements, status="READY" if requirements else "DRAFT", priority="HIGH" if fgr.required_date <= now.date() else "MEDIUM",
             required_date=fgr.required_date or now.date(), assigned_team=None,
             assembly_steps=default_assembly_steps(), planned_quantity=fgr.quantity,
             completed_quantity=Decimal("0"), rejected_quantity=Decimal("0"),
@@ -813,6 +843,8 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
         await add_assembly_notification(uow, "New assembly order created",
             f"{order.order_number} was created for {order.product_name} ({order.planned_quantity:g} {fgr.uom}) from {fgr.request_number}.", order)
 
+    # Queries below must see newly created demand orders with autoflush disabled.
+    await uow.session.flush()
     # Backfill completed AssemblyRequisitionModel
     # Current Store pickup flow marks a requisition PICKED_UP after every
     # assigned pickup task is completed. Keep the older statuses for records
@@ -839,10 +871,14 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
                     fgr = await uow.session.scalar(
                         select(FinishedGoodsRequestModel).where(FinishedGoodsRequestModel.request_number == match.group(0))
                     )
-            product_name = (fgr.finished_goods_name if fgr else None) or "PUMP-100"
-            if "PUMP-100" in (ar.remarks or ""):
-                product_name = "PUMP-100"
-            planned_qty = (fgr.quantity if fgr else None) or Decimal("10.0")
+            if not fgr or fgr.status not in {"SENT_TO_ASSEMBLY", "IN_PROGRESS"} or fgr.quantity <= 0 or not (fgr.finished_goods_name or "").strip():
+                continue
+            # Reuse the already linked production order; do not create a second
+            # order for the component requisition that serves the same demand.
+            if await uow.session.scalar(select(AssemblyOrderModel.id).where(AssemblyOrderModel.request_number == fgr.request_number)):
+                continue
+            product_name = fgr.finished_goods_name
+            planned_qty = fgr.quantity
             if fgr:
                 available_fg = Decimal("0")
                 fg_code = (fgr.finished_goods_code or "").strip().upper()
@@ -876,8 +912,8 @@ async def backfill_issued_orders(uow: UnitOfWork) -> None:
                 )
             )
             if not mr:
-                mr = await uow.session.scalar(select(MaterialRequestModel).order_by(MaterialRequestModel.created_at.desc()))
-            mr_id = mr.id if mr else uuid.uuid4()
+                continue
+            mr_id = mr.id
             # A legacy requisition may not have a directly linked Material
             # Request. Never reuse the latest arbitrary request for multiple
             # requisitions because AssemblyOrder.material_request_id is unique.
@@ -1041,8 +1077,9 @@ async def update_assembly_team(team_id: uuid.UUID, request: AssemblyTeamRequest,
 
 
 @router.get("/orders")
-async def list_orders(uow: UnitOfWork = Depends(get_uow)):
-    await backfill_issued_orders(uow)
+async def list_orders(uow: UnitOfWork = Depends(get_uow), user: CurrentUser = Depends(get_current_user)):
+    if "assembly:write" in user.permissions or "*" in user.permissions:
+        await backfill_issued_orders(uow)
     result = await uow.session.execute(select(AssemblyOrderModel).order_by(AssemblyOrderModel.created_at.desc()))
     orders = list(result.scalars().all())
     inspections = (await uow.session.execute(select(AssemblyQualityInspectionModel))).scalars().all()
@@ -1198,7 +1235,7 @@ async def update_order_status(order_id: uuid.UUID, request: AssemblyStatusUpdate
 
 
 @router.get("/orders/{order_id}/quality-inspection")
-async def get_quality_inspection(order_id: uuid.UUID, uow: UnitOfWork = Depends(get_uow)):
+async def get_quality_inspection(order_id: uuid.UUID, uow: UnitOfWork = Depends(get_uow), user: CurrentUser = Depends(get_current_user)):
     order = await uow.session.get(AssemblyOrderModel, order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Assembly order not found")
@@ -1206,6 +1243,8 @@ async def get_quality_inspection(order_id: uuid.UUID, uow: UnitOfWork = Depends(
         AssemblyQualityInspectionModel.assembly_order_id == order.id
     ))
     if not inspection:
+        if "assembly:write" not in user.permissions and "*" not in user.permissions:
+            raise HTTPException(404, "Quality inspection has not been recorded")
         now = datetime.now()
         inspection = AssemblyQualityInspectionModel(
             id=uuid.uuid4(), assembly_order_id=order.id, produced_quantity=order.completed_quantity,
@@ -1374,7 +1413,19 @@ async def _serialize_assembly_fg_request(req: FinishedGoodsRequestModel, uow: Un
     bom_data = serialize_bom(bom_obj) if bom_obj else None
 
     req_qty = Decimal(str(req.quantity or 0))
-    shortage = max(Decimal("0"), req_qty - fg_available)
+    # Delivered/issued FG is fulfillment, not free stock. Link it to the
+    # originating demand explicitly instead of pretending it is still on hand.
+    from app.modules.dispatch.infrastructure.persistence.models import DispatchModel, DispatchItemModel
+    shipped = await uow.session.scalar(select(func.coalesce(func.sum(DispatchItemModel.quantity_loaded), 0))
+        .join(DispatchModel, DispatchModel.id == DispatchItemModel.dispatch_order_id).where(
+            DispatchModel.finished_goods_request_id == req.id,
+            DispatchModel.status.in_(["DISPATCHED", "IN_TRANSIT", "DELIVERED", "CLOSED"]))) or Decimal("0")
+    from app.modules.dispatch.infrastructure.persistence.models import DispatchStockAllocationModel
+    dispatch_reserved = await uow.session.scalar(select(func.coalesce(func.sum(DispatchStockAllocationModel.quantity), 0))
+        .join(DispatchModel, DispatchModel.id == DispatchStockAllocationModel.dispatch_id).where(
+            DispatchModel.finished_goods_request_id == req.id,
+            DispatchStockAllocationModel.status == "RESERVED")) or Decimal("0")
+    shortage = max(Decimal("0"), req_qty - fg_available - shipped - dispatch_reserved)
 
     return {
         "id": str(req.id),
@@ -1397,7 +1448,7 @@ async def _serialize_assembly_fg_request(req: FinishedGoodsRequestModel, uow: Un
         "remarks": req.remarks,
         "created_at": req.created_at.isoformat() if req.created_at else None,
         "updated_at": req.updated_at.isoformat() if req.updated_at else None,
-        "fg_store_available": float(fg_available),
+        "fg_store_available": float(fg_available), "dispatched_quantity": float(shipped), "dispatch_reserved_quantity": float(dispatch_reserved),
         "available_quantity": float(fg_available),
         "shortage": float(shortage),
         "shortage_quantity": float(shortage),

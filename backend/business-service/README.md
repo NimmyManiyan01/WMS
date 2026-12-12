@@ -1,72 +1,51 @@
-# business-service
+# WareHub360 Python business service
 
-Complete architecture, API, workflow, security, operations, and production
-guidance: [`TECHNICAL_DOCUMENTATION.md`](TECHNICAL_DOCUMENTATION.md).
+FastAPI owns authentication, authorization, and all existing warehouse modules.
+Staff accounts remain in `store_manager_user`; supplier accounts remain in
+`supplier_user`. New authentication state lives in additive session, login
+attempt, and upload-ownership tables. Java, Maven, JWKS, and Redis are not
+runtime dependencies.
 
-Python (FastAPI) business backend for the AMS/WMS platform. Owns every
-business module (inventory, warehouse, receiving, returns, ...) except
-authentication/authorization, which stays in `auth-service` (Java).
+Production deployment: [Lightsail deployment instructions](../../DEPLOYMENT.md).
+Review the change/test report in [PRODUCTION_CHANGES.md](../../PRODUCTION_CHANGES.md).
+The technical documentation describes the business modules; older authentication
+sections are superseded by these deployment and security instructions.
 
-## Layout
+## Local development
 
-```
-app/
-  main.py              FastAPI app factory + lifespan (Kafka producer, outbox
-                        relay job, notification consumer)
-  config/               Settings (env-driven)
-  database/              Async engine, DeclarativeBase, Unit of Work
-  security/               Local JWT validation (JWKS) + RBAC dependency
-  middleware/              Exception -> HTTP translation, request-id propagation
-  events/                 Outbox model + helpers (write-side of the outbox pattern)
-  kafka/                   Producer/consumer wrappers (the only modules that know Kafka exists)
-  workers/                 Outbox relay (poll -> publish) and the notification Kafka consumer
-  common/domain/            AggregateRoot, DomainEvent, domain exceptions
-  modules/
-    receiving/              Fully implemented (ported from warehouse-core/receiving)
-    returns/                 Fully implemented (ported from logistics-returns/returns)
-    notification/             Fully implemented (ported from platform/notification)
-    quality, storage, assembly, dispatch, procurement, gate,
-    disposition, shipment, traceability, masterdata, erp, approval
-                               Placeholders - see each module's MIGRATION_NOTES.md
-alembic/                     Migrations (0001-0004 create the schema for the three
-                              implemented modules + the shared outbox table)
-```
+Use Python 3.12 or 3.13. From this service directory:
 
-Every implemented module follows the same four-layer shape:
-`domain/` (framework-free aggregate + rules) -> `application/` (use cases,
-repository Protocol) -> `infrastructure/api/` (FastAPI router, Pydantic
-schemas) -> `infrastructure/persistence/` (SQLAlchemy models, repository
-implementation). Read `receiving` first - it has the most comments and is
-the direct port of the original codebase's most complete example.
-
-## Run locally
-
-```bash
+```sh
+uv sync --frozen
 cp .env.example .env
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-# Point DATABASE_URL at a running Postgres, then:
-alembic upgrade head
-
-uvicorn app.main:app --reload
+# Set DATABASE_URL to your own development PostgreSQL database.
+# Only for a reviewed database, initialize/upgrade using:
+uv run python -m scripts.migrate_production
+uv run python -m scripts.auth_admin create-admin
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Requires Kafka reachable at `KAFKA_BOOTSTRAP_SERVERS` for the outbox relay
-and notification consumer to start cleanly; see the root `docker-compose.yml`
-for a full local stack (Postgres, Kafka, Redis, auth-service, this service).
+`KAFKA_ENABLED=false` is available for local development; it suspends outbox
+publication. Production Compose enables Kafka and persists its data. Redis has
+no active use and was removed. Paddle OCR is optional (`uv sync --extra paddle`)
+and must be deliberately enabled with `ENABLE_PADDLE_OCR=true`.
 
-## Try the flow
+Browser login is `POST /api/v1/auth/login` with an exact trusted Origin. It sets
+an HttpOnly cookie; native clients explicitly request `client=mobile` for a
+bearer session. Both are database-backed, expire, and are revoked on logout,
+password changes, or account suspension. No mock login, role headers, or default
+passwords are accepted. Legacy SHA256 credentials require an explicit reset.
 
-```bash
-# 1. Get a token from auth-service (see backend/auth-service/README.md)
-TOKEN=... 
+## Safe tests
 
-# 2. Confirm a receipt against the seeded PO
-curl -X POST localhost:8000/api/receiving/grn \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"po_id":"11111111-1111-1111-1111-111111111111","lines":[{"item_code":"ITEM-A","quantity":10}]}'
+Never point tests at an application database. The harness refuses to run
+without an isolated URL; this runner creates and removes its own cluster:
 
-# 3. Within outbox_poll_interval_seconds, the notification consumer records
-#    the GoodsReceivedEvent from Kafka - check the notification_log table.
+```sh
+uv run python scripts/test_isolated.py --postgres-bin /usr/lib/postgresql/16/bin tests/security -q
+uv run python scripts/test_isolated.py --postgres-bin /usr/lib/postgresql/16/bin --production-baseline
 ```
+
+The Windows PostgreSQL binary directory may also be supplied. External SMTP and
+Gemini credentials are disabled for these runs. Review legacy regression failures
+rather than restoring the removed authentication bypasses to make them pass.

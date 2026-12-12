@@ -359,7 +359,7 @@ function DockManagement() {
       if (Array.isArray(smRes)) {
         setStoreManagers(smRes);
       }
-      setStores(Array.isArray(storesRes) ? storesRes : (storesRes?.items || []));
+      setStores(Array.isArray(storesRes) ? storesRes : []);
 
       if (overviewRes) {
         setMetrics(overviewRes);

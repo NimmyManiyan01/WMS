@@ -1,3 +1,4 @@
+from tests.auth_support import secure_headers
 import uuid
 from decimal import Decimal
 from datetime import date, datetime
@@ -75,7 +76,7 @@ async def test_canonical_material_master_and_procurement_flow():
             await conn.execute(text("DELETE FROM material_variant WHERE material_id IN (SELECT id FROM material WHERE material_code = 'MAT-003')"))
             await conn.execute(text("DELETE FROM material WHERE material_code = 'MAT-003'"))
 
-        create_res = await client.post("/api/v1/materials", json=mat_payload, headers=headers)
+        create_res = await client.post("/api/v1/materials", json=mat_payload, headers=await secure_headers(headers))
         assert create_res.status_code == 201, f"Failed creating MAT-003: {create_res.text}"
         mat_data = create_res.json()
 
@@ -98,7 +99,7 @@ async def test_canonical_material_master_and_procurement_flow():
             "uom": "MTR",
             "status": "Active",
         }
-        dup_res = await client.post(f"/api/v1/materials/{mat_id}/variants", json=dup_variant_payload, headers=headers)
+        dup_res = await client.post(f"/api/v1/materials/{mat_id}/variants", json=dup_variant_payload, headers=await secure_headers(headers))
         assert dup_res.status_code in [409, 422], f"Expected duplicate rejection but got {dup_res.status_code}: {dup_res.text}"
 
         # -------------------------------------------------------------
@@ -123,7 +124,7 @@ async def test_canonical_material_master_and_procurement_flow():
                 }
             ],
         }
-        mr_res = await client.post("/api/v1/procurement/material-requests", json=mr_payload, headers=headers)
+        mr_res = await client.post("/api/v1/procurement/material-requests", json=mr_payload, headers=await secure_headers(headers))
         assert mr_res.status_code in [200, 201], f"Failed creating MR: {mr_res.text}"
         mr_data = mr_res.json()
         mr_number = mr_data["request_number"]
@@ -137,7 +138,7 @@ async def test_canonical_material_master_and_procurement_flow():
         # -------------------------------------------------------------
         # 4. Create Supplier (if needed) & RFQ for MAT-003-V002
         # -------------------------------------------------------------
-        sup_res = await client.get("/api/v1/procurement/suppliers", headers=headers)
+        sup_res = await client.get("/api/v1/procurement/suppliers", headers=await secure_headers(headers))
         suppliers = sup_res.json()
         if suppliers:
             supplier_id = suppliers[0].get("supplier_id") or suppliers[0].get("supplierId") or suppliers[0].get("id")
@@ -145,7 +146,7 @@ async def test_canonical_material_master_and_procurement_flow():
             sup_id = uuid.uuid4()
             async with engine.begin() as conn:
                 await conn.execute(
-                    text("INSERT INTO supplier (id, supplier_name, registered_company_name, vendor_type, category, industry, gstin, status, created_at, updated_at) VALUES (:id, 'Apex Electrical Supply Ltd', 'Apex Electrical Ltd', 'Manufacturer', '[\"Electrical\"]', 'Manufacturing', :gstin, 'Active', NOW(), NOW())"),
+                    text("INSERT INTO supplier (id, supplier_name, registered_company_name, vendor_type, category, industry, gstin, rating, performance_score, status, created_at, updated_at) VALUES (:id, 'Apex Electrical Supply Ltd', 'Apex Electrical Ltd', 'Manufacturer', '[\"Electrical\"]', 'Manufacturing', :gstin, 0, 0, 'Active', NOW(), NOW())"),
                     {"id": sup_id, "gstin": f"27AABCT{uuid.uuid4().hex[:4]}1Z5".upper()},
                 )
             supplier_id = str(sup_id)
@@ -169,7 +170,7 @@ async def test_canonical_material_master_and_procurement_flow():
                 }
             ],
         }
-        rfq_res = await client.post("/api/v1/procurement/rfqs", json=rfq_payload, headers=headers)
+        rfq_res = await client.post("/api/v1/procurement/rfqs", json=rfq_payload, headers=await secure_headers(headers))
         assert rfq_res.status_code in [200, 201], f"Failed creating RFQ: {rfq_res.text}"
         def get_f(d: dict, snake: str):
             camel = "".join(word.capitalize() if i > 0 else word for i, word in enumerate(snake.split("_")))
@@ -201,7 +202,7 @@ async def test_canonical_material_master_and_procurement_flow():
             "tax": 18.0,
             "discount": 0.0,
         }
-        quote_res = await client.post("/api/v1/procurement/quotations", json=quote_payload, headers=headers)
+        quote_res = await client.post("/api/v1/procurement/quotations", json=quote_payload, headers=await secure_headers(headers))
         assert quote_res.status_code == 201, f"Failed submitting quote: {quote_res.text}"
         quote_data = quote_res.json()
         quote_id = get_f(quote_data, "id")
@@ -217,12 +218,12 @@ async def test_canonical_material_master_and_procurement_flow():
             "selection_reason": "Lowest Price",
             "selection_comments": "Approved for best unit rate and compliance",
         }
-        sel_res = await client.post(f"/api/v1/procurement/rfqs/{rfq_id}/select-supplier", json=sel_payload, headers=headers)
+        sel_res = await client.post(f"/api/v1/procurement/rfqs/{rfq_id}/select-supplier", json=sel_payload, headers=await secure_headers(headers))
         assert sel_res.status_code == 200, f"Failed selecting quote: {sel_res.text}"
         po_id = get_f(sel_res.json(), "po_id")
 
         # Fetch PO and verify canonical references on item
-        po_detail_res = await client.get(f"/api/v1/procurement/purchase-orders/{po_id}", headers=headers)
+        po_detail_res = await client.get(f"/api/v1/procurement/purchase-orders/{po_id}", headers=await secure_headers(headers))
         assert po_detail_res.status_code == 200, f"Failed fetching PO: {po_detail_res.text}"
         po_detail = po_detail_res.json()
         assert len(po_detail["items"]) >= 1
@@ -234,7 +235,7 @@ async def test_canonical_material_master_and_procurement_flow():
         # -------------------------------------------------------------
         # 7. Test Transaction-Protected Variant Deletion (MAT-003-V002 has PO/MR)
         # -------------------------------------------------------------
-        del_v2_res = await client.delete(f"/api/v1/materials/{mat_id}/variants/{v2_id}", headers=headers)
+        del_v2_res = await client.delete(f"/api/v1/materials/{mat_id}/variants/{v2_id}", headers=await secure_headers(headers))
         assert del_v2_res.status_code == 400, f"Expected 400 deletion block, got {del_v2_res.status_code}: {del_v2_res.text}"
         assert "Cannot delete variant" in del_v2_res.json()["detail"]
         assert "Purchase Order" in del_v2_res.json()["detail"] or "Material Request" in del_v2_res.json()["detail"]
@@ -251,9 +252,9 @@ async def test_canonical_material_master_and_procurement_flow():
             "uom": "MTR",
             "status": "Active",
         }
-        unused_res = await client.post(f"/api/v1/materials/{mat_id}/variants", json=unused_var_payload, headers=headers)
+        unused_res = await client.post(f"/api/v1/materials/{mat_id}/variants", json=unused_var_payload, headers=await secure_headers(headers))
         assert unused_res.status_code in [200, 201], f"Failed creating test variant: {unused_res.text}"
         unused_var_id = unused_res.json()["id"]
 
-        del_unused_res = await client.delete(f"/api/v1/materials/{mat_id}/variants/{unused_var_id}", headers=headers)
+        del_unused_res = await client.delete(f"/api/v1/materials/{mat_id}/variants/{unused_var_id}", headers=await secure_headers(headers))
         assert del_unused_res.status_code == 200, f"Expected 200 deletion success for unused variant, got {del_unused_res.status_code}: {del_unused_res.text}"

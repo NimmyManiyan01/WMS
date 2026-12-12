@@ -68,7 +68,7 @@ async def test_assembly_custom_material_complete_workflow():
         # =========================================================================
         # CASE 1: Standard Requisition (Existing Material MAT-1001)
         # =========================================================================
-        headers_assembly = {"x-user-role": "ASSEMBLY_OPERATOR", "x-user-name": "assembly_tech"}
+        headers_assembly = {"x-user-role": "ASSEMBLY_MANAGER", "x-user-name": "assembly_tech"}
         req_standard_payload = {
             "department": "Mechanical Assembly",
             "requested_by": "assembly_tech",

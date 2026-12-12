@@ -123,7 +123,7 @@ function QuotationPortal() {
                     variant={lockedRfqs.has(rfq.id) ? "outline" : "default"}
                     asChild
                   >
-                    <Link to="/submit-quotation" search={{ rfqId: rfq.id }}>
+                    <Link to="/submit-quotation" search={{ rfqId: rfq.id, token: undefined, q: undefined, t: undefined }}>
                       {lockedRfqs.has(rfq.id) ? "View Quotation" : "Fill Quotation"}
                     </Link>
                   </Button>

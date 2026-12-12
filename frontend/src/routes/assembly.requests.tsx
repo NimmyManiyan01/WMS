@@ -205,6 +205,7 @@ function AssemblyRequestsPage() {
 
   const handleSelectVariant = (idx: number, variantId: string) => {
     const currentItem = items[idx];
+    if (!currentItem) return;
     const foundMat = masterMaterials.find((m) => m.id === currentItem.material_id);
     const foundVariant = foundMat?.variants?.find((variant: any) => variant.id === variantId);
     if (!foundMat || !foundVariant) return;
@@ -252,6 +253,7 @@ function AssemblyRequestsPage() {
     e.preventDefault();
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
+      if (!it) continue;
       if (it.is_custom) {
         if (!it.custom_material_name?.trim()) {
           toast.error(`Please enter the Custom Material Name for row ${i + 1}`);

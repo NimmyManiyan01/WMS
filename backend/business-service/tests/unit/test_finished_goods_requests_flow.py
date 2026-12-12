@@ -16,6 +16,9 @@ from app.modules.procurement.infrastructure.persistence.models import (
     FinishedGoodsRequestModel,
     NotificationModel,
 )
+from app.modules.storage.infrastructure.persistence.models import (
+    InventoryLocationBalanceModel, PutawayTaskModel, StorageLocationModel,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -103,6 +106,8 @@ async def test_procurement_to_assembly_and_warehouse_flow():
             "quantity": 100,
             "uom": "PCS",
             "required_date": date.today().isoformat(),
+            "requested_date": date.today().isoformat(),
+            "requested_by": "sarah_procurement",
             "bom_attachment_url": "/media/bom_attachments/sample_bom.pdf",
             "bom_attachment_name": "Sample_ProductA_BOM.pdf",
             "remarks": "Priority order for customer batch",
@@ -186,6 +191,8 @@ async def test_manual_input_pump_100_quantity_10():
             "quantity": 10,
             "uom": "PCS",
             "required_date": date.today().isoformat(),
+            "requested_date": date.today().isoformat(),
+            "requested_by": "procurement_user",
         }
 
         res = await client.post(
@@ -300,6 +307,32 @@ async def test_fg_store_availability_and_shortage_calculation():
             posted_at=now,
         )
         session.add(fg_record)
+        location_id = uuid.uuid4()
+        putaway_id = uuid.uuid4()
+        location = StorageLocationModel(
+            id=location_id, location_code=f"FG-TEST-LOC-{uuid.uuid4().hex[:6]}",
+            warehouse_id="MAIN", zone="FG-ZONE-A", rack="R01", bin="B01",
+            capacity=Decimal("1000"), occupied_quantity=Decimal("70"), active=True,
+        )
+        session.add(location)
+        await session.flush()
+        putaway = PutawayTaskModel(
+            id=putaway_id, task_number=f"PUT-FG-TEST-{uuid.uuid4().hex[:6]}",
+            finished_goods_id=fg_record.id, item_code=test_product_code,
+            material_name="Test Widget Model", quantity=Decimal("70"), uom="PCS",
+            warehouse_id="MAIN", destination_location_id=location_id,
+            status="PUTAWAY_COMPLETED", created_by="warehouse", created_at=now,
+        )
+        session.add(putaway)
+        await session.flush()
+        session.add(InventoryLocationBalanceModel(
+            id=uuid.uuid4(), material_code=test_product_code,
+            material_name="Test Widget Model", warehouse_id="MAIN",
+            storage_location_id=location_id, quantity=Decimal("70"),
+            available_quantity=Decimal("70"), uom="PCS",
+            last_putaway_task_id=putaway_id, last_grn_number="FG-TEST-GRN",
+            updated_at=now,
+        ))
         await session.commit()
 
     transport = ASGITransport(app=app)
@@ -315,6 +348,9 @@ async def test_fg_store_availability_and_shortage_calculation():
                 "finished_goods_name": "Test Widget Model",
                 "quantity": 100,
                 "uom": "PCS",
+                "required_date": date.today().isoformat(),
+                "requested_date": date.today().isoformat(),
+                "requested_by": "procurement",
             },
             headers=headers,
         )
@@ -368,6 +404,9 @@ async def test_assembly_dashboard_pending_orders_metric():
                 "finished_goods_name": "Pump-100",
                 "quantity": 10,
                 "uom": "PCS",
+                "required_date": date.today().isoformat(),
+                "requested_date": date.today().isoformat(),
+                "requested_by": "procurement_user",
             },
             headers=proc_headers,
         )

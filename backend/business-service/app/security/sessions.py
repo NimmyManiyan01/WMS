@@ -1,0 +1,86 @@
+"""Random expiring sessions. Only token digests reach storage."""
+import hashlib
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import select, update
+
+from app.config.settings import get_settings
+from app.modules.store.infrastructure.persistence.models import StoreManagerUserModel, StoreModel
+from app.modules.procurement.infrastructure.persistence.models import SupplierUserModel, SupplierModel
+from app.security.models import AuthSession
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+async def issue_session(db, account, kind: str, remember: bool = False):
+    now = datetime.now(timezone.utc)
+    settings = get_settings()
+    seconds = settings.auth_remember_seconds if remember else settings.auth_session_seconds
+    token = secrets.token_urlsafe(48)
+    record = AuthSession(token_hash=digest(token), account_id=account.id,
+                         account_kind=kind, credential_hash=digest(account.password_hash),
+                         created_at=now, expires_at=now + timedelta(seconds=seconds))
+    db.add(record)
+    await db.flush()
+    return token, record
+
+
+async def revoke_account_sessions(db, account_id: uuid.UUID, kind: str):
+    await db.execute(update(AuthSession).where(AuthSession.account_id == account_id,
+        AuthSession.account_kind == kind, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc)))
+
+
+async def revoke_supplier_sessions(db, supplier_id: uuid.UUID):
+    """Revoke every account session belonging to a supplier being suspended."""
+    account_ids = (await db.scalars(select(SupplierUserModel.id).where(
+        SupplierUserModel.supplier_id == supplier_id))).all()
+    for account_id in account_ids:
+        await revoke_account_sessions(db, account_id, "supplier")
+
+
+async def resolve_session(db, token: str):
+    if not token or len(token) > 256:
+        raise HTTPException(401, "Authentication required")
+    record = await db.get(AuthSession, digest(token))
+    if not record or record.revoked_at or utc(record.expires_at) <= datetime.now(timezone.utc):
+        raise HTTPException(401, "Session expired or revoked")
+    model = StoreManagerUserModel if record.account_kind == "staff" else SupplierUserModel
+    account = await db.get(model, record.account_id)
+    if not account or not secrets.compare_digest(record.credential_hash, digest(account.password_hash)):
+        raise HTTPException(401, "Session revoked")
+    if record.account_kind == "staff":
+        if account.status.upper() != "ACTIVE":
+            raise HTTPException(401, "Account unavailable")
+    else:
+        supplier = await db.get(SupplierModel, account.supplier_id)
+        if not supplier or supplier.status.upper() != "ACTIVE":
+            raise HTTPException(401, "Account unavailable")
+    return account, record
+
+
+async def account_identity(db, account, kind):
+    from app.security.permissions import canonical_role, permissions_for
+    if kind == "supplier":
+        return dict(subject=str(account.id), username=account.username, roles=["SUPPLIER"],
+                    permissions=[], raw_claims={"supplier_id": str(account.supplier_id),
+                    "account_kind": kind, "must_change_password": account.must_change_password or not account.password_hash.startswith("$argon2id$")})
+    role = canonical_role(account.role)
+    claims = {"account_kind": kind, "employee_id": account.employee_id,
+              "full_name": account.full_name, "store_id": str(account.store_id) if account.store_id else None,
+              "assembly_unit_code": account.assembly_unit_code, "applications": account.applications}
+    if account.store_id:
+        store = await db.get(StoreModel, account.store_id)
+        if store:
+            claims["store_code"] = store.store_code
+    return dict(subject=str(account.id), username=account.username, roles=[role],
+                permissions=sorted(permissions_for(role)), raw_claims=claims)

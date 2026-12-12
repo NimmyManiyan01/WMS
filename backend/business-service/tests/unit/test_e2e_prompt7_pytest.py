@@ -3,11 +3,13 @@ import datetime
 from decimal import Decimal
 from httpx import ASGITransport, AsyncClient
 from app.main import app
+from tests.auth_support import verified_session_headers as database_session_headers, verified_supplier_headers as supplier_session_headers
 
 @pytest.mark.asyncio
 async def test_e2e_prompt7_rfq_quotation_finance_po_asn():
+    procurement_headers = await database_session_headers("PROCUREMENT", username="prompt7-procurement")
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=procurement_headers) as client:
         # =========================================================================
         # 1. VERIFY SOURCE MATERIAL REQUEST & APPROVED SUPPLIER
         # =========================================================================
@@ -81,7 +83,7 @@ async def test_e2e_prompt7_rfq_quotation_finance_po_asn():
         rfq_res = await client.post(
             "/api/v1/procurement/rfqs",
             json=rfq_payload,
-            headers={"X-User-Role": "PROCUREMENT", "X-Username": "procurement_specialist"}
+            headers=await database_session_headers("PROCUREMENT"),
         )
         assert rfq_res.status_code == 201, rfq_res.text
         rfq = rfq_res.json()
@@ -126,11 +128,12 @@ async def test_e2e_prompt7_rfq_quotation_finance_po_asn():
             ],
             "documents": []
         }
+        supplier_headers = await supplier_session_headers(sup_id, username="prompt7-supplier")
         
         quote_res = await client.post(
             "/api/v1/procurement/quotations",
             json=quote_payload,
-            headers={"X-User-Role": "SUPPLIER", "X-Username": "e2e_motor_supplier"}
+            headers=supplier_headers
         )
         assert quote_res.status_code == 201, quote_res.text
         quote = quote_res.json()
@@ -155,7 +158,7 @@ async def test_e2e_prompt7_rfq_quotation_finance_po_asn():
         sel_res = await client.post(
             f"/api/v1/procurement/rfqs/{rfq_id}/select-supplier",
             json=sel_payload,
-            headers={"X-User-Role": "PROCUREMENT", "X-Username": "procurement_specialist"}
+            headers=await database_session_headers("PROCUREMENT"),
         )
         assert sel_res.status_code == 200, sel_res.text
         sel_data = sel_res.json()
@@ -174,7 +177,7 @@ async def test_e2e_prompt7_rfq_quotation_finance_po_asn():
         # Approve PO as Finance
         appr_res = await client.post(
             f"/api/v1/procurement/purchase-orders/{po_id}/approve",
-            headers={"X-User-Role": "FINANCE", "X-Username": "finance_controller"}
+            headers=await database_session_headers("FINANCE"),
         )
         assert appr_res.status_code == 200, appr_res.text
         appr_data = appr_res.json()
@@ -191,7 +194,7 @@ async def test_e2e_prompt7_rfq_quotation_finance_po_asn():
         # Send PO to Supplier
         send_po_res = await client.post(
             f"/api/v1/procurement/purchase-orders/{po_id}/send-to-supplier",
-            headers={"X-User-Role": "PROCUREMENT", "X-Username": "procurement_specialist"}
+            headers=await database_session_headers("PROCUREMENT"),
         )
         assert send_po_res.status_code == 200, send_po_res.text
         print(f"Purchase Order {final_po_no} sent to supplier.")
@@ -238,7 +241,7 @@ async def test_e2e_prompt7_rfq_quotation_finance_po_asn():
         asn_res = await client.post(
             "/api/v1/procurement/asns",
             json=asn_payload,
-            headers={"X-User-Role": "SUPPLIER", "X-Username": "e2e_motor_supplier"}
+            headers=supplier_headers
         )
         assert asn_res.status_code == 201, asn_res.text
         asn = asn_res.json()
@@ -276,18 +279,23 @@ async def test_e2e_prompt7_rfq_quotation_finance_po_asn():
         assert asns_count == 1
 
         # Downstream operations must be 0
-        gate_res = await client.get("/api/v1/gate-entries")
-        gate_count = len(gate_res.json()) if gate_res.status_code == 200 else 0
+        warehouse_headers = await database_session_headers("WAREHOUSE")
+        gate_res = await client.get("/api/gate-entries", headers=warehouse_headers)
+        assert gate_res.status_code == 200, gate_res.text
+        gate_count = len(gate_res.json())
         print(f"Downstream Gate Entries: {gate_count}")
         assert gate_count == 0
 
-        grn_res = await client.get("/api/v1/receiving/grns")
-        grn_count = len(grn_res.json()) if grn_res.status_code == 200 else 0
+        grn_res = await client.get("/api/receiving/grn", headers=warehouse_headers)
+        assert grn_res.status_code == 200, grn_res.text
+        grn_count = grn_res.json()["total"]
+        assert grn_res.json()["items"] == []
         print(f"Downstream GRNs: {grn_count}")
         assert grn_count == 0
 
-        putaway_res = await client.get("/api/v1/storage/putaway-tasks")
-        putaway_count = len(putaway_res.json()) if putaway_res.status_code == 200 else 0
+        putaway_res = await client.get("/api/storage/putaway-tasks", headers=warehouse_headers)
+        assert putaway_res.status_code == 200, putaway_res.text
+        putaway_count = len(putaway_res.json())
         print(f"Downstream Putaway Tasks: {putaway_count}")
         assert putaway_count == 0
 

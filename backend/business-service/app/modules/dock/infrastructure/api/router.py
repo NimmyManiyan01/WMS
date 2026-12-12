@@ -38,75 +38,11 @@ from app.modules.gate.infrastructure.persistence.models import GateEntryModel, D
 router = APIRouter(prefix="/api/v1/warehouse", tags=["dock-management"])
 
 
-async def _get_store_user_context(user: CurrentUser, uow: UnitOfWork) -> Tuple[Set[uuid.UUID], Set[str]]:
-    """Returns (store_ids, store_codes) authorized for the current user."""
-    store_ids: Set[uuid.UUID] = set()
-    store_codes: Set[str] = set()
-
-    raw_id = getattr(user, "store_id", None) or (user.raw_claims.get("store_id") if user.raw_claims else None)
-    if raw_id:
-        try:
-            store_ids.add(uuid.UUID(str(raw_id)))
-        except (ValueError, TypeError):
-            pass
-
-    raw_code = getattr(user, "store_code", None) or (user.raw_claims.get("store_code") if user.raw_claims else None)
-    if raw_code:
-        store_codes.add(str(raw_code).strip().upper())
-
-    # Collect all possible identifier strings for this user
-    identifiers = {
-        str(user.username).strip().lower() if user.username else "",
-        str(user.subject).strip().lower() if user.subject else "",
-        str(user.raw_claims.get("employee_id") or "").strip().lower() if user.raw_claims else "",
-        str(user.raw_claims.get("username") or "").strip().lower() if user.raw_claims else "",
-        str(user.raw_claims.get("sub") or "").strip().lower() if user.raw_claims else "",
-    }
-    identifiers.discard("")
-
-    for emp_id in identifiers:
-        st_res = await uow.session.execute(
-            select(StoreManagerUserModel).where(
-                or_(
-                    func.lower(StoreManagerUserModel.employee_id) == emp_id,
-                    func.lower(StoreManagerUserModel.username) == emp_id,
-                    func.lower(StoreManagerUserModel.full_name) == emp_id,
-                    func.lower(StoreManagerUserModel.email) == emp_id,
-                )
-            )
-        )
-        sm_users = st_res.scalars().all()
-        for sm in sm_users:
-            if sm.store_id:
-                store_ids.add(sm.store_id)
-            if getattr(sm, "store_code", None):
-                store_codes.add(str(sm.store_code).strip().upper())
-
-        st_res2 = await uow.session.execute(
-            select(StoreModel).where(
-                or_(
-                    func.lower(StoreModel.store_manager_id) == emp_id,
-                    func.lower(StoreModel.store_manager_name) == emp_id,
-                )
-            )
-        )
-        for sm_store in st_res2.scalars().all():
-            store_ids.add(sm_store.id)
-            if sm_store.store_code:
-                store_codes.add(sm_store.store_code.strip().upper())
-
-    if store_ids:
-        s_res = await uow.session.execute(select(StoreModel).where(StoreModel.id.in_(store_ids)))
-        for s in s_res.scalars().all():
-            if s.store_code:
-                store_codes.add(s.store_code.strip().upper())
-
-    if store_codes:
-        s_res = await uow.session.execute(select(StoreModel).where(func.upper(StoreModel.store_code).in_(store_codes)))
-        for s in s_res.scalars().all():
-            store_ids.add(s.id)
-
-    return store_ids, store_codes
+async def _get_store_user_context(user: CurrentUser, uow: UnitOfWork) -> tuple[set[uuid.UUID], set[str]]:
+    # Session claims come from the account's actual foreign key, never display names.
+    sid = user.raw_claims.get("store_id")
+    code = user.raw_claims.get("store_code")
+    return ({uuid.UUID(str(sid))} if sid else set(), {str(code).upper()} if code else set())
 
 
 @router.get("/dock-types", response_model=List[str])
@@ -824,15 +760,6 @@ async def release_dock(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     uow: UnitOfWork = Depends(get_uow),
 ):
-    # 1. Unauthenticated check (Case 5)
-    auth_hdr = request.headers.get("Authorization") or request.headers.get("authorization")
-    roles_hdr = request.headers.get("X-User-Roles") or request.headers.get("x-user-roles")
-    if credentials is None and not auth_hdr and not roles_hdr:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing bearer token or authentication credentials",
-        )
-
     user: CurrentUser = await get_current_user(request, credentials)
     roles_upper = {r.upper() for r in (user.roles or [])}
 

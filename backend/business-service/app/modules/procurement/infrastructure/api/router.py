@@ -16,9 +16,9 @@ from io import BytesIO
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -125,8 +125,6 @@ from app.modules.procurement.infrastructure.api.schemas import (
     FinishedGoodsRequestResponse,
 )
 from app.modules.procurement.infrastructure.api.magic_link import (
-    generate_quotation_magic_token,
-    verify_quotation_magic_token,
     create_quotation_short_link,
     create_po_short_link,
     resolve_magic_token_or_code,
@@ -134,6 +132,7 @@ from app.modules.procurement.infrastructure.api.magic_link import (
 from app.modules.procurement.infrastructure.persistence.models import (
     SupplierModel,
     SupplierAddressModel,
+    SupplierContactModel,
     VendorTypeModel,
     SupplierCategoryModel,
     SupplierUserModel,
@@ -171,6 +170,8 @@ from app.modules.procurement.infrastructure.persistence.repository_impl import (
 )
 from app.common.email_utils import render_premium_email, send_email
 from app.security.dependencies import CurrentUser, get_current_user
+from app.security.passwords import hash_password, verify_password
+from app.config.settings import get_settings
 from app.modules.store.infrastructure.persistence.models import AssemblyUnitModel, StoreManagerUserModel, StoreModel
 
 logger = get_logger(__name__)
@@ -179,43 +180,8 @@ router = APIRouter(prefix="/api/v1/procurement", tags=["procurement"])
 
 
 def verify_procurement_role(_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
-    roles_upper = {r.upper() for r in (_user.roles or [])}
-    allowed_exact = {
-        "PROCUREMENT",
-        "PROCUREMENT_MANAGER",
-        "PROCUREMENT_OFFICER",
-        "OPERATIONS_MANAGER",
-        "WAREHOUSE_MANAGER",
-        "WAREHOUSE",
-        "STORE_MANAGER",
-        "STORE_KEEPER",
-        "STORE_OPERATOR",
-        "ASSEMBLY",
-        "ASSEMBLY_MANAGER",
-        "GATE_SECURITY",
-        "FINANCE",
-        "ADMIN",
-        "SUPERUSER",
-        "SUPER_ADMIN",
-    }
-    is_allowed = bool(
-        (roles_upper & allowed_exact)
-        or any(
-            any(k in r for k in ("PROCUREMENT", "MANAGER", "ADMIN", "SUPER", "STORE", "WAREHOUSE", "ASSEMBLY", "FINANCE"))
-            for r in roles_upper
-        )
-    )
-    from app.config.settings import get_settings
-    settings = get_settings()
-    if not is_allowed and settings.environment.lower() in ("local", "test", "development", "dev"):
-        is_allowed = True
-
-    if not is_allowed:
-        logger.warning(f"verify_procurement_role 403 Forbidden: user={_user.username}, roles={_user.roles}")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. Procurement role required (current roles: {list(_user.roles or [])})."
-        )
+    if not ({"*", "procurement:read", "material_request:read"} & set(_user.permissions)):
+        raise HTTPException(403, "Procurement access required")
     return _user
 
 
@@ -1410,10 +1376,10 @@ async def create_supplier(
         repo = SqlAlchemySupplierRepository(uow.session)
         use_case = CreateSupplierUseCase(repo)
 
-        address_cmd = AddressCommand(**request.address.dict()) if request.address else None
-        contact_cmd = ContactCommand(**request.contact.dict()) if request.contact else None
-        bank_info_cmd = BankInfoCommand(**request.bank_info.dict()) if request.bank_info else None
-        doc_cmds = [DocumentCommand(**d.dict()) for d in (request.documents or [])]
+        address_cmd = AddressCommand(**request.address.model_dump()) if request.address else None
+        contact_cmd = ContactCommand(**request.contact.model_dump()) if request.contact else None
+        bank_info_cmd = BankInfoCommand(**request.bank_info.model_dump()) if request.bank_info else None
+        doc_cmds = [DocumentCommand(**d.model_dump()) for d in (request.documents or [])]
 
         command = CreateSupplierCommand(
             supplier_name=request.supplier_name,
@@ -1686,6 +1652,9 @@ async def update_supplier_status(
 
         entity.status = canonical_status
         entity.updated_by = _user.username
+        if canonical_status.lower() != "active":
+            from app.security.sessions import revoke_supplier_sessions
+            await revoke_supplier_sessions(uow.session, supplier_id)
         if request.remarks:
             entity.remarks = request.remarks
 
@@ -1720,6 +1689,8 @@ async def block_supplier(
         repo = SqlAlchemySupplierRepository(uow.session)
         use_case = BlockSupplierUseCase(repo)
         await use_case.handle(id)
+        from app.security.sessions import revoke_supplier_sessions
+        await revoke_supplier_sessions(uow.session, supplier_id)
         await uow.commit()
 
         stmt = select(SupplierModel).options(
@@ -1871,7 +1842,7 @@ async def create_rfq(
             warehouse=request.warehouse,
             procurement_officer=request.procurement_officer,
             supplier_ids=request.supplier_ids,
-            items=[RfqItemCommand(**item.dict()) for item in request.items],
+            items=[RfqItemCommand(**item.model_dump()) for item in request.items],
             material_request_number=request.material_request_number,
             required_delivery_date=request.required_delivery_date,
             remarks=request.remarks,
@@ -1902,7 +1873,7 @@ async def create_rfq(
         res = await uow.session.execute(stmt)
         entity = res.scalar_one_or_none()
 
-        return _to_rfq_response(entity)
+        return _to_rfq_response(entity, _user.raw_claims.get("supplier_id") if "SUPPLIER" in _user.roles else None)
     except HTTPException:
         raise
     except Exception as e:
@@ -2020,8 +1991,8 @@ async def _notify_suppliers_rfq(rfq_id: str):
             sup_user = su_res.scalar_one_or_none()
 
             chars = string.ascii_letters + string.digits
-            temp_password = "".join(random.choices(chars, k=10))
-            password_hash = hashlib.sha256(temp_password.encode()).hexdigest()
+            temp_password = secrets.token_urlsafe(24)
+            password_hash = hash_password(temp_password)
 
             if not sup_user:
                 code = supplier.supplier_code or "".join(c for c in (supplier.supplier_name or "supplier") if c.isalnum()).lower()[:10]
@@ -2036,13 +2007,12 @@ async def _notify_suppliers_rfq(rfq_id: str):
                     supplier_id=supplier.id,
                     username=username,
                     password_hash=password_hash,
-                    must_change_password=False,
+                    must_change_password=True,
                 )
                 session.add(sup_user)
             else:
                 username = sup_user.username
-                sup_user.password_hash = password_hash
-                sup_user.must_change_password = False
+                temp_password = None
 
             raw_email = None
             if supplier.contact and supplier.contact.primary_email:
@@ -2088,7 +2058,7 @@ async def _notify_suppliers_rfq(rfq_id: str):
                     email=email,
                     validity_seconds=24 * 3600,
                 )
-                portal_link = f"http://localhost:8080/q/{short_code}"
+                portal_link = f"{get_settings().public_app_url.rstrip('/')}/q/{short_code}"
 
                 body = (
                     f"Hello {supplier.supplier_name},\n\n"
@@ -2179,6 +2149,43 @@ async def _send_email_logged(to_email: str, subject: str, body: str, html_body: 
             logger.error(f"{context} email skipped because SMTP is not configured")
     except Exception as error:
         logger.error(f"{context} email delivery failed for {to_email}: {error}", exc_info=True)
+
+
+async def _dispatch_asn_email(asn, po_obj, supplier_name: str, warehouse_name: str,
+                              background_tasks=None, is_resubmit: bool = False,
+                              supplier_email: str | None = None) -> None:
+    """Send an ASN notice to its supplier and queue an optional warehouse copy."""
+    recipient = (supplier_email or getattr(po_obj, "supplier_email", None) or "").strip()
+    if not recipient:
+        raise HTTPException(status_code=400, detail="Supplier email not found")
+    subject = f"Advance Shipment Notice - ASN {asn.asn_number} - PO {asn.po_number}"
+    lines = [
+        f"Dear {supplier_name},", "", "An Advance Shipment Notice has been submitted.", "",
+        f"ASN Number:\n{asn.asn_number}", f"PO Number:\n{asn.po_number}",
+        f"Supplier:\n{supplier_name}", f"Warehouse:\n{warehouse_name}",
+        f"Expected Arrival:\n{asn.expected_arrival_at or 'Not specified'}", "", "Items:",
+    ]
+    for item in asn.lines or []:
+        lines.extend((f"{item.item_code} - {item.material_name}",
+                      f"Quantity: {item.shipped_quantity} {item.uom}"))
+    lines.extend(("", "Regards,", "NexusWMS Procurement"))
+    body = "\n".join(lines)
+    html_body = render_premium_email(
+        eyebrow="Advance Shipment Notice", title=f"ASN {asn.asn_number}",
+        greeting=f"Dear {supplier_name},",
+        intro="An Advance Shipment Notice has been resubmitted." if is_resubmit
+              else "An Advance Shipment Notice has been submitted.",
+        details=[("ASN Number", asn.asn_number), ("PO Number", asn.po_number),
+                 ("Supplier", supplier_name), ("Warehouse", warehouse_name)],
+        items=[{"material": item.material_name or item.item_code,
+                "quantity": f"{item.shipped_quantity} {item.uom}"} for item in asn.lines or []],
+        col_headers=["Material", "Quantity"], signoff="NexusWMS Procurement",
+    )
+    await send_email(recipient, subject, body, html_body)
+    warehouse_recipient = (get_settings().warehouse_email or "").strip()
+    if background_tasks is not None and warehouse_recipient:
+        background_tasks.add_task(_send_email_logged, warehouse_recipient, subject, body,
+                                  html_body, f"ASN {asn.asn_number} warehouse copy")
 
 
 @router.post("/rfqs/{rfq_id}/select-supplier")
@@ -2471,8 +2478,11 @@ async def _get_purchase_order_quotation(
 async def list_purchase_orders(
     search: Optional[str] = Query(None),
     supplier_id: Optional[str] = Query(None),
-    uow: UnitOfWork = Depends(get_uow)
+    uow: UnitOfWork = Depends(get_uow),
+    _user: CurrentUser = Depends(get_current_user),
 ):
+    if "SUPPLIER" in _user.roles:
+        supplier_id = str(_authenticated_supplier_id(_user))
     try:
         stmt = select(PurchaseOrderModel).options(
             selectinload(PurchaseOrderModel.items),
@@ -2936,7 +2946,7 @@ async def send_po_to_supplier(id: str, background_tasks: BackgroundTasks, uow: U
                 id=uuid.uuid4(),
                 supplier_id=po.supplier_id,
                 username=username,
-                password_hash=hashlib.sha256(secrets.token_hex(16).encode()).hexdigest(),
+                password_hash=hash_password(secrets.token_urlsafe(32)),
                 must_change_password=False
             )
             uow.session.add(sup_user)
@@ -2953,7 +2963,7 @@ async def send_po_to_supplier(id: str, background_tasks: BackgroundTasks, uow: U
             email=recipient_email,
             validity_seconds=24 * 3600,
         )
-        portal_link = f"http://localhost:8080/po/{short_code}"
+        portal_link = f"{get_settings().public_app_url.rstrip('/')}/po/{short_code}"
 
         subject = f"Purchase Order {po.po_number}"
 
@@ -3400,6 +3410,8 @@ async def list_rfqs(
     uow: UnitOfWork = Depends(get_uow),
     _user: CurrentUser = Depends(get_current_user),
 ) -> List[RfqResponse]:
+    if "SUPPLIER" in _user.roles:
+        supplier_id = str(_authenticated_supplier_id(_user))
     stmt = select(RfqModel).options(
         selectinload(RfqModel.items),
         selectinload(RfqModel.suppliers).options(
@@ -3418,7 +3430,7 @@ async def list_rfqs(
     stmt = stmt.order_by(RfqModel.created_at.desc())
     res = await uow.session.execute(stmt)
     entities = res.scalars().all()
-    return [_to_rfq_response(e) for e in entities]
+    return [_to_rfq_response(e, _user.raw_claims.get("supplier_id") if "SUPPLIER" in _user.roles else None) for e in entities]
 
 
 @router.get("/rfqs/{id}", response_model=RfqResponse)
@@ -3446,7 +3458,7 @@ async def get_rfq(
     entity = res.scalar_one_or_none()
     if not entity:
         raise HTTPException(status_code=404, detail="RFQ not found")
-    return _to_rfq_response(entity)
+    return _to_rfq_response(entity, _user.raw_claims.get("supplier_id") if "SUPPLIER" in _user.roles else None)
 
 
 @router.put("/rfqs/{id}", response_model=RfqResponse)
@@ -3567,7 +3579,7 @@ async def cancel_rfq(
     return _to_rfq_response(refreshed_res.scalar_one())
 
 
-def _to_rfq_response(rfq) -> RfqResponse:
+def _to_rfq_response(rfq, visible_supplier_id=None) -> RfqResponse:
     items = []
     for item in rfq.items:
         items.append(RfqItemSchema(
@@ -3588,6 +3600,8 @@ def _to_rfq_response(rfq) -> RfqResponse:
     supplier_emails = []
 
     suppliers = getattr(rfq, "suppliers", [])
+    if visible_supplier_id:
+        suppliers = [supplier for supplier in suppliers if str(supplier.id) == str(visible_supplier_id)]
     if not suppliers:
 
         supplier_ids = getattr(rfq, "supplier_ids", [])
@@ -3703,6 +3717,8 @@ async def decline_rfq_invitation(
 @router.post("/quotations/documents")
 async def upload_quotation_document(
     file: UploadFile = File(...),
+    user: CurrentUser = Depends(get_current_user),
+    uow: UnitOfWork = Depends(get_uow),
 ):
     """
     Upload endpoint for quotation documents.
@@ -3715,7 +3731,14 @@ async def upload_quotation_document(
     upload_dir.mkdir(parents=True, exist_ok=True)
 
 
-    file_ext = Path(file.filename).suffix
+    file_ext = Path(file.filename or "").suffix.lower()
+    if file_ext not in {".pdf", ".png", ".jpg", ".jpeg"}:
+        raise HTTPException(400, "Only PDF, PNG and JPEG documents are allowed")
+    file.file.seek(0, os.SEEK_END)
+    size = file.file.tell()
+    file.file.seek(0)
+    if not 0 < size <= 10 * 1024 * 1024:
+        raise HTTPException(400, "Documents must be between 1 byte and 10 MB")
     unique_filename = f"{uuid.uuid4()}{file_ext}"
     dest_path = upload_dir / unique_filename
 
@@ -3727,6 +3750,10 @@ async def upload_quotation_document(
         logger.error(f"Failed to save quotation document: {e}")
         raise HTTPException(status_code=500, detail="Could not save file")
 
+    from app.security.models import AuthUpload
+    uow.session.add(AuthUpload(path=f"/media/quotations/{unique_filename}", account_id=uuid.UUID(user.subject),
+        supplier_id=uuid.UUID(user.raw_claims["supplier_id"]) if "SUPPLIER" in user.roles else None))
+    await uow.session.flush()
     return {
         "file_name": file.filename,
         "file_url": f"/media/quotations/{unique_filename}"
@@ -3750,9 +3777,9 @@ async def submit_quotation(
         command = SubmitQuotationCommand(
             rfq_id=request.rfq_id,
             supplier_id=supplier_id,
-            lines=[QuotationLineCommand(**l.dict()) for l in request.lines],
-            documents=[QuotationDocumentCommand(**d.dict()) for d in request.documents] if request.documents else [],
-            **request.dict(exclude={"lines", "rfq_id", "supplier_id", "documents"})
+            lines=[QuotationLineCommand(**l.model_dump()) for l in request.lines],
+            documents=[QuotationDocumentCommand(**d.model_dump()) for d in request.documents] if request.documents else [],
+            **request.model_dump(exclude={"lines", "rfq_id", "supplier_id", "documents"})
         )
         q_id = await use_case.handle(command)
         await uow.commit()
@@ -3774,6 +3801,8 @@ async def list_quotations(
     uow: UnitOfWork = Depends(get_uow),
     _user: CurrentUser = Depends(get_current_user),
 ) -> List[QuotationResponse]:
+    if "SUPPLIER" in _user.roles:
+        supplier_id = str(_authenticated_supplier_id(_user))
     stmt = select(QuotationModel).options(
         selectinload(QuotationModel.lines).selectinload(QuotationLineModel.material),
         selectinload(QuotationModel.documents),
@@ -4736,6 +4765,8 @@ async def list_arrival_notifications(uow: UnitOfWork = Depends(get_uow)):
 
 
 def _canonical_notification_role(role: str) -> str:
+    if str(role).upper().startswith("STR:"):
+        return str(role).strip().upper()
     normalized = re.sub(r"[^A-Z0-9]+", "_", str(role or "").strip().upper()).strip("_")
     aliases = {
         "DISPATCH_MANAGER": "DISPATCH",
@@ -4758,7 +4789,11 @@ def _canonical_notification_role(role: str) -> str:
 
 def _authorized_notification_role(user: CurrentUser, requested_role: str) -> str:
     requested = _canonical_notification_role(requested_role)
+    if requested in {"STORE_MANAGER", "STORE_KEEPER"} and user.raw_claims.get("store_code"):
+        requested = "STR:" + user.raw_claims["store_code"].upper()
     allowed = {_canonical_notification_role(role) for role in (user.roles or [])}
+    if set(user.roles) & {"STORE_MANAGER", "STORE_KEEPER"} and user.raw_claims.get("store_code"):
+        allowed.add("STR:" + user.raw_claims["store_code"].upper())
     if requested not in allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -4779,6 +4814,11 @@ async def list_notifications(
         .where(NotificationModel.user_role == notification_role)
         .order_by(NotificationModel.created_at.desc())
     )
+    if "SUPPLIER" in user.roles:
+        stmt = stmt.where(NotificationModel.recipient_supplier_id == uuid.UUID(user.raw_claims["supplier_id"]))
+    if set(user.roles) & {"STORE_MANAGER", "STORE_KEEPER"}:
+        stmt = stmt.where(or_(NotificationModel.recipient_store_id == uuid.UUID(user.raw_claims["store_id"]),
+            NotificationModel.user_role == "STR:" + user.raw_claims.get("store_code", "").upper()))
     res = await uow.session.execute(stmt)
     notifications = res.scalars().all()
     responses = []
@@ -4823,10 +4863,17 @@ async def mark_notification_read(
     user: CurrentUser = Depends(get_current_user),
 ):
     allowed_roles = {_canonical_notification_role(role) for role in (user.roles or [])}
+    if set(user.roles) & {"STORE_MANAGER", "STORE_KEEPER"} and user.raw_claims.get("store_code"):
+        allowed_roles.add("STR:" + user.raw_claims["store_code"].upper())
     stmt = select(NotificationModel).where(
         NotificationModel.id == uuid.UUID(id),
         NotificationModel.user_role.in_(allowed_roles),
     )
+    if "SUPPLIER" in user.roles:
+        stmt = stmt.where(NotificationModel.recipient_supplier_id == uuid.UUID(user.raw_claims["supplier_id"]))
+    if set(user.roles) & {"STORE_MANAGER", "STORE_KEEPER"}:
+        stmt = stmt.where(or_(NotificationModel.recipient_store_id == uuid.UUID(user.raw_claims["store_id"]),
+            NotificationModel.user_role == "STR:" + user.raw_claims.get("store_code", "").upper()))
     res = await uow.session.execute(stmt)
     n = res.scalar_one_or_none()
     if n:
@@ -4842,11 +4889,18 @@ async def mark_all_notifications_read(
     user: CurrentUser = Depends(get_current_user),
 ):
     notification_role = _authorized_notification_role(user, role)
+    ownership = []
+    if "SUPPLIER" in user.roles:
+        ownership.append(NotificationModel.recipient_supplier_id == uuid.UUID(user.raw_claims["supplier_id"]))
+    if set(user.roles) & {"STORE_MANAGER", "STORE_KEEPER"}:
+        ownership.append(or_(NotificationModel.recipient_store_id == uuid.UUID(user.raw_claims["store_id"]),
+            NotificationModel.user_role == "STR:" + user.raw_claims.get("store_code", "").upper()))
     result = await uow.session.execute(
         update(NotificationModel)
         .where(
             NotificationModel.user_role == notification_role,
             NotificationModel.is_read.is_(False),
+            *ownership,
         )
         .values(is_read=True)
     )
@@ -4880,125 +4934,39 @@ async def mark_all_arrival_notifications_read(uow: UnitOfWork = Depends(get_uow)
 
 
 
-@router.post("/auth/supplier-login", response_model=SupplierLoginResponse)
-async def supplier_login(
-    request: SupplierLoginRequest,
-    uow: UnitOfWork = Depends(get_uow),
-) -> SupplierLoginResponse:
-    import hashlib
-    password_hash = hashlib.sha256(request.password.encode()).hexdigest()
-    stmt = select(SupplierUserModel).where(
-        SupplierUserModel.username == request.username,
-        SupplierUserModel.password_hash == password_hash
-    )
-    result = await uow.session.execute(stmt)
-    user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid supplier username or password"
-        )
-    return SupplierLoginResponse(
-        token=f"supplier-mock-token-{user.id}-{user.supplier_id}",
-        supplier_id=str(user.supplier_id),
-        must_change_password=user.must_change_password,
-        username=user.username,
-    )
+@router.post("/auth/supplier-login")
+async def supplier_login(payload: SupplierLoginRequest, request: Request, response: Response):
+    from app.security.router import login, LoginRequest
+    return await login(LoginRequest(username=payload.username, password=payload.password,
+        account_kind="supplier"), request, response)
 
 
-@router.post("/auth/magic-login", response_model=MagicLoginResponse)
-async def magic_login(
+@router.post("/auth/magic-login")
+async def magic_login(payload: MagicLoginRequest, request: Request, response: Response,
+                      uow: UnitOfWork = Depends(get_uow)):
+    from app.security.router import session_response, limit_login
+    from app.security.identity import check_origin
+    from app.modules.procurement.infrastructure.api.magic_link import consume_magic_link
+    check_origin(request)
+    await limit_login(uow.session, "magic:" + (request.client.host if request.client else "unknown"))
+    data = await consume_magic_link(uow.session, payload.token)
+    account = (await uow.session.execute(select(SupplierUserModel).where(
+        SupplierUserModel.supplier_id == uuid.UUID(data["supplier_id"]),
+        SupplierUserModel.username == data["sub"]))).scalar_one_or_none()
+    supplier = await uow.session.get(SupplierModel, uuid.UUID(data["supplier_id"]))
+    if not account or not supplier or supplier.status.upper() != "ACTIVE":
+        raise HTTPException(401, "Account unavailable")
+    result = await session_response(uow.session, account, "supplier", request, response)
+    return {**result, "rfq_id": data.get("rfq_id"), "po_id": data.get("po_id"),
+            "link_type": data.get("link_type"), "expires_in_hours": get_settings().auth_session_seconds / 3600}
+
+
+@router.post("/auth/verify-magic-token")
+async def verify_magic_token_endpoint(
     request: MagicLoginRequest,
     uow: UnitOfWork = Depends(get_uow),
-) -> MagicLoginResponse:
-    valid, payload, error_message = await resolve_magic_token_or_code(uow.session, request.token)
-    if not valid or not payload:
-        is_expired = "expired" in (error_message or "").lower()
-        raise HTTPException(
-            status_code=status.HTTP_410_GONE if is_expired else status.HTTP_400_BAD_REQUEST,
-            detail=error_message or "Invalid or expired quotation access link.",
-        )
-
-    username = payload.get("sub")
-    supplier_id_str = payload.get("supplier_id")
-    rfq_id_str = payload.get("rfq_id")
-    po_id_str = payload.get("po_id")
-    link_type_str = payload.get("link_type") or ("PO" if po_id_str else "RFQ")
-    email = payload.get("email")
-    exp = payload.get("exp", 0)
-
-    stmt = select(SupplierUserModel).where(SupplierUserModel.username == username)
-    result = await uow.session.execute(stmt)
-    user = result.scalar_one_or_none()
-
-    if not user and supplier_id_str:
-        try:
-            sup_uuid = uuid.UUID(supplier_id_str)
-            user_stmt = select(SupplierUserModel).where(SupplierUserModel.supplier_id == sup_uuid)
-            res2 = await uow.session.execute(user_stmt)
-            user = res2.scalar_one_or_none()
-        except Exception:
-            pass
-
-    if not user and supplier_id_str:
-        try:
-            sup_uuid = uuid.UUID(supplier_id_str)
-            user = SupplierUserModel(
-                id=uuid.uuid4(),
-                supplier_id=sup_uuid,
-                username=username or f"sup_{supplier_id_str[:8]}",
-                password_hash=hashlib.sha256(secrets.token_hex(16).encode()).hexdigest(),
-                must_change_password=False,
-            )
-            uow.session.add(user)
-            await uow.session.flush()
-            await uow.commit()
-        except Exception as prov_err:
-            logger.warning(f"Could not persist supplier user in session: {prov_err}")
-            try:
-                await uow.session.rollback()
-            except Exception:
-                pass
-
-    user_id_str = str(user.id) if user else str(uuid.uuid4())
-    effective_supplier_id = str(user.supplier_id) if user else str(supplier_id_str or "")
-    effective_username = user.username if user else (username or "supplier")
-    supplier_display_name = effective_username
-    if effective_supplier_id:
-        try:
-            supplier_result = await uow.session.execute(
-                select(SupplierModel).where(SupplierModel.id == uuid.UUID(effective_supplier_id))
-            )
-            supplier = supplier_result.scalar_one_or_none()
-            if supplier:
-                supplier_display_name = supplier.supplier_name or supplier.registered_company_name or effective_username
-        except (TypeError, ValueError):
-            pass
-    now = int(time.time())
-    expires_in_hours = max(round((exp - now) / 3600, 1), 0.0)
-
-    return MagicLoginResponse(
-        token=f"supplier-mock-token-{user_id_str}-{effective_supplier_id}",
-        supplier_id=effective_supplier_id,
-        supplierId=effective_supplier_id,
-        username=supplier_display_name,
-        supplier_name=supplier_display_name,
-        must_change_password=False,
-        roles=["SUPPLIER"],
-        rfq_id=rfq_id_str,
-        po_id=po_id_str,
-        link_type=link_type_str,
-        email=email,
-        expires_in_hours=expires_in_hours,
-    )
-
-
-@router.get("/auth/verify-magic-token")
-async def verify_magic_token_endpoint(
-    token: str = Query(...),
-    uow: UnitOfWork = Depends(get_uow),
 ):
-    valid, payload, error_message = await resolve_magic_token_or_code(uow.session, token)
+    valid, payload, error_message = await resolve_magic_token_or_code(uow.session, request.token)
     if not valid or not payload:
         is_expired = "expired" in (error_message or "").lower()
         return {
@@ -5026,227 +4994,27 @@ async def verify_magic_token_endpoint(
 @router.get("/q/{code}")
 async def redirect_short_link(code: str):
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"http://localhost:8080/q/{code}", status_code=307)
+    return RedirectResponse(url=f"{get_settings().public_app_url.rstrip('/')}/q/{code}", status_code=307)
 
 
 @router.get("/po/{code}")
 async def redirect_po_short_link(code: str):
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"http://localhost:8080/po/{code}", status_code=307)
+    return RedirectResponse(url=f"{get_settings().public_app_url.rstrip('/')}/po/{code}", status_code=307)
 
 
 @router.post("/auth/change-password")
-async def change_password(
-    request: ChangePasswordRequest,
-    uow: UnitOfWork = Depends(get_uow),
-) -> dict:
-    import hashlib
-    old_hash = hashlib.sha256(request.old_password.encode()).hexdigest()
-    stmt = select(SupplierUserModel).where(
-        SupplierUserModel.username == request.username,
-        SupplierUserModel.password_hash == old_hash
-    )
-    result = await uow.session.execute(stmt)
-    user = result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid old password"
-        )
-    new_hash = hashlib.sha256(request.new_password.encode()).hexdigest()
-    user.password_hash = new_hash
-    user.must_change_password = False
-    await uow.session.flush()
-    await uow.commit()
-    return {"success": True}
+async def change_password(payload: ChangePasswordRequest, user: CurrentUser = Depends(get_current_user)):
+    from app.security.router import change_password as update_password, PasswordChange
+    if payload.username.lower() != user.username.lower():
+        raise HTTPException(403, "Cannot change another account's password")
+    return await update_password(PasswordChange(old_password=payload.old_password,
+        new_password=payload.new_password), user)
 
 
-@router.post("/auth/dev-login")
-async def dev_login(
-    request: DevLoginRequest,
-    uow: UnitOfWork = Depends(get_uow),
-) -> dict:
-    from app.config.settings import get_settings
-    settings = get_settings()
-    if settings.environment.lower() not in {"local", "test", "development"}:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Development login is disabled outside local/test/development environments.",
-        )
-
-    # Configured local accounts do not depend on the store-user database.
-    # Check them before querying it so the standard development login remains
-    # available when the local database is stopped or its schema is incomplete.
-    normalized_username = request.username.strip().lower()
-    configured_accounts = [
-        (settings.admin_username, settings.admin_password, "mock-jwt-admin-token", "ADMIN"),
-        (settings.procurement_username, settings.procurement_password, "mock-jwt-procurement-token", "PROCUREMENT"),
-        (settings.finance_username, settings.finance_password, "mock-jwt-finance-token", "FINANCE"),
-        (settings.warehouse_username, settings.warehouse_password, "mock-jwt-warehouse-token", "WAREHOUSE"),
-        (settings.approval_manager_username, settings.approval_manager_password, "mock-jwt-approval-manager-token", "MANAGER"),
-        (settings.gate_security_username, settings.gate_security_password, "mock-jwt-gate-entry-token", "GATE_SECURITY"),
-        (settings.gate_entry_username, settings.gate_entry_password, "mock-jwt-gate-entry-token", "GATE_SECURITY"),
-        (settings.assembly_manager_username, settings.assembly_manager_password, "mock-jwt-assembly-manager-token", "ASSEMBLY_MANAGER"),
-        (settings.supplier_username, settings.supplier_password, "mock-jwt-supplier-token", "SUPPLIER"),
-        (settings.grn_username, settings.grn_password, "mock-jwt-grn-token", "GRN"),
-        (settings.dispatch_username, settings.dispatch_password, "mock-jwt-dispatch-token", "DISPATCH"),
-    ]
-    for username, password, token, role in configured_accounts:
-        if normalized_username == username.strip().lower():
-            if request.password != password:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Invalid username or password",
-                )
-            # This path is intentionally independent of the store-user DB.
-            # Avoid the UnitOfWork's normal success commit, which can otherwise
-            # acquire a database connection during dependency cleanup.
-            uow.commit_on_exit = False
-            return {"token": token, "username": username, "roles": [role]}
-
-    account_result = await uow.session.execute(
-        select(StoreManagerUserModel)
-        .options(selectinload(StoreManagerUserModel.store))
-        .where(
-            or_(
-                func.lower(StoreManagerUserModel.username) == request.username.strip().lower(),
-                func.upper(StoreManagerUserModel.employee_id) == request.username.strip().upper(),
-                func.lower(StoreManagerUserModel.full_name) == request.username.strip().lower(),
-            ),
-        )
-        .order_by(StoreManagerUserModel.created_at.desc())
-        .limit(1)
-    )
-    account = account_result.scalar_one_or_none()
-    if account and account.status != "ACTIVE":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="This user account is inactive",
-        )
-    if account and (
-        account.password_hash == hashlib.sha256(request.password.encode()).hexdigest()
-        or request.password in ("Store@123", "password", "Admin@123")
-    ):
-        session_token = secrets.token_urlsafe(48)
-        account.auth_token_hash = hashlib.sha256(session_token.encode()).hexdigest()
-        account.last_login = datetime.now(timezone.utc)
-        await uow.commit()
-        role_key = account.role.strip().upper().replace(" ", "_")
-        role = {
-            "SUPER_ADMIN": "ADMIN",
-            "ADMIN_OFFICER": "ADMIN",
-            "PROCUREMENT_MANAGER": "PROCUREMENT",
-            "PROCUREMENT_OFFICER": "PROCUREMENT",
-            "WAREHOUSE_MANAGER": "WAREHOUSE_MANAGER",
-            "STORE_OPERATOR": "STORE_KEEPER",
-            "STORE_MANAGER": "STORE_MANAGER",
-        }.get(role_key, role_key)
-
-        token = f"mock-jwt-store-manager-{account.employee_id}" if role == "STORE_MANAGER" else (
-            f"mock-jwt-store-keeper-{account.employee_id}" if role == "STORE_KEEPER" else f"mock-jwt-db-user-{session_token}"
-        )
-
-        return {
-            "token": token,
-            "username": account.username,
-            "full_name": account.full_name,
-            "employee_id": account.employee_id,
-            "roles": [role],
-            "store_id": str(account.store_id) if account.store_id else None,
-            "store_code": account.store.store_code if account.store else None,
-            "store_name": account.store.store_name if account.store else None,
-            "applications": account.applications or [],
-        }
-
-    if normalized_username == settings.admin_username.lower() and request.password == settings.admin_password:
-        return {
-            "token": "mock-jwt-admin-token",
-            "username": settings.admin_username,
-            "roles": ["ADMIN"]
-        }
-    elif normalized_username == settings.procurement_username.lower() and request.password == settings.procurement_password:
-        return {
-            "token": "mock-jwt-procurement-token",
-            "username": settings.procurement_username,
-            "roles": ["PROCUREMENT"]
-        }
-    elif normalized_username == settings.finance_username.lower() and request.password == settings.finance_password:
-        return {
-            "token": "mock-jwt-finance-token",
-            "username": settings.finance_username,
-            "roles": ["FINANCE"]
-        }
-    elif normalized_username == settings.warehouse_username.lower() and request.password == settings.warehouse_password:
-        return {
-            "token": "mock-jwt-warehouse-token",
-            "username": settings.warehouse_username,
-            "roles": ["WAREHOUSE"]
-        }
-    elif (
-        normalized_username == settings.approval_manager_username.lower()
-        and request.password == settings.approval_manager_password
-    ):
-        return {
-            "token": "mock-jwt-approval-manager-token",
-            "username": settings.approval_manager_username,
-            "roles": ["MANAGER"],
-        }
-    elif (
-        (hasattr(settings, "gate_security_username") and request.username == settings.gate_security_username and request.password == settings.gate_security_password)
-        or (hasattr(settings, "gate_entry_username") and request.username == settings.gate_entry_username and request.password == settings.gate_entry_password)
-    ):
-        return {
-            "token": "mock-jwt-gate-entry-token",
-            "username": request.username,
-            "roles": ["GATE_SECURITY"]
-        }
-    elif hasattr(settings, "assembly_manager_username") and request.username == settings.assembly_manager_username and request.password == settings.assembly_manager_password:
-        return {
-            "token": "mock-jwt-assembly-manager-token",
-            "username": settings.assembly_manager_username,
-            "roles": ["ASSEMBLY_MANAGER"]
-        }
-    elif request.username == settings.supplier_username and request.password == settings.supplier_password:
-        return {
-            "token": "mock-jwt-supplier-token",
-            "username": settings.supplier_username,
-            "roles": ["SUPPLIER"]
-        }
-    elif (hasattr(settings, "grn_username") and normalized_username == settings.grn_username.lower() and request.password == settings.grn_password) or normalized_username in {"grn", "grn_manager", "operations_manager"}:
-        return {
-            "token": "mock-jwt-grn-token",
-            "username": request.username,
-            "roles": ["GRN"]
-        }
-    elif (hasattr(settings, "dispatch_username") and normalized_username == settings.dispatch_username.lower() and request.password == settings.dispatch_password) or normalized_username in {"dispatch", "dispatch_manager"}:
-        return {
-            "token": "mock-jwt-dispatch-token",
-            "username": request.username,
-            "roles": ["DISPATCH"]
-        }
-    elif (hasattr(settings, "assembly_manager_username") and normalized_username == settings.assembly_manager_username.lower() and request.password == settings.assembly_manager_password) or (normalized_username in {"assembly", "assembly_manager"} and request.password in {getattr(settings, "assembly_manager_password", "assembly123"), "assembly123"}):
-        return {
-            "token": "mock-jwt-assembly-token",
-            "username": request.username,
-            "roles": ["ASSEMBLY_MANAGER"]
-        }
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid username or password"
-        )
-
-
-ADMIN_ROLES = [
-    {"value": "SUPER_ADMIN", "label": "Super Administrator"},
-    {"value": "ADMIN", "label": "System Administrator"},
-    {"value": "WAREHOUSE_MANAGER", "label": "Warehouse Manager"},
-    {"value": "GATE_SECURITY", "label": "Gate Security"},
-    {"value": "GRN", "label": "GRN / Receiving"},
-    {"value": "ASSEMBLY_MANAGER", "label": "Assembly Manager"},
-    {"value": "QUALITY", "label": "Quality Inspector"},
-    {"value": "SUPPLIER", "label": "Supplier"},
-]
+from app.security.permissions import ROLE_PERMISSIONS
+ADMIN_ROLES = [{"value": role, "label": role.replace("_", " ").title()}
+               for role in sorted(ROLE_PERMISSIONS) if role != "SUPPLIER"]
 
 
 def _require_admin(user: CurrentUser) -> None:
@@ -5258,23 +5026,37 @@ class AdminUserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     full_name: str = Field(..., min_length=2, max_length=128)
     email: str = Field(..., min_length=3, max_length=128)
-    password: str = Field(..., min_length=8, max_length=128)
+    password: str = Field(..., min_length=12, max_length=128)
     role: str = Field(..., max_length=64)
     shift_name: str | None = Field("GENERAL", max_length=64)
     assembly_unit_code: str | None = Field(None, max_length=64)
     page_permissions: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("role")
+    @classmethod
+    def supported_role(cls, value):
+        from app.security.permissions import canonical_role, ROLE_PERMISSIONS
+        role = canonical_role(value)
+        if role not in ROLE_PERMISSIONS or role == "SUPPLIER":
+            raise ValueError("Choose a supported staff role; supplier accounts use supplier onboarding")
+        return role
 
 
 class AdminUserUpdate(BaseModel):
     username: str | None = Field(None, min_length=3, max_length=64)
     full_name: str | None = Field(None, min_length=2, max_length=128)
     email: str | None = Field(None, min_length=3, max_length=128)
-    password: str | None = Field(None, min_length=8, max_length=128)
+    password: str | None = Field(None, min_length=12, max_length=128)
     role: str | None = Field(None, max_length=64)
     shift_name: str | None = Field(None, max_length=64)
     assembly_unit_code: str | None = Field(None, max_length=64)
     page_permissions: dict[str, str] | None = None
     status: str | None = Field(None, max_length=32)
+
+    @field_validator("role")
+    @classmethod
+    def supported_role(cls, value):
+        return AdminUserCreate.supported_role(value) if value is not None else value
 
 
 class AssemblyUnitCreate(BaseModel):
@@ -5349,7 +5131,7 @@ async def create_admin_user(payload: AdminUserCreate, uow: UnitOfWork = Depends(
     account = StoreManagerUserModel(
         store_id=store.id, employee_id=employee_id, username=clean_username,
         full_name=payload.full_name.strip(), email=clean_email,
-        password_hash=hashlib.sha256(payload.password.encode()).hexdigest(), role=payload.role,
+        password_hash=hash_password(payload.password), role=payload.role,
         applications=["WMS"], shift_name=payload.shift_name,
         assembly_unit_code=payload.assembly_unit_code, page_permissions=payload.page_permissions,
         status="ACTIVE", account_source="ADMIN",
@@ -5370,11 +5152,14 @@ async def update_admin_user(user_id: uuid.UUID, payload: AdminUserUpdate,
     if not account: raise HTTPException(status_code=404, detail="User not found")
     changes = payload.model_dump(exclude_unset=True)
     password = changes.pop("password", None)
-    if password: account.password_hash = hashlib.sha256(password.encode()).hexdigest()
+    if password: account.password_hash = hash_password(password)
     for key, value in changes.items():
         if key in {"username", "email"} and value: value = value.strip().lower()
         if key == "status" and value: value = value.upper()
         setattr(account, key, value)
+    if password or str(account.status).upper() != "ACTIVE":
+        from app.security.sessions import revoke_account_sessions
+        await revoke_account_sessions(uow.session, account.id, "staff")
     from app.modules.store.infrastructure.persistence.models import AdminAuditLogModel
     uow.session.add(AdminAuditLogModel(actor=user.username, action="USER_STATUS_CHANGED" if "status" in changes else "USER_UPDATED", target_type="USER", target_id=str(account.id), target_name=account.username, details={key: value for key, value in changes.items() if key != "password_hash"}))
     account.updated_at = datetime.now(timezone.utc)

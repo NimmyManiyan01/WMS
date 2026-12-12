@@ -10,6 +10,7 @@ from sqlalchemy import select, or_
 
 from app.database.session import AsyncSessionFactory
 from app.main import create_app
+from app.security.passwords import hash_password
 from app.modules.store.infrastructure.persistence.models import (
     StoreManagerUserModel,
     StoreModel,
@@ -25,7 +26,7 @@ def app():
 @pytest.fixture
 async def client(app):
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(transport=transport, base_url="http://test", headers={"Origin": "http://test"}) as ac:
         yield ac
 
 
@@ -79,7 +80,6 @@ async def seeded_stores():
         )
         mgr1 = mgr1_res.scalar_one_or_none()
         if not mgr1:
-            import hashlib
             mgr1 = StoreManagerUserModel(
                 id=uuid.uuid4(),
                 store_id=s1.id,
@@ -87,15 +87,14 @@ async def seeded_stores():
                 username="store_manager_elec",
                 full_name="John Doe (Electrical)",
                 email="john.electrical@wms.local",
-                password_hash=hashlib.sha256("password".encode()).hexdigest(),
+                password_hash=hash_password("secure-password-123"),
                 status="ACTIVE",
             )
             session.add(mgr1)
             await session.flush()
         else:
-            import hashlib
             mgr1.username = "store_manager_elec"
-            mgr1.password_hash = hashlib.sha256("password".encode()).hexdigest()
+            mgr1.password_hash = hash_password("secure-password-123")
             mgr1.status = "ACTIVE"
             await session.flush()
 
@@ -105,7 +104,6 @@ async def seeded_stores():
         )
         mgr2 = mgr2_res.scalar_one_or_none()
         if not mgr2:
-            import hashlib
             mgr2 = StoreManagerUserModel(
                 id=uuid.uuid4(),
                 store_id=s2.id,
@@ -113,15 +111,14 @@ async def seeded_stores():
                 username="store_manager_mech",
                 full_name="Sarah Jenkins (Mechanical)",
                 email="sarah.mechanical@wms.local",
-                password_hash=hashlib.sha256("password".encode()).hexdigest(),
+                password_hash=hash_password("secure-password-123"),
                 status="ACTIVE",
             )
             session.add(mgr2)
             await session.flush()
         else:
-            import hashlib
             mgr2.username = "store_manager_mech"
-            mgr2.password_hash = hashlib.sha256("password".encode()).hexdigest()
+            mgr2.password_hash = hash_password("secure-password-123")
             mgr2.status = "ACTIVE"
             await session.flush()
 
@@ -165,7 +162,7 @@ async def test_store_manager_creation_authorization(client: AsyncClient, seeded_
             "employee_id": f"EMP-UNAUTH-{uuid.uuid4().hex[:4]}",
             "username": f"unauth_{uuid.uuid4().hex[:4]}",
             "email": f"unauth_{uuid.uuid4().hex[:4]}@wms.local",
-            "password": "password",
+            "password": "secure-password-123",
             "store_id": str(store1.id),
         },
         headers=headers_mgr,
@@ -180,27 +177,27 @@ async def test_store_manager_login_flow(client: AsyncClient, seeded_stores):
 
     # 1. Login with username and password
     login_resp = await client.post(
-        "/api/v1/procurement/auth/dev-login",
-        json={"username": "store_manager_elec", "password": "password"},
+        "/api/v1/auth/login",
+        json={"username": "store_manager_elec", "password": "secure-password-123"},
     )
     assert login_resp.status_code == 200, f"Login failed: {login_resp.text}"
     data = login_resp.json()
-    assert "token" in data
+    assert data["token"] == "cookie-session"
     assert "STORE_MANAGER" in data["roles"]
     assert data["employee_id"] == "EMP-STORE-001"
     assert data["store_id"] == str(store1.id)
 
     # 2. Login with employee_id and password
     login_emp_resp = await client.post(
-        "/api/v1/procurement/auth/dev-login",
-        json={"username": "EMP-STORE-001", "password": "password"},
+        "/api/v1/auth/login",
+        json={"username": "EMP-STORE-001", "password": "secure-password-123"},
     )
     assert login_emp_resp.status_code == 200
-    assert login_emp_resp.json()["token"] == data["token"]
+    assert login_emp_resp.json()["employee_id"] == data["employee_id"]
 
     # 3. Invalid password -> 401 Unauthorized
     login_bad_pwd = await client.post(
-        "/api/v1/procurement/auth/dev-login",
+        "/api/v1/auth/login",
         json={"username": "store_manager_elec", "password": "wrong_password_999"},
     )
     assert login_bad_pwd.status_code == 401
@@ -222,7 +219,7 @@ async def test_store_manager_inactive_status_rejection(client: AsyncClient, seed
             "employee_id": inactive_emp_id,
             "username": inactive_uname,
             "email": f"{inactive_uname}@wms.local",
-            "password": "password",
+            "password": "secure-password-123",
             "store_id": str(store1.id),
             "status": "INACTIVE",
         },
@@ -231,11 +228,13 @@ async def test_store_manager_inactive_status_rejection(client: AsyncClient, seed
 
     # Login should be rejected
     resp = await client.post(
-        "/api/v1/procurement/auth/dev-login",
-        json={"username": inactive_uname, "password": "password"},
+        "/api/v1/auth/login",
+        json={"username": inactive_uname, "password": "secure-password-123"},
     )
     assert resp.status_code == 401
-    assert "inactive" in resp.json()["detail"].lower()
+    # Login responses intentionally avoid distinguishing inactive accounts
+    # from bad credentials so account state cannot be enumerated.
+    assert resp.json()["detail"] == "Invalid username or password"
 
 
 @pytest.mark.asyncio
@@ -334,7 +333,7 @@ async def test_chemical_manager_login_and_role_resolution(client: AsyncClient, s
             "employee_id": f"EMP-CHEM-{uuid.uuid4().hex[:4].upper()}",
             "username": f"chem_user_{uuid.uuid4().hex[:4]}",
             "email": f"chem_{uuid.uuid4().hex[:4]}@wms.local",
-            "password": "password",
+            "password": "secure-password-123",
             "store_id": chem_store["id"],
             "status": "ACTIVE",
         },
@@ -345,8 +344,8 @@ async def test_chemical_manager_login_and_role_resolution(client: AsyncClient, s
 
     # 2. Login as "Chemical_manager" (using full_name / display name or username)
     login_resp = await client.post(
-        "/api/v1/procurement/auth/dev-login",
-        json={"username": "Chemical_manager", "password": "password"},
+        "/api/v1/auth/login",
+        json={"username": chem_mgr["username"], "password": "secure-password-123"},
     )
     assert login_resp.status_code == 200, f"Login failed: {login_resp.text}"
     login_data = login_resp.json()
@@ -356,24 +355,31 @@ async def test_chemical_manager_login_and_role_resolution(client: AsyncClient, s
     assert "ADMIN" not in login_data["roles"]
     assert login_data["employee_id"] == chem_mgr["employee_id"]
     assert login_data["store_id"] == chem_store["id"]
-    assert login_data["token"].startswith("mock-jwt-store-manager-")
 
     # 3. Access My Store using issued token
-    headers_chem = {"Authorization": f"Bearer {login_data['token']}"}
-    my_store_resp = await client.get("/api/v1/stores/me", headers=headers_chem)
+    # Browser login stores the opaque DB session in an HttpOnly cookie; the
+    # response's compatibility token string is not a bearer credential.
+    my_store_resp = await client.get("/api/v1/stores/me")
     assert my_store_resp.status_code == 200
     assert my_store_resp.json()["id"] == chem_store["id"]
     assert my_store_resp.json()["store_name"] == "Chemical Store"
 
     # 4. Cross-store access rejected: Chemical Manager attempts to access Store 1
-    cross_resp = await client.get(f"/api/v1/stores/{store1.id}", headers=headers_chem)
+    cross_resp = await client.get(f"/api/v1/stores/{store1.id}")
     assert cross_resp.status_code == 403
 
     # 5. Warehouse login verification
-    wh_login = await client.post(
-        "/api/v1/procurement/auth/dev-login",
-        json={"username": "warehouse", "password": "warehouse123"},
-    )
+    async with AsyncSessionFactory() as session:
+        warehouse_password = "warehouse-test-password-123"
+        warehouse = StoreManagerUserModel(id=uuid.uuid4(), store_id=None,
+            employee_id="EMP-WH-LOGIN-TEST", username="warehouse-login-test",
+            full_name="Warehouse Login Test", email="warehouse-login-test@example.invalid",
+            role="WAREHOUSE", applications=["WMS"], password_hash=hash_password(warehouse_password),
+            status="ACTIVE")
+        session.add(warehouse)
+        await session.commit()
+    wh_login = await client.post("/api/v1/auth/login", json={
+        "username": "warehouse-login-test", "password": warehouse_password})
     assert wh_login.status_code == 200
     assert wh_login.json()["roles"] == ["WAREHOUSE"]
 

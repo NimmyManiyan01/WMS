@@ -54,7 +54,7 @@ export const Route = createFileRoute("/procurement/finished-goods")({
   component: ProcurementFinishedGoods,
 });
 
-const today = () => new Date().toISOString().split("T")[0];
+const today = () => new Date().toISOString().slice(0, 10);
 
 function formatDisplayDate(dateStr: string | null | undefined): string {
   if (!dateStr) return "-";
@@ -124,8 +124,7 @@ function ProcurementFinishedGoods() {
 
   const [form, setForm] = useState({
     product_name: "",
-    warehouse_id: "MAIN",
-    quantity: "10",
+    quantity: "",
     uom: "PCS",
     required_date: today(),
     requested_by: defaultRequester,
@@ -208,7 +207,6 @@ function ProcurementFinishedGoods() {
     setSubmitting(true);
     try {
       const newItem = await api.createFinishedGoodsRequest({
-          warehouse_id: form.warehouse_id.trim() || "MAIN",
           finished_goods_code: productName,
           finished_goods_name: productName,
           quantity,
@@ -230,8 +228,7 @@ function ProcurementFinishedGoods() {
       // Reset form & close drawer
       setForm({
         product_name: "",
-        warehouse_id: "MAIN",
-        quantity: "10",
+        quantity: "",
         uom: "PCS",
         required_date: today(),
         requested_by: defaultRequester,
@@ -355,7 +352,6 @@ function ProcurementFinishedGoods() {
     setSortBy("newest");
     setCurrentPage(1);
     setIsDatePickerOpen(false);
-    setIsFilterMenuOpen(false);
   };
 
   // Paginated Slices
@@ -578,7 +574,7 @@ function ProcurementFinishedGoods() {
                         onClick={() => {
                           const d = new Date();
                           d.setDate(d.getDate() - 1);
-                          setDateFilter(d.toISOString().split("T")[0]);
+                          setDateFilter(d.toISOString().slice(0, 10));
                           setCurrentPage(1);
                           setIsDatePickerOpen(false);
                         }}

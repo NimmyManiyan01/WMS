@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+﻿import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import jsQR from "jsqr";
 import QRCode from "qrcode";
@@ -56,7 +56,7 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/putaway-tasks")({
   head: () => ({
     meta: [
-      { title: "Putaway Execution & Tracking · Warehub 360 degree" },
+      { title: "Putaway Execution & Tracking Â· Warehub 360 degree" },
       {
         name: "description",
         content:
@@ -115,6 +115,7 @@ type Task = {
   completed_by?: string;
   completed_at?: string;
   status: string;
+  is_finished_goods?: boolean;
   created_by: string;
   created_at: string;
 };
@@ -854,7 +855,7 @@ function WarehousePutawayTasksPage() {
         setPutawayQuantity(String(res.available_quantity));
         setPutawayStep(2);
         toast.success(`GRN Material Identified: ${res.material_name} (${res.material_code})`, {
-          description: `GRN: ${res.grn_number} · Available: ${res.available_quantity} ${res.uom}`,
+          description: `GRN: ${res.grn_number} Â· Available: ${res.available_quantity} ${res.uom}`,
         });
       } else {
         throw new Error("Invalid response received from QR resolution");
@@ -878,7 +879,7 @@ function WarehousePutawayTasksPage() {
         setBinData(res);
         setPutawayStep(3);
         toast.success(`Destination Bin Identified: ${res.bin_code}`, {
-          description: `Zone: ${res.zone_code} · Available Capacity: ${res.available_capacity}`,
+          description: `Zone: ${res.zone_code} Â· Available Capacity: ${res.available_capacity}`,
         });
       } else {
         throw new Error("Invalid response received from Bin resolution");
@@ -1414,7 +1415,7 @@ function WarehousePutawayTasksPage() {
                           <Button
                             variant="outline"
                             className="h-10 rounded-xl bg-slate-100 font-extrabold text-slate-950"
-                            onClick={() => setSelectedTaskDetails(group.tasks[0])}
+                            onClick={() => { const firstTask = group.tasks[0]; if (firstTask) setSelectedTaskDetails(firstTask); }}
                           >
                             View Details
                           </Button>
@@ -1522,10 +1523,10 @@ function WarehousePutawayTasksPage() {
                         <div className="space-y-0.5">
                           <div className="flex items-center gap-1 text-foreground font-semibold">
                             <Truck className="size-3 text-blue-500" />
-                            <span>{truckDisplay || "—"}</span>
+                            <span>{truckDisplay || "â€”"}</span>
                           </div>
                           <div className="text-[10px] font-mono text-muted-foreground">
-                            {gateEntryDisplay || "—"}
+                            {gateEntryDisplay || "â€”"}
                           </div>
                         </div>
                       </td>
@@ -1536,12 +1537,12 @@ function WarehousePutawayTasksPage() {
                           <div className="font-bold text-foreground">
                             {task.is_finished_goods
                               ? "Assembly Finished Goods"
-                              : task.grn_number || "—"}
+                              : task.grn_number || "â€”"}
                           </div>
                           <div className="text-[10px] text-muted-foreground">
                             {task.is_finished_goods
-                              ? `Source: ${task.source_location || "—"}`
-                              : `PO: ${task.po_number || "—"} · ASN: ${task.asn_number || "—"}`}
+                              ? `Source: ${task.source_location || "â€”"}`
+                              : `PO: ${task.po_number || "â€”"} Â· ASN: ${task.asn_number || "â€”"}`}
                           </div>
                         </div>
                       </td>
@@ -1568,7 +1569,7 @@ function WarehousePutawayTasksPage() {
                           className="font-mono text-[11px] gap-1 px-2 py-0.5 bg-muted/60 hover:bg-muted font-normal cursor-pointer"
                           onClick={(e) => {
                             e.stopPropagation();
-                            copyToClipboard(qrDisplay, "Material QR");
+                            copyToClipboard(qrDisplay ?? "", "Material QR");
                           }}
                         >
                           <QrCode className="size-3 text-primary" />
@@ -1585,7 +1586,7 @@ function WarehousePutawayTasksPage() {
                           className="font-mono text-[11px] gap-1 bg-background"
                         >
                           <MapPin className="size-3 text-blue-500" />
-                          {dockDisplay || "—"}
+                          {dockDisplay || "â€”"}
                         </Badge>
                       </td>
 
@@ -1593,16 +1594,16 @@ function WarehousePutawayTasksPage() {
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <div className="size-6 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-[10px]">
-                            {(assignedSm || "—").charAt(0).toUpperCase()}
+                            {(assignedSm || "â€”").charAt(0).toUpperCase()}
                           </div>
                           <div>
                             <p className="font-semibold text-foreground text-xs">
-                              {assignedSm || "—"}
+                              {assignedSm || "â€”"}
                             </p>
                             <p className="text-[10px] text-muted-foreground">
                               {task.assigned_store_name ||
                                 getStoreName(task.destination_store_id) ||
-                                "—"}
+                                "â€”"}
                             </p>
                           </div>
                         </div>
@@ -1674,7 +1675,7 @@ function WarehousePutawayTasksPage() {
                         Putaway Task
                       </p>
                       <Badge variant="outline" className="font-mono text-[10px] py-0 px-1.5">
-                        {dockDisplay || "—"}
+                        {dockDisplay || "â€”"}
                       </Badge>
                     </div>
                     <h2 className="font-mono text-base font-bold text-primary mt-0.5">
@@ -1704,11 +1705,11 @@ function WarehousePutawayTasksPage() {
                     <p className="font-bold text-foreground text-sm">{task.material_name}</p>
                     <div className="flex items-center gap-2 text-xs">
                       <span className="font-mono text-muted-foreground">{task.item_code}</span>
-                      <span className="text-muted-foreground">·</span>
+                      <span className="text-muted-foreground">Â·</span>
                       <span className="font-mono text-primary font-semibold">
                         {task.is_finished_goods
                           ? "Assembly Finished Goods"
-                          : `GRN: ${task.grn_number || "—"}`}
+                          : `GRN: ${task.grn_number || "â€”"}`}
                       </span>
                     </div>
                   </div>
@@ -1728,18 +1729,18 @@ function WarehousePutawayTasksPage() {
                     <p className="text-[10px] text-muted-foreground uppercase font-bold flex items-center gap-1">
                       <Truck className="size-3 text-blue-500" /> Vehicle / Gate Entry
                     </p>
-                    <p className="font-semibold text-foreground truncate">{truckDisplay || "—"}</p>
+                    <p className="font-semibold text-foreground truncate">{truckDisplay || "â€”"}</p>
                     <p className="text-[10px] font-mono text-muted-foreground">
-                      {task.gate_entry_number || "—"}
+                      {task.gate_entry_number || "â€”"}
                     </p>
                   </div>
                   <div className="rounded-lg border p-2 space-y-1">
                     <p className="text-[10px] text-muted-foreground uppercase font-bold flex items-center gap-1">
                       <UserCheck className="size-3 text-emerald-600" /> Store Manager
                     </p>
-                    <p className="font-semibold text-foreground truncate">{assignedSm || "—"}</p>
+                    <p className="font-semibold text-foreground truncate">{assignedSm || "â€”"}</p>
                     <p className="text-[10px] text-muted-foreground truncate">
-                      {task.assigned_store_name || getStoreName(task.destination_store_id) || "—"}
+                      {task.assigned_store_name || getStoreName(task.destination_store_id) || "â€”"}
                     </p>
                   </div>
                 </div>
@@ -1886,10 +1887,10 @@ function WarehousePutawayTasksPage() {
             return (
               <div className="max-h-[calc(90vh-5.5rem)] space-y-4 overflow-y-auto p-5 sm:p-7">
                 <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[#DCE6F3] bg-white p-4 shadow-sm md:grid-cols-4 md:gap-5">
-                  <div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">GRN Number</p><p className="mt-1 break-all font-mono text-sm font-bold text-[#101D3A]">{selectedGrnTasks[0].grn_number}</p></div>
+                  <div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">GRN Number</p><p className="mt-1 break-all font-mono text-sm font-bold text-[#101D3A]">{selectedGrnTasks[0]?.grn_number ?? "—"}</p></div>
                   <div><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">Materials</p><p className="mt-1 text-base font-black text-[#101D3A]">{new Set(selectedGrnTasks.map((task) => task.item_code)).size}</p></div>
                   <div><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">Batches</p><p className="mt-1 text-base font-black text-[#101D3A]">{unfinished.length}</p></div>
-                  <div><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">Remaining to Put Away</p><p className="mt-1 text-base font-black text-[#101D3A]">{remaining.toLocaleString()} {selectedGrnTasks[0].uom}</p></div>
+                  <div><p className="text-[11px] font-bold uppercase tracking-wide text-[#526580]">Remaining to Put Away</p><p className="mt-1 text-base font-black text-[#101D3A]">{remaining.toLocaleString()} {selectedGrnTasks[0]?.uom ?? ""}</p></div>
                 </div>
 
                 <p className="text-sm font-medium leading-6 text-[#526580]">
@@ -2060,7 +2061,7 @@ function WarehousePutawayTasksPage() {
               onClick={() => !isExecuting && setPutawayStep(1)}
             >
               <span className="size-5 rounded-full border border-current flex items-center justify-center text-[10px] font-bold shrink-0">
-                {grnData ? "✓" : "1"}
+                {grnData ? "âœ“" : "1"}
               </span>
               <span className="truncate">1. GRN Material QR</span>
             </div>
@@ -2078,7 +2079,7 @@ function WarehousePutawayTasksPage() {
               onClick={() => grnData && !isExecuting && setPutawayStep(2)}
             >
               <span className="size-5 rounded-full border border-current flex items-center justify-center text-[10px] font-bold shrink-0">
-                {binData ? "✓" : "2"}
+                {binData ? "âœ“" : "2"}
               </span>
               <span className="truncate">2. Destination Bin QR</span>
             </div>
@@ -2096,7 +2097,7 @@ function WarehousePutawayTasksPage() {
               onClick={() => grnData && binData && !isExecuting && setPutawayStep(3)}
             >
               <span className="size-5 rounded-full border border-current flex items-center justify-center text-[10px] font-bold shrink-0">
-                {executionResult ? "✓" : "3"}
+                {executionResult ? "âœ“" : "3"}
               </span>
               <span className="truncate">3. Confirm Quantity</span>
             </div>
@@ -2140,7 +2141,7 @@ function WarehousePutawayTasksPage() {
               {!grnData && (
                 <p className="-mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800">
                   {isResolvingGrn
-                    ? "Validating the material QR before enabling BIN scanning…"
+                    ? "Validating the material QR before enabling BIN scanningâ€¦"
                     : "Validate the Material QR first to enable BIN camera and image upload."}
                 </p>
               )}
@@ -2159,7 +2160,7 @@ function WarehousePutawayTasksPage() {
                   className="h-11 rounded-xl border-[#DCE6F3] bg-[#F8FAFD] px-4 text-sm font-semibold text-[#101D3A] focus-visible:ring-2 focus-visible:ring-[#0866FF]/20"
                 />
                 <p className="text-sm font-semibold text-[#526580]">
-                  Rack space available: {binData ? Number(binData.available_capacity).toLocaleString() : "—"} {grnData?.uom || executionTask?.uom || "PCS"}.
+                  Rack space available: {binData ? Number(binData.available_capacity).toLocaleString() : "â€”"} {grnData?.uom || executionTask?.uom || "PCS"}.
                 </p>
               </div>
 
@@ -2282,7 +2283,7 @@ function WarehousePutawayTasksPage() {
                           </span>
                         </div>
                         <Badge variant="outline" className="font-mono text-[10px] bg-background">
-                          {grnData.grn_number}
+                          {grnData?.grn_number}
                         </Badge>
                       </div>
 
@@ -2293,7 +2294,7 @@ function WarehousePutawayTasksPage() {
                             Material Code
                           </span>
                           <p className="font-mono font-bold text-foreground">
-                            {grnData.material_code}
+                            {grnData?.material_code}
                           </p>
                         </div>
                         <div>
@@ -2301,7 +2302,7 @@ function WarehousePutawayTasksPage() {
                             Material Name
                           </span>
                           <p className="font-bold text-foreground truncate">
-                            {grnData.material_name}
+                            {grnData?.material_name}
                           </p>
                         </div>
                         <div>
@@ -2309,7 +2310,7 @@ function WarehousePutawayTasksPage() {
                             Category & Variant
                           </span>
                           <p className="text-foreground truncate">
-                            {grnData.material_category} · {grnData.material_variant}
+                            {grnData?.material_category} Â· {grnData?.material_variant}
                           </p>
                         </div>
                         <div>
@@ -2317,41 +2318,41 @@ function WarehousePutawayTasksPage() {
                             PO / ASN Number
                           </span>
                           <p className="font-mono text-foreground">
-                            {grnData.po_number} / {grnData.asn_number}
+                            {grnData?.po_number} / {grnData?.asn_number}
                           </p>
                         </div>
                         <div>
                           <span className="text-[10px] text-muted-foreground uppercase font-bold">
                             Batch / Lot #
                           </span>
-                          <p className="font-mono text-foreground">{grnData.batch_lot_number}</p>
+                          <p className="font-mono text-foreground">{grnData?.batch_lot_number}</p>
                         </div>
                         <div>
                           <span className="text-[10px] text-muted-foreground uppercase font-bold">
                             Supplier
                           </span>
-                          <p className="text-foreground truncate">{grnData.supplier_name}</p>
+                          <p className="text-foreground truncate">{grnData?.supplier_name}</p>
                         </div>
                         <div>
                           <span className="text-[10px] text-muted-foreground uppercase font-bold">
                             Gate Entry & Truck
                           </span>
                           <p className="text-foreground">
-                            {grnData.gate_entry_number} ({grnData.truck_number})
+                            {grnData?.gate_entry_number} ({grnData?.truck_number})
                           </p>
                         </div>
                         <div>
                           <span className="text-[10px] text-muted-foreground uppercase font-bold">
                             Assigned Dock
                           </span>
-                          <p className="font-mono text-foreground">{grnData.dock_code}</p>
+                          <p className="font-mono text-foreground">{grnData?.dock_code}</p>
                         </div>
                         <div>
                           <span className="text-[10px] text-muted-foreground uppercase font-bold">
                             Assigned Store Manager
                           </span>
                           <p className="font-bold text-foreground">
-                            {grnData.assigned_store_manager}
+                            {grnData?.assigned_store_manager}
                           </p>
                         </div>
                       </div>
@@ -2363,7 +2364,7 @@ function WarehousePutawayTasksPage() {
                             Received Qty
                           </span>
                           <p className="font-bold text-foreground text-sm mt-0.5">
-                            {grnData.received_quantity} {grnData.uom}
+                            {grnData?.received_quantity} {grnData?.uom}
                           </p>
                         </div>
                         <div>
@@ -2371,7 +2372,7 @@ function WarehousePutawayTasksPage() {
                             Already Put Away
                           </span>
                           <p className="font-bold text-muted-foreground text-sm mt-0.5">
-                            {grnData.already_put_away_quantity} {grnData.uom}
+                            {grnData?.already_put_away_quantity} {grnData?.uom}
                           </p>
                         </div>
                         <div>
@@ -2379,7 +2380,7 @@ function WarehousePutawayTasksPage() {
                             Available for Putaway
                           </span>
                           <p className="font-black text-primary text-base mt-0.5">
-                            {grnData.available_quantity} {grnData.uom}
+                            {grnData?.available_quantity} {grnData?.uom}
                           </p>
                         </div>
                       </div>
@@ -2399,7 +2400,7 @@ function WarehousePutawayTasksPage() {
               )}
 
               {/* STEP 2: SCAN / UPLOAD DESTINATION BIN QR */}
-              {putawayStep === 2 && (
+              {putawayStep === 2 && grnData && (
                 <div className="space-y-4">
                   {/* Summary of Selected Material */}
                   {grnData && (
@@ -2409,12 +2410,12 @@ function WarehousePutawayTasksPage() {
                           Received Stock
                         </span>
                         <p className="font-bold text-foreground">
-                          {grnData.material_name} ({grnData.material_code})
+                          {grnData?.material_name} ({grnData?.material_code})
                         </p>
                         <p className="text-[10px] text-muted-foreground">
-                          GRN: {grnData.grn_number} · Available:{" "}
+                          GRN: {grnData?.grn_number} Â· Available:{" "}
                           <b className="text-primary">
-                            {grnData.available_quantity} {grnData.uom}
+                            {grnData?.available_quantity} {grnData?.uom}
                           </b>
                         </p>
                       </div>
@@ -2447,7 +2448,7 @@ function WarehousePutawayTasksPage() {
                           </span>
                         </div>
                         <Badge variant="default" className="font-mono text-[10px]">
-                          {binData.bin_code}
+                          {binData?.bin_code}
                         </Badge>
                       </div>
 
@@ -2456,14 +2457,14 @@ function WarehousePutawayTasksPage() {
                           <span className="text-[10px] text-muted-foreground uppercase font-bold">
                             Bin Code
                           </span>
-                          <p className="font-mono font-bold text-foreground">{binData.bin_code}</p>
+                          <p className="font-mono font-bold text-foreground">{binData?.bin_code}</p>
                         </div>
                         <div>
                           <span className="text-[10px] text-muted-foreground uppercase font-bold">
                             Zone / Rack
                           </span>
                           <p className="font-semibold text-foreground">
-                            {binData.zone_code} · {binData.rack}
+                            {binData?.zone_code} Â· {binData?.rack}
                           </p>
                         </div>
                         <div>
@@ -2471,7 +2472,7 @@ function WarehousePutawayTasksPage() {
                             Store
                           </span>
                           <p className="text-foreground">
-                            {binData.store_name} ({binData.store_code})
+                            {binData?.store_name} ({binData?.store_code})
                           </p>
                         </div>
                         <div>
@@ -2479,7 +2480,7 @@ function WarehousePutawayTasksPage() {
                             Bin Status
                           </span>
                           <p className="font-bold text-emerald-600 dark:text-emerald-400">
-                            {binData.status}
+                            {binData?.status}
                           </p>
                         </div>
                       </div>
@@ -2489,28 +2490,28 @@ function WarehousePutawayTasksPage() {
                         <div className="flex justify-between text-xs font-semibold">
                           <span className="text-muted-foreground">Bin Occupancy</span>
                           <span className="font-mono text-primary font-bold">
-                            {binData.occupied_quantity} / {binData.capacity} (
-                            {binData.occupancy_percentage}%)
+                            {binData?.occupied_quantity} / {binData?.capacity} (
+                            {binData?.occupancy_percentage}%)
                           </span>
                         </div>
                         <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
                           <div
                             className={cn(
                               "h-full transition-all",
-                              binData.occupancy_percentage > 90
+                              (binData?.occupancy_percentage ?? 0) > 90
                                 ? "bg-red-500"
-                                : binData.occupancy_percentage > 70
+                                : (binData?.occupancy_percentage ?? 0) > 70
                                   ? "bg-amber-500"
                                   : "bg-emerald-500",
                             )}
-                            style={{ width: `${Math.min(100, binData.occupancy_percentage)}%` }}
+                            style={{ width: `${Math.min(100, binData?.occupancy_percentage ?? 0)}%` }}
                           />
                         </div>
                         <div className="flex justify-between text-[10px] text-muted-foreground">
                           <span>
-                            Available Capacity: <b>{binData.available_capacity} units</b>
+                            Available Capacity: <b>{binData?.available_capacity} units</b>
                           </span>
-                          <span>Max Capacity: {binData.capacity} units</span>
+                          <span>Max Capacity: {binData?.capacity} units</span>
                         </div>
                       </div>
 
@@ -2545,14 +2546,14 @@ function WarehousePutawayTasksPage() {
                       <span className="text-[10px] text-muted-foreground uppercase font-bold flex items-center gap-1">
                         <Package className="size-3 text-primary" /> Material Source
                       </span>
-                      <p className="font-bold text-foreground">{grnData.material_name}</p>
+                      <p className="font-bold text-foreground">{grnData?.material_name}</p>
                       <p className="font-mono text-muted-foreground text-[11px]">
-                        {grnData.material_code} · GRN: {grnData.grn_number}
+                        {grnData?.material_code} Â· GRN: {grnData?.grn_number}
                       </p>
                       <p className="text-[11px]">
                         Available:{" "}
                         <b className="text-primary">
-                          {grnData.available_quantity} {grnData.uom}
+                          {grnData?.available_quantity} {grnData?.uom}
                         </b>
                       </p>
                     </div>
@@ -2561,13 +2562,13 @@ function WarehousePutawayTasksPage() {
                       <span className="text-[10px] text-muted-foreground uppercase font-bold flex items-center gap-1">
                         <MapPin className="size-3 text-blue-500" /> Target Location
                       </span>
-                      <p className="font-bold font-mono text-foreground">Bin: {binData.bin_code}</p>
+                      <p className="font-bold font-mono text-foreground">Bin: {binData?.bin_code}</p>
                       <p className="text-muted-foreground text-[11px]">
-                        Zone: {binData.zone_code} · Rack: {binData.rack}
+                        Zone: {binData?.zone_code} Â· Rack: {binData?.rack}
                       </p>
                       <p className="text-[11px]">
                         Bin Available Cap:{" "}
-                        <b className="text-blue-600">{binData.available_capacity} units</b>
+                        <b className="text-blue-600">{binData?.available_capacity} units</b>
                       </p>
                     </div>
                   </div>
@@ -2576,18 +2577,18 @@ function WarehousePutawayTasksPage() {
                   <Card className="rounded-2xl p-4 border bg-card space-y-3">
                     <div className="space-y-1">
                       <label className="text-xs font-bold text-foreground">
-                        Quantity to Put Away ({grnData.uom})
+                        Quantity to Put Away ({grnData?.uom})
                       </label>
                       <div className="flex items-center gap-2">
                         <Input
                           type="number"
                           step="any"
                           min="0.0001"
-                          max={grnData.available_quantity}
+                          max={grnData?.available_quantity}
                           value={putawayQuantity}
                           onChange={(e) => setPutawayQuantity(e.target.value)}
                           className="h-10 text-sm font-mono font-bold rounded-xl"
-                          placeholder={`Enter quantity (max: ${grnData.available_quantity})`}
+                          placeholder={`Enter quantity (max: ${grnData?.available_quantity})`}
                           disabled={isExecuting}
                         />
                         <Button
@@ -2595,9 +2596,9 @@ function WarehousePutawayTasksPage() {
                           variant="outline"
                           size="sm"
                           className="h-10 px-3 rounded-xl text-xs font-bold shrink-0"
-                          onClick={() => setPutawayQuantity(String(grnData.available_quantity))}
+                          onClick={() => setPutawayQuantity(String(grnData?.available_quantity))}
                         >
-                          Max All ({grnData.available_quantity})
+                          Max All ({grnData?.available_quantity})
                         </Button>
                       </div>
                     </div>
@@ -2605,27 +2606,28 @@ function WarehousePutawayTasksPage() {
                     {/* Partial Putaway Simulation Breakdown */}
                     {(() => {
                       const qty = parseFloat(putawayQuantity) || 0;
-                      const rem = Math.max(0, grnData.available_quantity - qty);
-                      const isComplete = qty >= grnData.available_quantity;
+                      const availableQuantity = grnData?.available_quantity ?? 0;
+                      const rem = Math.max(0, availableQuantity - qty);
+                      const isComplete = qty >= availableQuantity;
 
                       return (
                         <div className="rounded-xl border bg-muted/15 p-3 space-y-2 text-xs">
                           <div className="flex justify-between">
                             <span className="text-muted-foreground">Received Total:</span>
                             <span className="font-mono font-semibold">
-                              {grnData.received_quantity} {grnData.uom}
+                              {grnData?.received_quantity} {grnData?.uom}
                             </span>
                           </div>
                           <div className="flex justify-between">
                             <span className="text-muted-foreground">Already Put Away:</span>
                             <span className="font-mono font-semibold">
-                              {grnData.already_put_away_quantity} {grnData.uom}
+                              {grnData?.already_put_away_quantity} {grnData?.uom}
                             </span>
                           </div>
                           <div className="flex justify-between text-primary font-bold">
                             <span>This Putaway Transaction:</span>
                             <span className="font-mono">
-                              +{qty} {grnData.uom}
+                              +{qty} {grnData?.uom}
                             </span>
                           </div>
                           <div className="pt-2 border-t flex justify-between items-center">
@@ -2638,7 +2640,7 @@ function WarehousePutawayTasksPage() {
                             >
                               {isComplete
                                 ? "Status: Completed (0 Remaining)"
-                                : `Status: Partially Completed (${rem} ${grnData.uom} Remaining)`}
+                                : `Status: Partially Completed (${rem} ${grnData?.uom} Remaining)`}
                             </Badge>
                           </div>
                         </div>
@@ -2797,7 +2799,7 @@ function WarehousePutawayTasksPage() {
                       <span className="font-mono font-bold text-foreground">
                         {selectedTaskDetails.assigned_dock ||
                           selectedTaskDetails.source_location ||
-                          "—"}
+                          "â€”"}
                       </span>
                     </div>
                     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
@@ -2805,13 +2807,13 @@ function WarehousePutawayTasksPage() {
                       <span className="font-semibold text-foreground">
                         {selectedTaskDetails.truck_number ||
                           selectedTaskDetails.vehicle_number ||
-                          "—"}
+                          "â€”"}
                       </span>
                     </div>
                     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
                       <span className="text-muted-foreground">Gate Entry #:</span>
                       <span className="font-mono text-foreground">
-                        {selectedTaskDetails.gate_entry_number || "—"}
+                        {selectedTaskDetails.gate_entry_number || "â€”"}
                       </span>
                     </div>
                   </div>
@@ -2868,13 +2870,13 @@ function WarehousePutawayTasksPage() {
                     ASN Number
                   </p>
                   <p className="font-bold text-foreground mt-0.5">
-                    {selectedTaskDetails.asn_number || "—"}
+                    {selectedTaskDetails.asn_number || "â€”"}
                   </p>
                 </div>
                 <div>
                   <p className="text-[10px] text-muted-foreground uppercase font-sans">PO Number</p>
                   <p className="font-bold text-foreground mt-0.5">
-                    {selectedTaskDetails.po_number || "—"}
+                    {selectedTaskDetails.po_number || "â€”"}
                   </p>
                 </div>
               </div>

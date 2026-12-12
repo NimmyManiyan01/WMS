@@ -8,7 +8,10 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends, HTTPException, Request
+from app.security.policy import enforce_access
+from app.security.router import router as auth_router
+from app.security import models as auth_models
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
@@ -1772,42 +1775,15 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Auto-migration failed: {e}", exc_info=True)
 
-    try:
-        await start_producer()
-    except Exception as exc:
-        logger.debug(f"Kafka producer start skipped (Kafka offline or unavailable): {exc}")
-
-    scheduler.add_job(
-        relay_once,
-        "interval",
-        seconds=settings.outbox_poll_interval_seconds,
-        id="outbox-relay",
-        max_instances=1,
-        coalesce=True,
-    )
-
-    # Add arrival notification check (every hour in prod, more frequent for dev demo)
+    if settings.kafka_enabled:
+        await start_producer()  # Fail startup rather than silently dropping notifications.
+        scheduler.add_job(relay_once, "interval", seconds=settings.outbox_poll_interval_seconds,
+                          id="outbox-relay", max_instances=1, coalesce=True)
+        _consumer_task = asyncio.create_task(start_notification_consumer())
     from app.modules.procurement.infrastructure.api.router import check_upcoming_arrivals
-    scheduler.add_job(
-        check_upcoming_arrivals,
-        "interval",
-        minutes=1, # Check every minute for real-time demo feel
-        id="arrival-notification-check",
-        max_instances=1,
-        coalesce=True
-    )
-
+    scheduler.add_job(check_upcoming_arrivals, "interval", minutes=1,
+                      id="arrival-notification-check", max_instances=1, coalesce=True)
     scheduler.start()
-
-    try:
-        _consumer_task = asyncio.create_task(start_notification_consumer())
-    except Exception as exc:
-        logger.debug(f"Notification consumer task failed to start: {exc}")
-
-    try:
-        _consumer_task = asyncio.create_task(start_notification_consumer())
-    except Exception as exc:
-        logger.debug(f"Notification consumer task failed to start: {exc}")
 
     logger.info("business-service started", extra={"extra_fields": {"environment": settings.environment}})
 
@@ -1831,6 +1807,10 @@ def create_app() -> FastAPI:
         description="Python business backend: inventory, warehouse, receiving, returns, gate entry, and related domains.",
         version="1.0.0",
         lifespan=lifespan,
+        dependencies=[Depends(enforce_access)],
+        docs_url=None if settings.environment.lower() in {"prod", "production", "staging"} else "/docs",
+        redoc_url=None if settings.environment.lower() in {"prod", "production", "staging"} else "/redoc",
+        openapi_url=None if settings.environment.lower() in {"prod", "production", "staging"} else "/openapi.json",
     )
 
     # --- CORS Configuration -----------------------------------------------
@@ -1845,31 +1825,18 @@ def create_app() -> FastAPI:
     else:
         origins = list(raw_origins)
 
-    for o in [
-        "http://localhost:8080",
-        "http://127.0.0.1:8080",
-        "http://localhost:8081",
-        "http://127.0.0.1:8081",
-        "http://localhost:8082",
-        "http://127.0.0.1:8082",
-        "http://localhost:3000",
-        "http://localhost:5173",
-    ]:
-        if o not in origins:
-            origins.append(o)
-
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|.*\.loca\.lt)(:\d+)?",
         allow_credentials=True,
         allow_methods=["*"],
-        allow_headers=["*"],
+        allow_headers=["Authorization", "Content-Type"],
         expose_headers=["*"],
     )
     register_exception_handlers(app)
 
+    app.include_router(auth_router)
     app.include_router(dock_router)
     app.include_router(receiving_router)
     app.include_router(returns_router)
@@ -1884,9 +1851,6 @@ def create_app() -> FastAPI:
     app.include_router(assembly_router)
     app.include_router(dispatch_router)
 
-    @app.get("/api/debug-assembly")
-    async def debug_assembly():
-        return {"status": "ok"}
     app.include_router(material_router)
     app.include_router(store_router)
     app.include_router(zone_router)
@@ -1896,20 +1860,20 @@ def create_app() -> FastAPI:
     app.include_router(assembly_requisition_router)
     app.include_router(inventory_router)
 
-    from fastapi.staticfiles import StaticFiles
+    from app.security.media import protected_media
     import os
     os.makedirs("media_uploads", exist_ok=True)
-    app.mount("/media", StaticFiles(directory="media_uploads"), name="media")
+    app.add_api_route("/media/{path:path}", protected_media, methods=["GET"], name="protected_media")
 
     @app.get("/q/{code}")
     async def redirect_short_link_root(code: str):
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=f"http://localhost:8080/q/{code}", status_code=307)
+        return RedirectResponse(url=f"{settings.public_app_url.rstrip('/')}/q/{code}", status_code=307)
 
     @app.get("/po/{code}")
     async def redirect_po_short_link_root(code: str):
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=f"http://localhost:8080/po/{code}", status_code=307)
+        return RedirectResponse(url=f"{settings.public_app_url.rstrip('/')}/po/{code}", status_code=307)
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict:
@@ -1917,6 +1881,19 @@ def create_app() -> FastAPI:
 
     @app.get("/health/ready", tags=["ops"])
     async def readiness() -> dict:
+        try:
+            async with engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+                if settings.environment in {"production", "prod", "staging"}:
+                    versions = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalars().all()
+                    if versions != ["20261211_schema_alignment"]:
+                        raise RuntimeError("Database migration required")
+            if settings.kafka_enabled:
+                from app.kafka.producer import is_producer_available
+                if not is_producer_available() or _consumer_task is None or _consumer_task.done():
+                    raise RuntimeError("Kafka unavailable")
+        except Exception:
+            raise HTTPException(503, "Dependency unavailable")
         return {"status": "READY"}
 
     if settings.prometheus_enabled:

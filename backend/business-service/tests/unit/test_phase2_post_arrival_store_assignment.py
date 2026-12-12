@@ -25,15 +25,14 @@ from app.modules.store.infrastructure.persistence.models import (
     StoreManagerUserModel,
     StoreModel,
 )
+from tests.auth_support import database_session_headers
 
 
 @pytest.mark.asyncio
 async def test_phase2_post_arrival_store_assignment_flow():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        wh_manager_headers = {"Authorization": "Bearer mock-jwt-warehouse-token"}
-        store_a_headers = {"Authorization": "Bearer mock-jwt-store-mgr-elec-token"}
-        store_b_headers = {"Authorization": "Bearer mock-jwt-store-mgr-mech-token"}
+        wh_manager_headers = await database_session_headers("WAREHOUSE")
 
         async with session_scope() as session:
             now_utc = datetime.datetime.now()
@@ -216,6 +215,9 @@ async def test_phase2_post_arrival_store_assignment_flow():
             inactive_store_id = str(s_inactive.id)
             north_store_id = str(s_other_wh.id)
 
+        store_a_headers = await database_session_headers("STORE_MANAGER", store_id=elec_store_id)
+        store_b_headers = await database_session_headers("STORE_MANAGER", store_id=mech_store_id)
+
         # -------------------------------------------------------------
         # TEST 1: Validation Failures
         # -------------------------------------------------------------
@@ -341,7 +343,7 @@ async def test_phase2_post_arrival_store_assignment_flow():
         # Electrical Store Manager querying notifications
         res_notif_elec = await client.get(
             "/api/v1/procurement/notifications?role=STORE_MANAGER&store_code=STR-PH2-ELEC",
-            headers=wh_manager_headers,
+            headers=store_a_headers,
         )
         assert res_notif_elec.status_code == 200
         elec_notifs = res_notif_elec.json()
@@ -350,7 +352,7 @@ async def test_phase2_post_arrival_store_assignment_flow():
         # Mechanical Store Manager querying notifications (must NOT see Electrical Store's arrival notification)
         res_notif_mech = await client.get(
             "/api/v1/procurement/notifications?role=STORE_MANAGER&store_code=STR-PH2-MECH",
-            headers=wh_manager_headers,
+            headers=store_b_headers,
         )
         assert res_notif_mech.status_code == 200
         mech_notifs = res_notif_mech.json()

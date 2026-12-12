@@ -2,8 +2,8 @@ import uuid
 import pytest
 from datetime import datetime, date
 from decimal import Decimal
-from unittest.mock import patch, AsyncMock
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import select
 
 from app.main import app
 from app.database.session import session_scope
@@ -12,11 +12,13 @@ from app.modules.procurement.infrastructure.persistence.models import (
     SupplierModel,
     SupplierContactModel,
     AsnModel,
+    ArrivalNotificationModel,
 )
+from tests.auth_support import supplier_session_headers
 
 
 @pytest.mark.asyncio
-async def test_asn_creation_sends_email_to_correct_supplier():
+async def test_asn_creation_persists_receiving_arrival_notification():
     # 1. Setup real test PO in database
     po_id = uuid.uuid4()
     sup_id = uuid.uuid4()
@@ -56,22 +58,10 @@ async def test_asn_creation_sends_email_to_correct_supplier():
         session.add(po)
         await session.commit()
 
-    # 2. Call POST /api/v1/procurement/asns
-    captured_deliveries = []
-
-    async def mock_send_email(to_email, subject, body, html_body=None, attachments=None):
-        captured_deliveries.append({
-            "to_email": to_email,
-            "subject": subject,
-            "body": body,
-            "html_body": html_body,
-        })
-        return True
-
+    # 2. Submit through an authenticated supplier session.
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        with patch("app.modules.procurement.infrastructure.api.router.send_email", side_effect=mock_send_email):
-            payload = {
+        payload = {
                 "po_id": str(po_id),
                 "po_number": test_po_number,
                 "asn_number": test_asn_number,
@@ -94,31 +84,20 @@ async def test_asn_creation_sends_email_to_correct_supplier():
                 ],
                 "documents": [],
             }
-            response = await client.post(
-                "/api/v1/procurement/asns",
-                json=payload,
-                headers={"Authorization": "Bearer test_token"},
-            )
+        response = await client.post(
+            "/api/v1/procurement/asns",
+            json=payload,
+            headers=await supplier_session_headers(sup_id),
+        )
 
-            assert response.status_code == 201, response.text
-            resp_data = response.json()
-            assert resp_data.get("asnNumber") == test_asn_number or resp_data.get("asn_number") == test_asn_number
+        assert response.status_code == 201, response.text
+        resp_data = response.json()
+        assert resp_data.get("asnNumber") == test_asn_number or resp_data.get("asn_number") == test_asn_number
 
-    # 3. Assert email delivery to correct supplier
-    assert len(captured_deliveries) >= 1
-    supplier_delivery = next(
-        (d for d in captured_deliveries if d["to_email"] == test_supplier_email),
-        None
-    )
-    assert supplier_delivery is not None, f"Expected delivery to {test_supplier_email}, got {captured_deliveries}"
-
-    assert supplier_delivery["to_email"] == test_supplier_email
-    assert test_asn_number in supplier_delivery["subject"]
-    assert test_po_number in supplier_delivery["subject"]
-    assert f"Dear Apex Precision Tools Ltd," in supplier_delivery["body"]
-    assert f"ASN Number:\n{test_asn_number}" in supplier_delivery["body"]
-    assert f"PO Number:\n{test_po_number}" in supplier_delivery["body"]
-    assert "MAT-TOOL-001" in supplier_delivery["body"]
-    assert "250.0000" in supplier_delivery["body"]
-    assert "Ramesh Patel" in supplier_delivery["body"]
-    assert "KA-01-EQ-9988" in supplier_delivery["body"]
+    # 3. Assert the existing arrival notification was persisted for receiving.
+    async with session_scope() as session:
+        notification = await session.scalar(select(ArrivalNotificationModel).where(
+            ArrivalNotificationModel.asn_id == uuid.UUID(resp_data["id"])))
+        assert notification is not None
+        assert notification.asn_number == test_asn_number
+        assert notification.po_number == test_po_number

@@ -70,7 +70,7 @@ function getUserInitials(user: UserInfo | null): string {
     .split(/[\s._-]+/)
     .filter(Boolean);
   if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
+    return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
   }
   return name.substring(0, 2).toUpperCase();
 }
@@ -102,9 +102,7 @@ function getUserRoleLabel(user: UserInfo | null): string {
     roles.includes("GRN_MANAGER") ||
     roles.includes("OPERATIONS_MANAGER") ||
     roles.includes("OPERATIONS") ||
-    roles.includes("RECEIVING") ||
-    user?.username?.toLowerCase() === "grn" ||
-    user?.username?.toLowerCase()?.includes("grn")
+    roles.includes("RECEIVING")
   ) {
     return "GRN / Operations Manager";
   }
@@ -126,7 +124,7 @@ function getUserRoleLabel(user: UserInfo | null): string {
   if (roles.includes("WAREHOUSE") || roles.includes("WAREHOUSE_MANAGER")) {
     return "Warehouse Manager";
   }
-  return roles[0].replace(/_/g, " ");
+  return roles[0]?.replace(/_/g, " ") ?? "User";
 }
 
 const grnNav = [
@@ -147,6 +145,7 @@ const storeManagerNav = [
   { label: "Inventory", to: "/inventory", icon: Boxes },
   { label: "Putaway Tasks", to: "/putaway-tasks", icon: PackageCheck },
   { label: "Assembly Requisitions", to: "/warehouse/assembly-requisitions", icon: ClipboardList },
+  { label: "Assembly Tracking & Material Issues", to: "/warehouse/assembly-orders", icon: ClipboardList },
 ];
 
 const assemblyNav = [
@@ -163,15 +162,15 @@ const assemblyNav = [
 
 const warehouseNav = [
   { label: "Dashboard", to: "/warehouse-dashboard", icon: LayoutDashboard },
-  { label: "Store Master", to: "/warehouse/stores", icon: Building2 },
+  { label: "Assembly Requisitions", to: "/warehouse/assembly-requisitions", icon: ClipboardList },
   { label: "Material Master", to: "/warehouse/materials", icon: Database },
+  { label: "Material Requests", to: "/warehouse/material-requests", icon: ClipboardList },
+  { label: "Store Master", to: "/warehouse/stores", icon: Building2 },
   { label: "Finished Goods Store", to: "/warehouse/finished-goods-store", icon: PackageCheck },
   { label: "Finished Goods Requests", to: "/warehouse/finished-goods-requests", icon: Boxes },
-  { label: "Material Requests", to: "/warehouse/material-requests", icon: ClipboardList },
   { label: "Dock Management", to: "/dock-management", icon: Warehouse },
   { label: "Inventory", to: "/inventory", icon: Boxes },
   { label: "Putaway Tracking", to: "/putaway-tasks", icon: PackageCheck },
-  { label: "Assembly Requisitions", to: "/warehouse/assembly-requisitions", icon: ClipboardList },
   { label: "Damage & Quarantine", to: "/warehouse/quarantine", icon: ShieldAlert },
   { label: "Finished Goods Dispatch", to: "/warehouse/dispatch-tracking", icon: Truck },
   { label: "Reports", to: "/reports", icon: BarChart3 },
@@ -179,14 +178,14 @@ const warehouseNav = [
 
 const procurementNav = [
   { label: "Dashboard", to: "/procurement-dashboard", icon: LayoutDashboard },
-  { label: "Finished Goods Requests", to: "/procurement/finished-goods", icon: Boxes },
-  { label: "Dispatch", to: "/dispatch", icon: Truck },
   { label: "Material Requests", to: "/procurement/material-requests", icon: ClipboardList },
   { label: "Suppliers", to: "/master-data", icon: Building2 },
   { label: "RFQs", to: "/procurement/rfqs", icon: FileQuestion },
   { label: "Quotations", to: "/procurement/quotations", icon: FileBadge },
   { label: "Purchase Orders", to: "/procurement/purchase-orders", icon: FileText },
   { label: "ASNs", to: "/procurement/asns", icon: Truck },
+  { label: "Finished Goods Requests", to: "/procurement/finished-goods", icon: Boxes },
+  { label: "Dispatch", to: "/dispatch", icon: Truck },
   { label: "Damage Claims", to: "/damage-claims", icon: ShieldAlert },
   { label: "Procurement Reports", to: "/procurement/reports", icon: BarChart3 },
 ];
@@ -207,14 +206,14 @@ const financeNav = [
 const managerNav = [
   { label: "Dashboard", to: "/manager-dashboard", icon: LayoutDashboard },
   {
-    label: "Suppliers",
-    to: "/master-data?module=manager&status=pending-approval",
-    icon: Building2,
-  },
-  {
     label: "Material Requests",
     to: "/procurement/material-requests?module=manager&status=manager-approval",
     icon: ClipboardList,
+  },
+  {
+    label: "Suppliers",
+    to: "/master-data?module=manager&status=pending-approval",
+    icon: Building2,
   },
 ];
 
@@ -233,6 +232,8 @@ const adminNav = [
   { label: "Finance", to: "/finance-dashboard", icon: FileCheck2 },
   { label: "Reports", to: "/procurement/reports", icon: BarChart3 },
 ];
+
+type NavItem = { label: string; to: string; icon: typeof LayoutDashboard };
 
 const ICON_MAP: Record<string, any> = {
   LayoutDashboard,
@@ -283,14 +284,9 @@ function isGrnSession(user: { username?: string; roles?: string[] } | null): boo
 }
 
 function isDispatchSession(user: { username?: string; roles?: string[] } | null): boolean {
-  const username = user?.username?.toLowerCase() ?? "";
-  return Boolean(
-    user?.roles?.some((role) =>
+  return Boolean(user?.roles?.some((role) =>
       ["DISPATCH", "DISPATCH_MANAGER", "DISPATCH_OFFICER", "DISPATCH_OPERATOR"].includes(role),
-    ) ||
-    username === "dispatch" ||
-    username.includes("dispatch"),
-  );
+    ));
 }
 
 function getNotificationRole(user: { username?: string; roles?: string[] } | null): string {
@@ -326,7 +322,8 @@ function getStrictRoleNav(user: { username?: string; roles?: string[] } | null):
     return storeManagerNav;
   if (isDispatchSession(user)) return dispatchNav;
   if (isGrnSession(user)) return grnNav;
-  return warehouseNav;
+  if (hasUserRole(user, "WAREHOUSE") || hasUserRole(user, "WAREHOUSE_MANAGER")) return warehouseNav;
+  return [];
 }
 
 function getRoleLabel(user: { username?: string; roles?: string[] } | null): string {
@@ -341,7 +338,7 @@ function getRoleLabel(user: { username?: string; roles?: string[] } | null): str
   if (hasUserRole(user, "STORE_KEEPER")) return "Store Keeper";
   if (isDispatchSession(user)) return "Dispatch Manager";
   if (isGrnSession(user)) return "GRN / Operations Manager";
-  return "Operations Manager";
+  return "User";
 }
 
 function getModuleBreadcrumb(pathname: string): string {
@@ -496,17 +493,17 @@ export function AppShell({
         );
         const fetchNotifications = async () => {
           try {
-            if (notifRole === "WAREHOUSE" || (notifRole === "GRN" && !canReadGrnNotifications)) {
+            if (notifRole === "GRN" && !canReadGrnNotifications) {
               const arrivals = await api.getArrivalNotifications().catch(() => []);
               const unreadArrivals = Array.isArray(arrivals)
                 ? arrivals.filter((n) => String(n?.status || "").toUpperCase() !== "ACKNOWLEDGED")
                     .length
                 : 0;
               setUnreadNotifications(unreadArrivals);
-            } else if (notifRole === "GRN" && canReadGrnNotifications) {
+            } else if (notifRole === "WAREHOUSE" || (notifRole === "GRN" && canReadGrnNotifications)) {
               const [arrivals, general] = await Promise.all([
                 api.getArrivalNotifications().catch(() => []),
-                api.getNotifications("GRN").catch(() => []),
+                api.getNotifications(notifRole).catch(() => []),
               ]);
               const unreadArrivals = Array.isArray(arrivals)
                 ? arrivals.filter((n) => String(n?.status || "").toUpperCase() !== "ACKNOWLEDGED")
@@ -587,7 +584,8 @@ export function AppShell({
     mounted &&
     (user?.roles?.includes("DISPATCH") ||
       user?.roles?.includes("DISPATCH_MANAGER") ||
-      user?.username?.toLowerCase() === "dispatch");
+      user?.roles?.includes("DISPATCH_OFFICER") ||
+      user?.roles?.includes("DISPATCH_OPERATOR"));
   const isDispatchRoute =
     (path === "/dispatch" && !isProcurementDispatchRoute) || path.startsWith("/dispatch-") || path.startsWith("/dispatch/");
   const isAdminUser =
@@ -762,10 +760,9 @@ export function AppShell({
                 const active = isActiveNavItem(item.to);
                 const [path, query] = item.to.split("?");
                 return (
-                  <Link
+                  <a
                     key={`${item.label}-${item.to}`}
-                    to={path as any}
-                    search={Object.fromEntries(new URLSearchParams(query))}
+                    href={item.to}
                     onClick={() => setMobileSidebarOpen(false)}
                     title={item.label}
                     className={cn(
@@ -787,7 +784,7 @@ export function AppShell({
                         {(item as any).badge}
                       </span>
                     )}
-                  </Link>
+                  </a>
                 );
               })}
             </nav>
@@ -859,10 +856,9 @@ export function AppShell({
                   </div>
                 ) : null;
               const navLink = (
-                <Link
+                <a
                   key={`${item.label}-${item.to}`}
-                  to={path as any}
-                  search={Object.fromEntries(new URLSearchParams(query))}
+                  href={item.to}
                   className={cn(
                     "group flex items-center gap-3 rounded-xl py-2.5 text-sm font-medium transition-all",
                     desktopSidebarCollapsed ? "justify-center px-0 size-11 mx-auto" : "px-3.5",
@@ -890,7 +886,7 @@ export function AppShell({
                       {item.badge}
                     </span>
                   )}
-                </Link>
+                </a>
               );
 
               return (

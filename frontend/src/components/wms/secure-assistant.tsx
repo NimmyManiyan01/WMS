@@ -59,7 +59,8 @@ const roleModules: Record<string, { label: string; links: { label: string; to: s
 
 function getModule() {
   const roles = getUserInfo()?.roles || [];
-  return roles.map((role) => roleModules[role]).find(Boolean) || roleModules.WAREHOUSE;
+  const module = roles.map((role) => roleModules[role]).find(Boolean);
+  return module ?? { label: "Warehouse", links: [] };
 }
 
 export function SecureAssistant({ procurementFinishedGoods = false }: { procurementFinishedGoods?: boolean }) {

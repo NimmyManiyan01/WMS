@@ -46,15 +46,17 @@ async def test_warehouse_authorization_on_inventory_and_storage_endpoints():
 
 
 @pytest.mark.asyncio
-async def test_manager_mock_token_has_explicit_approval_permissions_only():
+async def test_manager_has_procurement_approval_without_gate_approval():
+    from tests.auth_support import secure_headers
     request = Request({"type": "http", "method": "GET", "path": "/", "headers": []})
-    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="mock-jwt-manager-token")
+    headers = await secure_headers({"X-User-Roles": "MANAGER", "X-User-Name": "approval-manager-test"})
+    credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=headers["Authorization"].removeprefix("Bearer "))
 
     user = await get_current_user(request, credentials)
 
     assert "ADMIN" not in user.roles
     assert "procurement:approve" in user.permissions
-    assert "gate:approve" in user.permissions
+    assert "gate:approve" not in user.permissions
 
 
 @pytest.mark.asyncio

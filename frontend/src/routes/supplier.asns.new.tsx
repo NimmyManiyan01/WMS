@@ -279,6 +279,11 @@ function NewAsn() {
       });
       return;
     }
+    const shipmentDate = formData.shipment_date;
+    if (!shipmentDate) {
+      toast.error("Shipment date is required");
+      return;
+    }
     setSubmitting(true);
     try {
       if (formData.shipment_type === "RETURN" && (!formData.return_reason || !formData.original_asn_number || !formData.refund_days || !formData.return_method)) {
@@ -295,13 +300,13 @@ function NewAsn() {
       if (po?.expectedDeliveryDate) {
         const expectedTime = new Date(po.expectedDeliveryDate).getTime();
         
-        if (new Date(formData.shipment_date).getTime() > expectedTime) {
+        if (new Date(shipmentDate).getTime() > expectedTime) {
           toast.error("Invalid Shipment Date", { description: "Shipment Date cannot be later than the PO's Expected Delivery Date." });
           setSubmitting(false);
           return;
         }
 
-        if (new Date(formData.expected_arrival_date).getTime() > expectedTime) {
+        if (formData.expected_arrival_date && new Date(formData.expected_arrival_date).getTime() > expectedTime) {
           toast.error("Invalid Arrival Date", { description: "Expected Arrival Date cannot be later than the PO's Expected Delivery Date." });
           setSubmitting(false);
           return;

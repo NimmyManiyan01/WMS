@@ -456,12 +456,9 @@ async def _build_requisition_responses_with_availability(
             and all(i.has_sufficient_stock and i.shortage_quantity == Decimal("0.0") for i in item_schemas)
         )
         req_status = (r.status or "PENDING").upper()
-        # A requisition with a shortage can still be assigned when at least one
-        # unit is available. The pickup task will be created for the available
-        # quantity and the remaining shortage stays visible for replenishment.
         can_assign = bool(
             req_status in ["PENDING", "RESERVED", "READY"]
-            and any(i.available_quantity > 0 for i in item_schemas)
+            and all(i.has_sufficient_stock and i.shortage_quantity == Decimal("0.0") for i in item_schemas)
         )
 
         # Automatic Store Determination
@@ -1118,18 +1115,17 @@ async def reserve_assembly_requisition_stock(
         loc_bal_res = await uow.session.execute(loc_bal_stmt)
         loc_avail = Decimal(str(loc_bal_res.scalar() or 0))
 
-        effective_avail = max(max(Decimal("0.0"), stk_avail - quar_qty), loc_avail)
-
-        # Active reservations by other requisitions
-        other_res_stmt = select(func.coalesce(func.sum(AssemblyStockReservationModel.reserved_quantity), Decimal("0.0"))).where(
+        # Location balances are gross physical availability. Subtract every
+        # active reservation before combining them with MaterialStock, whose
+        # available quantity is already reduced by reservations.
+        active_res_stmt = select(func.coalesce(func.sum(AssemblyStockReservationModel.reserved_quantity), Decimal("0.0"))).where(
             AssemblyStockReservationModel.material_code == it.material_code,
             AssemblyStockReservationModel.status == "RESERVED FOR ASSEMBLY",
-            AssemblyStockReservationModel.requisition_id != req.id,
         )
-        other_res = Decimal(str((await uow.session.execute(other_res_stmt)).scalar() or 0))
-
-        # Available to reserve for this line = effective_avail - other_res
-        avail_to_reserve = max(Decimal("0.0"), effective_avail - other_res)
+        active_reserved = Decimal(str((await uow.session.execute(active_res_stmt)).scalar() or 0))
+        stock_free = max(Decimal("0.0"), stk_avail - quar_qty)
+        location_free = max(Decimal("0.0"), loc_avail - active_reserved)
+        avail_to_reserve = max(stock_free, location_free)
 
         # Max we can reserve for this line (existing reservation + additional available stock)
         max_can_reserve = min(req_qty, cur_reserved + avail_to_reserve)
@@ -1688,8 +1684,13 @@ async def assign_store_to_assembly_requisition(
                 f"Material '{item.material_code}' ({item.material_name}): Required {item.requested_quantity} {item.uom}, Available/Reserved {total_satisfied} {item.uom} (Shortage: {item.requested_quantity - total_satisfied} {item.uom})"
             )
 
-    # Partial assignment is supported: only the quantity currently available
-    # in reservations/free stock is sent to the Store pickup task.
+    # Store assignment is gated until every requested material quantity is
+    # covered by reservations or free stock; the Store receives a full task.
+    if shortages:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Material shortage: Store assignment unavailable until replenishment. {'; '.join(shortages)}",
+        )
     if not pickup_quantities or all(quantity <= 0 for quantity in pickup_quantities.values()):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1773,7 +1774,7 @@ async def assign_store_to_assembly_requisition(
     # Targeted notification to STORE_KEEPER
     notif_sk = NotificationModel(
         id=uuid.uuid4(),
-        user_role="STORE_KEEPER",
+        user_role="STORE_KEEPER", recipient_store_id=store.id,
         title=f"New Pickup Task — {store.store_code}",
         message=f"Assembly Requisition {req.requisition_number} assigned to {store.store_name}.",
         link="/my-store",

@@ -59,13 +59,13 @@ function WarehouseDashboard() {
       const [res, mats, dispatches] = await Promise.all([
         api.getWarehouseDashboardMetrics(),
         api.getMaterials().catch(() => []),
-        api.getDispatches().catch(() => ({ items: [] })),
+        api.getDispatches().catch(() => []),
       ]);
       setData(res);
       if (Array.isArray(mats)) {
         setMaterialCount(mats.length);
       }
-      setDispatchTrackingCount(Array.isArray(dispatches) ? dispatches.length : (dispatches?.total || dispatches?.items?.length || 0));
+      setDispatchTrackingCount(Array.isArray(dispatches) ? dispatches.length : 0);
     } catch (err: any) {
       console.error("Failed to load warehouse dashboard metrics", err);
       setError(err.message || "Failed to load warehouse dashboard data");
@@ -242,33 +242,72 @@ function WarehouseDashboard() {
 
   return (
     <AppShell
-      title="Warehouse Control Center"
-      subtitle="Authoritative operational metrics: putaways, pickups, inventory balances, and storage hierarchy"
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
+      title=""
+      mainClassName="bg-[#F5F8FF]"
+    >
+      <section aria-labelledby="warehouse-dashboard-title" className="relative isolate mb-6 overflow-hidden rounded-2xl border border-[#102D57] bg-gradient-to-r from-[#071D3B] via-[#0B2A59] to-[#0866FF] shadow-lg shadow-[#071D3B]/20">
+        <div className="pointer-events-none absolute -left-20 -top-24 h-56 w-80 rounded-full bg-[#00D4FF]/20 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-20 right-1/3 h-48 w-72 rounded-full bg-[#0866FF]/30 blur-2xl" />
+        <div className="relative z-10 grid gap-4 px-6 py-6 sm:px-8 xl:grid-cols-[minmax(0,1fr)_300px] xl:items-center">
+          <div className="text-white">
+            <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#00D4FF]">
+              <span aria-hidden="true" className="h-5 w-1 shrink-0 rounded-full bg-[#00D4FF] shadow-[0_0_10px_3px_rgba(0,212,255,0.9)] motion-safe:animate-pulse" />
+              Warehouse Workspace
+            </div>
+            <div className="flex items-center gap-4">
+              <span className="hidden size-14 shrink-0 place-items-center rounded-2xl border border-white/20 bg-white/10 shadow-md backdrop-blur-md sm:grid">
+                <Warehouse className="size-7 text-[#00D4FF]" />
+              </span>
+              <div>
+                <h1 id="warehouse-dashboard-title" className="text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-4xl lg:text-[38px]">
+                  Warehouse Management
+                </h1>
+                <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-[#DCE6F3]/90 sm:text-base">
+                  Manage assembly requisitions, material requests, inventory, putaways, and dispatch tracking in one centralized workspace.
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm font-semibold text-white/95">
+              <span className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#00D4FF]" /> Smarter Storage</span>
+              <span className="flex items-center gap-2"><Boxes className="size-4 text-[#00D4FF]" /> Better Inventory Control</span>
+              <span className="flex items-center gap-2"><Activity className="size-4 text-[#00D4FF]" /> Real-Time Visibility</span>
+            </div>
+          </div>
+          <img
+            src="/warehouse-banner-blue.png"
+            alt="Warehouse with a forklift, stocked shelves, and inventory scanning equipment"
+            className="pointer-events-none mx-auto w-full max-w-[280px] object-contain xl:justify-self-end"
+            style={{
+              maskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+              WebkitMaskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+              maskComposite: "intersect",
+              WebkitMaskComposite: "source-in",
+            }}
+          />
+        <div className="flex flex-wrap items-center justify-end gap-2 xl:col-span-2">
           <Button
             variant="outline"
             size="sm"
             onClick={() => void fetchDashboardData()}
             disabled={loading}
-            className="rounded-xl text-xs"
+            className="rounded-xl border-white/30 bg-white/10 text-sm text-white hover:bg-white/20 hover:text-white"
           >
             <RefreshCw className={cn("size-3.5 mr-1.5", loading && "animate-spin")} />
             Refresh
           </Button>
-          <Button variant="outline" size="sm" className="rounded-xl text-xs" asChild>
+          <Button variant="outline" size="sm" className="rounded-xl border-white/30 bg-white/10 text-sm text-white hover:bg-white/20 hover:text-white" asChild>
             <Link to="/inventory">
-              <Boxes className="size-3.5 mr-1.5 text-emerald-600" /> Inventory Matrix
+              <Boxes className="size-3.5 mr-1.5 text-[#00D4FF]" /> Inventory Matrix
             </Link>
           </Button>
-          <Button size="sm" className="rounded-xl shadow-glow text-xs font-semibold" asChild>
+          <Button className="h-[46px] rounded-xl border border-white bg-white px-6 font-bold text-[#071D3B] shadow-lg shadow-black/15 hover:bg-[#E8F2FF] hover:text-[#071D3B]" asChild>
             <Link to="/warehouse/material-requests">
-              <Plus className="size-3.5 mr-1.5" /> Raise MR
+              <Plus className="size-4 mr-1.5" /> New Material Request
             </Link>
           </Button>
         </div>
-      }
-    >
+        </div>
+      </section>
       <div className="space-y-6">
         <section aria-labelledby="warehouse-kpis" className="space-y-4">
           <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -420,9 +459,9 @@ function WarehouseDashboard() {
                   onClick={(event) => event.stopPropagation()}
                   asChild
                 >
-                  <Link to="/putaway-tasks?status=PENDING">
+                  <a href="/putaway-tasks?status=PENDING">
                     Track Putaways <ArrowRight className="size-3.5" />
-                  </Link>
+                  </a>
                 </Button>
               </div>
             </Card>

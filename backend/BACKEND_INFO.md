@@ -1,3 +1,5 @@
+> Security/deployment update (2026-12-11): Python database sessions replace all Java/JWKS and development authentication described below. Legacy authentication examples are historical. Use the root DEPLOYMENT.md and PRODUCTION_CHANGES.md for current configuration and release status.
+
 # AMS/WMS Backend Information and Flow
 
 ## 1) Project backend structure

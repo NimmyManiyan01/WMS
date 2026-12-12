@@ -60,8 +60,6 @@ def main():
             cmd = [sys.executable, "scripts/wipe_business_data.py", "--force"]
             subprocess.run(cmd, cwd=business_service_dir)
             print("\nBusiness data wiped.")
-            print("\nNote: Auth data was NOT wiped. To wipe auth data, use:")
-            print("  psql -h localhost -p 5432 -U ams_auth -d ams_auth -f auth-service/wipe_auth_data.sql")
         else:
             print("Operation cancelled.")
 

@@ -274,6 +274,7 @@ async def test_end_to_end_dock_store_manager_takeaway_history_flow(cleanup_movem
         alloc_payload = {
             "allocation_request_id": str(alloc_req_id),
             "dock_id": str(dock_id),
+            "assigned_store_id": str(store_id),
             "store_manager_id": sm_empid,
             "store_manager_username": sm_username,
             "store_manager_name": "Alice Store Manager",
@@ -289,6 +290,11 @@ async def test_end_to_end_dock_store_manager_takeaway_history_flow(cleanup_movem
         assert alloc_data["assigned_store_manager_id"] == sm_empid
         assert alloc_data["assigned_store_manager_username"] == sm_username
         assert alloc_data["status"] in ["DOCK_ASSIGNED", "OCCUPIED"]
+        start_receiving = await client.post(
+            f"/api/v1/warehouse/dock-allocations/{alloc_req_id}/start-receiving",
+            headers=wm_headers,
+        )
+        assert start_receiving.status_code == 200, start_receiving.text
 
         # -------------------------------------------------------------
         # STEP 2: RBAC Validation on Dock Release

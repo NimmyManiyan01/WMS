@@ -37,7 +37,7 @@ const STATUS_OPTIONS = [
 ];
 
 function dateOnly(value: string | null | undefined): string {
-  return value ? String(value).split("T")[0] : "";
+  return value ? (String(value).split("T")[0] ?? "") : "";
 }
 
 function DispatchOrdersPage() {
@@ -63,7 +63,8 @@ function DispatchOrdersPage() {
   const [selectedSo, setSelectedSo] = useState("");
   const [orderNumber, setOrderNumber] = useState("");
   const [customerName, setCustomerName] = useState("");
-  const [warehouseId, setWarehouseId] = useState("MAIN");
+  const [warehouseId, setWarehouseId] = useState("");
+  const [fgStores, setFgStores] = useState<any[]>([]);
   const [dispatchType, setDispatchType] = useState("Standard");
   const [dispatchDate, setDispatchDate] = useState(dateOnly(new Date().toISOString()));
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState("");
@@ -180,7 +181,7 @@ function DispatchOrdersPage() {
       setTransportType(found.transport_type);
       setTransporter(found.transporter);
       setRemarks(found.notes);
-      setFormItems(found.items.map(i => ({ ...i })));
+      setFormItems(found.items.map((i: any) => ({ ...i })));
       toast.success("Finished goods retrieved", { description: `Loaded ${found.items.length} items from ${soNum}` });
     }
   };
@@ -198,19 +199,12 @@ function DispatchOrdersPage() {
       ]);
 
       setOrders(res.items || []);
+      const actualStores = (stores || []).filter((store: any) => String(store.store_type || "").toUpperCase() === "FINISHED_GOODS" || String(store.store_name || "").toUpperCase() === "FINISHED GOODS STORE");
+      setFgStores(actualStores);
+      setWarehouseId(current => current || actualStores[0]?.warehouse_id || "");
 
-      const fgStore = (stores || []).find(
-        (s: any) =>
-          String(s.store_type || "").toUpperCase() === "FINISHED_GOODS" ||
-          String(s.store_name || "").toUpperCase().includes("FINISHED GOODS"),
-      );
-
-      const fgBalances = (balances || []).filter(
-        (b: any) =>
-          fgStore
-            ? b.store_id === fgStore.id || b.store_code === fgStore.store_code
-            : String(b.location_code || b.zone_code || "").toUpperCase().includes("FG"),
-      );
+      const fgIds = new Set(actualStores.map((store: any) => store.id));
+      const fgBalances = (balances || []).filter((balance: any) => fgIds.has(balance.store_id));
 
       setFgInventory(fgBalances);
 
@@ -224,10 +218,10 @@ function DispatchOrdersPage() {
             request.finished_goods_name || request.product_name || "",
           ).toUpperCase();
 
-          const matchingStock = fgBalances.filter(
-            (b: any) =>
-              (b.material_code && String(b.material_code).toUpperCase() === reqCode) ||
-              (b.material_name && String(b.material_name).toUpperCase() === reqName),
+          const matchingStock = fgBalances.filter((b: any) =>
+            String(b.warehouse_id || "").toUpperCase() === String(request.warehouse_id || "").toUpperCase() && (
+              String(b.material_code || "").toUpperCase() === reqCode ||
+              String(b.material_name || "").toUpperCase() === reqName),
           );
 
           const stockAvail = matchingStock.reduce(
@@ -243,10 +237,10 @@ function DispatchOrdersPage() {
           return {
             id: request.id,
             order_number: request.request_number,
-            customer_name: request.finished_goods_name || request.product_name || "Finished Goods",
-            customer_address: request.warehouse_id || "MAIN – Central Finished Goods Warehouse",
+            customer_name: request.customer_name || "",
+            customer_address: request.customer_address || "",
             destination: "",
-            warehouse_id: request.warehouse_id || "MAIN",
+            warehouse_id: request.warehouse_id || "",
             dispatch_date: new Date().toISOString(),
             expected_delivery_date: request.required_date || "",
             priority: "Normal",
@@ -330,6 +324,7 @@ function DispatchOrdersPage() {
 
     try {
       const payload = {
+        finished_goods_request_id: linkedRequest?.id || null,
         driver_name: driverEntry.trim() || null,
         vehicle_number: vehicleEntry.trim().toUpperCase() || null,
         dispatch_number: dispatchNumber,
@@ -354,7 +349,7 @@ function DispatchOrdersPage() {
           material_name: item.material_name,
           quantity_ordered: Number(item.quantity_ordered),
           quantity_available: Number(item.quantity_available || 0),
-          quantity_reserved: Number(item.dispatch_qty || item.quantity_ordered || 0),
+          quantity_reserved: 0,
           quantity_picked: 0,
           quantity_packed: 0,
           quantity_loaded: 0,
@@ -477,7 +472,7 @@ function DispatchOrdersPage() {
                       <select
                         id="dispatch-fg-request"
                         value={selectedSo}
-                        title={linkedRequest ? `${linkedRequest.order_number} — ${linkedRequest.customer_name}` : "Select a ready finished-goods request"}
+                        title={linkedRequest ? `${linkedRequest.order_number} â€” ${linkedRequest.customer_name}` : "Select a ready finished-goods request"}
                         onChange={(e) => handleSalesOrderSelect(e.target.value)}
                         className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs shadow-sm font-semibold text-primary"
                       >
@@ -506,9 +501,8 @@ function DispatchOrdersPage() {
                         onChange={(e) => setWarehouseId(e.target.value)}
                         className="mt-1.5 w-full rounded-xl border border-input bg-background px-3 py-2 text-xs shadow-sm font-semibold"
                       >
-                        <option value="Bangalore FG Warehouse">Bangalore FG Warehouse</option>
-                        <option value="Main FG Depot - WH-01">Main FG Depot - WH-01</option>
-                        <option value="East Distribution Center">East Distribution Center</option>
+                        <option value="">Select a recorded warehouse</option>
+                        {Array.from(new Set(fgStores.map(store => store.warehouse_id))).map(id => <option key={id} value={id}>{id}</option>)}
                       </select>
                     </div>
                   </div>
@@ -572,7 +566,7 @@ function DispatchOrdersPage() {
                       <Input
                         value={customerAddress}
                         onChange={(e) => setCustomerAddress(e.target.value)}
-                        placeholder="Industrial Suburb, Rajajinagar, Bangalore, KA"
+                        placeholder="Enter the customer delivery address"
                         className="mt-1.5 rounded-xl text-xs"
                       />
                     </div>
@@ -702,39 +696,19 @@ function DispatchOrdersPage() {
                         title={linkedRequest ? "Items are defined by the released finished-goods request" : undefined}
                         onClick={() => {
                           const unadded = fgInventory.find(
-                            (b) => !formItems.some((i) => i.material_code === (b.material_code || b.item_code)),
+                            (b) => String(b.warehouse_id || "").toUpperCase() === warehouseId.toUpperCase() && !formItems.some((i) => i.material_code === b.material_code),
                           );
-                          if (unadded) {
-                            const avail = Number(unadded.available_quantity ?? unadded.quantity ?? 100);
-                            setFormItems([
-                              ...formItems,
-                              {
-                                material_code: unadded.material_code || unadded.item_code || `FG-00${formItems.length + 1}`,
-                                material_name: unadded.material_name || "Finished Good",
-                                uom: unadded.uom || "PCS",
-                                batch: unadded.batch_number || unadded.batch || "BATCH-FG-01",
-                                bin: unadded.bin_code || unadded.location_code || "BIN-FG-01",
-                                quantity_ordered: Math.min(50, avail || 50),
-                                quantity_available: avail || 100,
-                                dispatch_qty: Math.min(50, avail || 50),
-                              },
-                            ]);
-                            toast.success("Finished good added from FG Store", { description: `${unadded.material_name || unadded.material_code}` });
-                          } else {
-                            setFormItems([
-                              ...formItems,
-                              {
-                                material_code: `FG-00${formItems.length + 1}`,
-                                material_name: "Pump Assembly Unit",
-                                uom: "PCS",
-                                batch: "BATCH-FG-01",
-                                bin: "BIN-FG-01",
-                                quantity_ordered: 50,
-                                quantity_available: 100,
-                                dispatch_qty: 50,
-                              },
-                            ]);
+                          if (!unadded || !unadded.material_code || Number(unadded.available_quantity ?? 0) <= 0) {
+                            toast.error("No additional available finished goods are recorded in the FG Store.");
+                            return;
                           }
+                          const avail = Number(unadded.available_quantity);
+                          setFormItems([...formItems, {
+                            material_code: unadded.material_code, material_name: unadded.material_name,
+                            uom: unadded.uom, batch: unadded.batch_number || unadded.batch || null,
+                            bin: unadded.bin_code || unadded.location_code || null,
+                            quantity_ordered: 0, quantity_available: avail, dispatch_qty: 0,
+                          }]);
                         }}
                       >
                         <Plus className="size-3.5 mr-1" /> Add Item
@@ -782,7 +756,7 @@ function DispatchOrdersPage() {
                                 </td>
                                 <td className="px-3 py-3 font-semibold">{item.uom || "PCS"}</td>
                                 <td className="px-3 py-3 font-mono text-xs">{item.batch || "BATCH-A1"}</td>
-                                <td className="px-3 py-3 font-mono text-xs text-blue-600 font-bold">{item.bin || "A-01-05"}</td>
+                                <td className="px-3 py-3 font-mono text-xs text-blue-600 font-bold">{item.bin || "Unavailable"}</td>
                                 <td className="px-3 py-3 text-right font-mono font-semibold">{item.quantity_ordered}</td>
                                 <td className="px-3 py-3 text-right font-mono font-bold text-emerald-600">{item.quantity_available}</td>
                                 <td className="px-3 py-3 text-right">
@@ -845,7 +819,7 @@ function DispatchOrdersPage() {
                 </div>
 
                 {linkedRequest && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-xs text-[#0B2A55]">
-                  <span>Released request: <strong>{linkedRequest.items[0]?.material_code} · {linkedRequest.items[0]?.quantity_ordered} {linkedRequest.items[0]?.uom}</strong>. Dispatch must match this product and quantity.</span>
+                  <span>Released request: <strong>{linkedRequest.items[0]?.material_code} Â· {linkedRequest.items[0]?.quantity_ordered} {linkedRequest.items[0]?.uom}</strong>. Dispatch must match this product and quantity.</span>
                   <Button type="button" size="sm" variant="outline" className="rounded-xl text-xs" onClick={() => setFormItems(linkedRequest.items.map((item: any) => ({ ...item })))}>Restore Request Items</Button>
                 </div>}
                 {/* Bottom Action Bar */}
@@ -933,9 +907,7 @@ function DispatchOrdersPage() {
                   className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs shadow-sm focus:ring-2 focus:ring-primary font-semibold h-10"
                 >
                   <option value="">All Warehouses</option>
-                  <option value="Bangalore FG Warehouse">Bangalore FG Warehouse</option>
-                  <option value="Main FG Depot">Main FG Depot</option>
-                  <option value="WH-01">WH-01</option>
+                  {Array.from(new Set(fgStores.map(store => store.warehouse_id))).map(id => <option key={id} value={id}>{id}</option>)}
                 </select>
               </div>
             </div>
@@ -1026,7 +998,7 @@ function DispatchOrdersPage() {
       )}
       <Dialog open={!!editingDispatch} onOpenChange={(open) => !open && !savingEdit && setEditingDispatch(null)}>
         <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl sm:max-w-2xl [&>button]:right-5 [&>button]:top-5 [&>button]:text-white">
-          <DialogHeader className="shrink-0 bg-[#0B2A55] px-6 py-5 pr-14 text-left"><DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white"><Pencil className="size-5" />Edit Dispatch · {editingDispatch?.dispatch_number}</DialogTitle><p className="mt-2 text-xs text-blue-100/80">Update delivery details. Request items, stock allocations, and order status stay unchanged.</p></DialogHeader>
+          <DialogHeader className="shrink-0 bg-[#0B2A55] px-6 py-5 pr-14 text-left"><DialogTitle className="flex items-center gap-3 text-lg font-extrabold text-white"><Pencil className="size-5" />Edit Dispatch Â· {editingDispatch?.dispatch_number}</DialogTitle><p className="mt-2 text-xs text-blue-100/80">Update delivery details. Request items, stock allocations, and order status stay unchanged.</p></DialogHeader>
           {editingDispatch && <form className="flex min-h-0 flex-col" onSubmit={async (event) => {
             event.preventDefault();
             setSavingEdit(true);
@@ -1047,7 +1019,7 @@ function DispatchOrdersPage() {
             finally { setSavingEdit(false); }
           }}>
             <div className="min-h-0 space-y-4 overflow-y-auto bg-[#F8FAFD] p-6"><div className="grid gap-4 rounded-xl border border-[#DCE6F3] bg-white p-4 sm:grid-cols-2 [&_label]:text-[11px] [&_label]:font-bold [&_label]:text-[#526580] [&_input]:mt-2 [&_input]:rounded-xl [&_input]:bg-white [&_input]:shadow-none">
-              {[['customer_name', 'Customer'], ['destination', 'Destination'], ['delivery_address', 'Delivery address'], ['notes', 'Remarks'], ['scheduled_date', 'Dispatch date'], ['expected_delivery_date', 'Expected delivery']].map(([key, label]) => <div key={key}><Label htmlFor={`edit-${key}`}>{label}</Label><Input id={`edit-${key}`} disabled={savingEdit} required={key === 'customer_name'} type={key.endsWith('_date') ? 'date' : 'text'} value={editingDispatch[key] || ''} onChange={(event) => setEditingDispatch({ ...editingDispatch, [key]: event.target.value })} /></div>)}
+              {([['customer_name', 'Customer'], ['destination', 'Destination'], ['delivery_address', 'Delivery address'], ['notes', 'Remarks'], ['scheduled_date', 'Dispatch date'], ['expected_delivery_date', 'Expected delivery']] as const).map(([key, label]) => <div key={key}><Label htmlFor={`edit-${key}`}>{label}</Label><Input id={`edit-${key}`} disabled={savingEdit} required={key === 'customer_name'} type={key.endsWith('_date') ? 'date' : 'text'} value={editingDispatch[key] || ''} onChange={(event) => setEditingDispatch({ ...editingDispatch, [key]: event.target.value })} /></div>)}
               <div><Label htmlFor="edit-priority">Priority</Label><select id="edit-priority" className="mt-2 h-10 w-full rounded-xl border border-[#DCE6F3] bg-white px-3 text-sm" disabled={savingEdit} value={editingDispatch.priority} onChange={(event) => setEditingDispatch({ ...editingDispatch, priority: event.target.value })}>{['Normal', 'High', 'Urgent'].map((value) => <option key={value}>{value}</option>)}</select></div>
             </div></div>
             <div className="flex shrink-0 justify-end gap-2 border-t border-[#DCE6F3] bg-white px-6 py-4"><Button type="button" variant="outline" disabled={savingEdit} className="rounded-xl" onClick={() => setEditingDispatch(null)}>Cancel</Button><Button type="submit" disabled={savingEdit} className="rounded-xl bg-[#0866FF] font-bold text-white hover:bg-[#0054D6]">{savingEdit && <Loader2 className="size-4 animate-spin" />}Save Changes</Button></div>

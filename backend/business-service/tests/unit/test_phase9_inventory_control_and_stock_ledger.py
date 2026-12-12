@@ -62,6 +62,7 @@ from app.modules.store.infrastructure.persistence.models import (
     StoreZoneModel,
     StoreManagerUserModel,
 )
+from tests.auth_support import database_session_headers
 
 
 @pytest.mark.asyncio
@@ -197,10 +198,10 @@ async def test_phase9_inventory_control_and_stock_ledger_full_lifecycle():
             loc_mech_id = loc_mech.id
 
         # Auth headers
-        warehouse_headers = {"Authorization": "Bearer mock-jwt-warehouse-token"}
-        assembly_headers = {"Authorization": "Bearer mock-jwt-assembly-token"}
-        mech_store_headers = {"Authorization": "Bearer mock-jwt-store-keeper-token"} # Mechanical Store (STR-002)
-        elec_store_headers = {"Authorization": "Bearer mock-jwt-store-manager-token"} # Electrical Store (STR-001)
+        warehouse_headers = await database_session_headers("WAREHOUSE")
+        assembly_headers = await database_session_headers("ASSEMBLY_MANAGER")
+        mech_store_headers = await database_session_headers("STORE_KEEPER", store_id=store_mech_id)
+        elec_store_headers = await database_session_headers("STORE_MANAGER", store_id=store_elec_id)
 
         # =========================================================================
         # 1. INBOUND RECEIVING: 100 Units (95 Good, 5 Damaged/Quarantined)
@@ -362,7 +363,7 @@ async def test_phase9_inventory_control_and_stock_ledger_full_lifecycle():
             json={"store_id": str(store_mech_id)},
             headers=warehouse_headers,
         )
-        assert res_assign.status_code == 200
+        assert res_assign.status_code == 200, res_assign.text
         pickup_task_id = res_assign.json()["tasks"][0]["id"]
 
         # Store Keeper completes issue of 20 units
@@ -415,20 +416,9 @@ async def test_phase9_inventory_control_and_stock_ledger_full_lifecycle():
             json={"store_id": str(store_mech_id)},
             headers=warehouse_headers,
         )
-        task_over_id = res_assign_over.json()["tasks"][0]["id"]
-
-        # Attempt to issue 80 units -> Rejected with 400 Bad Request
-        res_over_pick = await client.post(
-            f"/api/storage/pickup-tasks/{task_over_id}/complete",
-            json={
-                "material_scan": "TEST-MATERIAL-P9",
-                "zone_scan": "MECH-Z01",
-                "quantity": 80.0,
-            },
-            headers=mech_store_headers,
-        )
-        assert res_over_pick.status_code == 400
-        assert "insufficient" in res_over_pick.json()["detail"].lower()
+        # Full-coverage policy prevents assignment while 5 units are short.
+        assert res_assign_over.status_code == 400, res_assign_over.text
+        assert "material shortage" in res_assign_over.json()["detail"].lower()
 
         # Verify Available stock strictly remains 75 (never negative)
         async with session_scope() as session:

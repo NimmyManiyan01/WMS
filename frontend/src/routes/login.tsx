@@ -25,19 +25,26 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import {
+  clearAuthSession,
   getDefaultRouteForUser,
   getSafeRedirectPath,
   getUserInfo,
   isAuthenticated,
+  storeAuthSession,
 } from "@/lib/auth-utils";
 
 export const Route = createFileRoute("/login")({
-  beforeLoad: () => {
-    // Skip server-side redirects for localStorage-based auth
+  beforeLoad: async () => {
     if (typeof window === "undefined") return;
 
-    if (isAuthenticated()) {
-      const user = getUserInfo();
+    let user: any = null;
+    try {
+      user = await api.currentUser();
+    } catch {
+      clearAuthSession();
+    }
+    if (user) {
+      storeAuthSession(user, localStorage.getItem("auth_session_present") !== null);
       throw redirect({ to: getDefaultRouteForUser(user) as any });
     }
   },
@@ -52,11 +59,21 @@ function LoginPage() {
 
   const [employeeId, setEmployeeId] = React.useState("");
   const [password, setPassword] = React.useState("");
+  const [initialAccount, setInitialAccount] = React.useState<any>(null);
+  const [newPassword, setNewPassword] = React.useState("");
   const [showPassword, setShowPassword] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
   const [rememberMe, setRememberMe] = React.useState(false);
   const [linkError, setLinkError] = React.useState<string | null>(null);
   const [verifyingMagicLink, setVerifyingMagicLink] = React.useState(false);
+
+  React.useEffect(() => {
+    if (search.setup === 1 || search.setup === "1") {
+      void api.currentUser().then((user) => {
+        if (user.must_change_password) setInitialAccount(user);
+      }).catch(() => toast.error("Invitation session expired. Request a new link."));
+    }
+  }, [search.setup]);
 
   // Handle auto-login via magic token with 24h expiration check
   React.useEffect(() => {
@@ -66,18 +83,13 @@ function LoginPage() {
         setVerifyingMagicLink(true);
         setLinkError(null);
         try {
-          let data: any;
-          // If token has '.' or is not base64 "u:p", call magicLogin
-          if (magicToken.includes(".") || !magicToken.includes(":")) {
-            data = await api.magicLogin(magicToken);
-          } else {
-            try {
-              const decoded = atob(magicToken);
-              const [u, p] = decoded.split(":");
-              data = await api.login(u, p);
-            } catch {
-              data = await api.magicLogin(magicToken);
-            }
+          const data = await api.magicLogin(magicToken);
+          window.history.replaceState(null, "", "/login");
+          if (data.mustChangePassword) {
+            setInitialAccount(data);
+            clearAuthSession();
+            toast.info("Set your permanent password to continue.");
+            return;
           }
           toast.success("Access link verified! Opening quotation portal...");
           const target = data?.rfq_id
@@ -108,6 +120,19 @@ function LoginPage() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (initialAccount) {
+      setIsLoading(true);
+      try {
+        await api.changePassword({ username: initialAccount.username, old_password: "", new_password: newPassword });
+        clearAuthSession();
+        setInitialAccount(null);
+        setNewPassword("");
+        setPassword("");
+        toast.success("Password saved. Sign in with your new password.");
+      } catch (error: any) { toast.error(error.message || "Password change failed"); }
+      finally { setIsLoading(false); }
+      return;
+    }
     if (!employeeId || !password) {
       toast.error("Please enter both Employee ID and password");
       return;
@@ -125,6 +150,11 @@ function LoginPage() {
   };
 
   const completeAuthentication = (data: any) => {
+    if (data.mustChangePassword) {
+      setInitialAccount(data);
+      clearAuthSession();
+      return;
+    }
     toast.success(`Welcome back, ${data.username}!`);
     const targetPath = redirectPath || getDefaultRouteForUser(data);
 
@@ -274,12 +304,19 @@ function LoginPage() {
                 placeholder="Enter your employee ID or username"
                 value={employeeId}
                 onChange={(e) => setEmployeeId(e.target.value)}
-                required
+                required={!initialAccount}
                 className="h-11 rounded-xl"
               />
             </div>
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              {initialAccount && (
+              <div className="space-y-2">
+                <Label htmlFor="new-password">Set permanent password (12–128 characters)</Label>
+                <Input id="new-password" type="password" autoComplete="new-password" minLength={12} maxLength={128}
+                  value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required />
+              </div>
+            )}
+            <div className="flex items-center justify-between">
                 <Label htmlFor="password" className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
                   <LockKeyhole className="h-4 w-4 text-blue-600 shrink-0" />
                   <span>Password</span>
@@ -300,7 +337,7 @@ function LoginPage() {
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  required
+                  required={!initialAccount}
                   className="h-11 pr-10 rounded-xl"
                 />
                 <button

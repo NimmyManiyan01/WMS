@@ -2,6 +2,8 @@
 FastAPI Router for Quality Issues and Notifications.
 """
 from __future__ import annotations
+from app.security.passwords import hash_password
+from app.config.settings import get_settings
 
 import base64
 import datetime
@@ -167,7 +169,7 @@ async def create_supplier_damage_claim(
         intro="Procurement has raised a claim for material damaged on receipt.",
         details=[("PO", report.po_number), ("Material", report.material_name or report.material_code),
                  ("Damaged quantity", f"{report.damaged_quantity} {line.uom or ''}"), ("Reason", report.damage_reason)],
-        primary_cta=("Review damage claim", "http://localhost:8080/supplier/quality-issues"),
+        primary_cta=("Review damage claim", f"{get_settings().public_app_url.rstrip('/')}/supplier/quality-issues"),
         note="Inspection photos are attached for review.",
     )
     delivered = await send_email(contact.primary_email, subject, body, html,
@@ -180,7 +182,7 @@ async def create_supplier_damage_claim(
                                      created_at=now, sent_at=now)
     uow.session.add(claim)
     report.status = "SUPPLIER_CLAIM_SENT"
-    uow.session.add(NotificationModel(user_role="SUPPLIER", title=f"Damage Claim {claim_number}",
+    uow.session.add(NotificationModel(user_role="SUPPLIER", recipient_supplier_id=supplier.id, title=f"Damage Claim {claim_number}",
                                       message=f"Claim for {report.damaged_quantity} {line.uom or ''} {report.material_name or report.material_code} against {report.po_number}.",
                                       link="/supplier/quality-issues"))
     await uow.session.flush()
@@ -219,45 +221,25 @@ async def forward_quality_issue_to_supplier(
     if contact is None or not contact.primary_email:
         raise HTTPException(status_code=409, detail="The supplier does not have a primary contact email")
 
-    # Generate or reset portal credentials for the supplier only if they don't have a permanent one
-    su_stmt = select(SupplierUserModel).where(SupplierUserModel.supplier_id == supplier.id)
-    su_result = await uow.session.execute(su_stmt)
+    # Provision only when needed. Sending evidence never resets an existing password.
+    su_result = await uow.session.execute(select(SupplierUserModel).where(SupplierUserModel.supplier_id == supplier.id))
     sup_user = su_result.scalar_one_or_none()
-
-    temp_password = None
-    if sup_user:
-        portal_username = sup_user.username
-        # Only provide/reset password if they haven't changed it yet
-        if sup_user.must_change_password:
-            temp_password = f"Sup{uuid.uuid4().hex[:6].upper()}!"
-            sup_user.password_hash = hashlib.sha256(temp_password.encode()).hexdigest()
-    else:
-        portal_username = f"sup_{supplier.supplier_code or str(supplier.id)[:8]}".lower()
-        temp_password = f"Sup{uuid.uuid4().hex[:6].upper()}!"
-        password_hash = hashlib.sha256(temp_password.encode()).hexdigest()
-        sup_user = SupplierUserModel(
-            id=uuid.uuid4(),
-            supplier_id=supplier.id,
-            username=portal_username,
-            password_hash=password_hash,
-            must_change_password=True
-        )
+    if not sup_user:
+        import secrets
+        sup_user = SupplierUserModel(id=uuid.uuid4(), supplier_id=supplier.id,
+            username=f"sup_{supplier.supplier_code or str(supplier.id)[:8]}".lower(),
+            password_hash=hash_password(secrets.token_urlsafe(32)), must_change_password=True)
         uow.session.add(sup_user)
-
-    # Generate a one-time magic link token (valid for 24 hours)
-    # In a real app, this would be a signed JWT or stored in a tokens table.
-    # For this implementation, we'll use a simple base64 encoded credential string that the login page can parse.
-    auth_payload = f"{portal_username}:{sup_user.password_hash}"
-    magic_token = base64.b64encode(auth_payload.encode()).decode()
-    magic_link = f"http://localhost:8080/login?token={magic_token}&next=/supplier/quality-issues"
+        await uow.session.flush()
+    portal_username = sup_user.username
+    from app.security.links import create_quotation_short_link
+    invitation, _ = await create_quotation_short_link(uow.session, str(supplier.id),
+        portal_username, None, contact.primary_email)
+    magic_link = f"{get_settings().public_app_url.rstrip('/')}/login?token={invitation}&next=/supplier/quality-issues"
 
     subject = f"Quality inspection issue - {asn.asn_number if asn else gate.po_number}"
 
-    cred_text = f"Username: {portal_username}\n"
-    if temp_password:
-        cred_text += f"Temporary Password: {temp_password}\n"
-    else:
-        cred_text += "Password: Use your registered portal password\n"
+    cred_text = f"Username: {portal_username}\nUse the one-time invitation to sign in securely.\n"
 
     body = (
         f"Dear {supplier.supplier_name if supplier else 'Supplier'},\n\n"
@@ -277,11 +259,6 @@ async def forward_quality_issue_to_supplier(
         ("Vehicle", assignment.vehicle_number or "N/A"),
         ("Portal Username", portal_username),
     ]
-    if temp_password:
-        details.append(("Temporary Password", temp_password))
-    else:
-        details.append(("Password", "Use your registered password"))
-
     html_body = render_premium_email(
         eyebrow="Supplier quality issue",
         title="Inspection evidence requires your review",
@@ -289,7 +266,7 @@ async def forward_quality_issue_to_supplier(
         intro="A warehouse quality inspection has failed. The inspection image is attached for your review.",
         details=details,
         primary_cta=("One-Click Login & Review", magic_link),
-        note="You can use the link above to log in automatically, or use the credentials provided.",
+        note="You can use the link above to log in automatically, and set a permanent password if requested.",
     )
 
     try:
@@ -309,7 +286,7 @@ async def forward_quality_issue_to_supplier(
 
     assignment.quality_issue_status = "SUPPLIER_SENT"
     assignment.quality_issue_forwarded_at = datetime.datetime.now(datetime.timezone.utc)
-    uow.session.add(NotificationModel(user_role="SUPPLIER", title="Quality Issue Received", message=f"Procurement emailed failed inspection evidence for vehicle {assignment.vehicle_number}.", link="/supplier/quality-issues"))
+    uow.session.add(NotificationModel(user_role="SUPPLIER", recipient_supplier_id=supplier.id, title="Quality Issue Received", message=f"Procurement emailed failed inspection evidence for vehicle {assignment.vehicle_number}.", link="/supplier/quality-issues"))
     await uow.session.flush()
 
     return {

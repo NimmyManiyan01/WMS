@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import supplierDashboardBanner from "@/assets/supplier-dashboard-banner.png";
 import {
   Building2,
   FileText,
@@ -28,7 +29,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export const Route = createFileRoute("/supplier-dashboard")({
-  beforeLoad: () => {},
+  beforeLoad: () => requireRole("SUPPLIER"),
   component: SupplierDashboard,
 });
 
@@ -48,22 +49,10 @@ function SupplierDashboard() {
   const [replacementRequests, setReplacementRequests] = useState<any[]>([]);
 
   useEffect(() => {
-    let userInfo = getUserInfo();
-    if (!userInfo) {
-      userInfo = {
-        token: "mock-jwt-supplier-token",
-        username: "supplier_partner",
-        roles: ["SUPPLIER"],
-        supplierId: "sup-00001",
-      };
-      try {
-        localStorage.setItem("kaizen_x_user", JSON.stringify(userInfo));
-        localStorage.setItem("kaizen_x_token", userInfo.token);
-      } catch {}
-    }
-
-    setSupplierId(userInfo.supplierId || "sup-00001");
-    setUsername(userInfo.username || "supplier_partner");
+    const userInfo = getUserInfo();
+    if (!userInfo) return;
+    setSupplierId(userInfo.supplierId || "");
+    setUsername(userInfo.username);
 
     const fetchAllData = async () => {
       try {
@@ -117,7 +106,52 @@ function SupplierDashboard() {
   }, {});
 
   return (
-    <AppShell title="Supplier Portal" subtitle={`Welcome back, ${username}`}>
+    <AppShell title="" mainClassName="bg-[#F5F8FF]">
+      <section aria-labelledby="supplier-dashboard-title" className="relative isolate mb-6 overflow-hidden rounded-2xl border border-[#102D57] bg-gradient-to-r from-[#071D3B] via-[#0B2A59] to-[#0866FF] shadow-lg shadow-[#071D3B]/20">
+        <div className="pointer-events-none absolute -left-20 -top-24 h-56 w-80 rounded-full bg-[#00D4FF]/20 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-20 right-1/3 h-48 w-72 rounded-full bg-[#0866FF]/30 blur-2xl" />
+        <div className="relative z-10 grid gap-4 px-6 py-6 sm:px-8 xl:grid-cols-[minmax(0,1fr)_300px] xl:items-center">
+          <div className="text-white">
+            <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#00D4FF]">
+              <span aria-hidden="true" className="h-5 w-1 shrink-0 rounded-full bg-[#00D4FF] shadow-[0_0_10px_3px_rgba(0,212,255,0.9)] motion-safe:animate-pulse" />
+              Supplier Workspace
+            </div>
+            <div className="flex items-center gap-4">
+              <span className="hidden size-14 shrink-0 place-items-center rounded-2xl border border-white/20 bg-white/10 shadow-md backdrop-blur-md sm:grid">
+                <Building2 className="size-7 text-[#00D4FF]" />
+              </span>
+              <div>
+                <h1 id="supplier-dashboard-title" className="text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-4xl lg:text-[38px]">Supplier Portal</h1>
+                <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-[#DCE6F3]/90 sm:text-base">
+                  Manage RFQs, quotations, purchase orders, ASN submissions, and delivery updates in one centralized workspace.
+                </p>
+                <p className="mt-2 text-sm text-blue-100/80">Welcome back, {username}</p>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm font-semibold text-white/95">
+              <span className="flex items-center gap-2"><Truck className="size-4 text-[#00D4FF]" /> Smarter Deliveries</span>
+              <span className="flex items-center gap-2"><FileCheck className="size-4 text-[#00D4FF]" /> Better Supply Coordination</span>
+              <span className="flex items-center gap-2"><TrendingUp className="size-4 text-[#00D4FF]" /> Real-Time Visibility</span>
+            </div>
+          </div>
+          <img
+            src={supplierDashboardBanner}
+            alt="Supplier workspace with delivery truck, supply dashboard, and ASN submission checklist"
+            className="pointer-events-none mx-auto w-full max-w-[280px] object-contain xl:justify-self-end"
+            style={{
+              maskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+              WebkitMaskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+              maskComposite: "intersect",
+              WebkitMaskComposite: "source-in",
+            }}
+          />
+          <div className="flex justify-end xl:col-span-2">
+            <Button asChild className="h-[46px] rounded-xl border border-white bg-white px-6 font-bold text-[#071D3B] shadow-lg shadow-black/15 hover:bg-[#E8F2FF] hover:text-[#071D3B]">
+              <Link to="/supplier/asns/new"><Plus className="size-4" /> New ASN</Link>
+            </Button>
+          </div>
+        </div>
+      </section>
       <div className="space-y-8">
         <section aria-labelledby="supplier-overview" className="space-y-3">
           <h2 id="supplier-overview" className="text-lg font-bold tracking-tight text-[#101D3A]">
@@ -457,7 +491,7 @@ function SupplierDashboard() {
                               size="sm"
                               className="rounded-xl text-xs h-8"
                             >
-                              <Link to="/submit-quotation" search={{ rfqId: quotationRfqId }}>
+                              <Link to="/submit-quotation" search={{ rfqId: quotationRfqId, token: undefined, q: undefined, t: undefined }}>
                                 View Quote
                               </Link>
                             </Button>

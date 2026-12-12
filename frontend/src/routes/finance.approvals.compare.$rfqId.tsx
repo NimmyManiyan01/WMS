@@ -19,6 +19,7 @@ import {
   Truck,
   AlertCircle,
   Trophy,
+  Package,
 } from "lucide-react";
 import { AppShell, StatusBadge } from "@/components/wms/app-shell";
 import { Button } from "@/components/ui/button";

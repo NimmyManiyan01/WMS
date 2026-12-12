@@ -16,6 +16,7 @@ from app.modules.store.infrastructure.persistence.models import (
     StoreModel,
     StoreZoneModel,
 )
+from tests.auth_support import database_session_headers
 
 
 @pytest_asyncio.fixture
@@ -67,26 +68,6 @@ async def phase4_seeded_data():
             session.add(z1)
             await session.flush()
 
-        # Electrical Manager
-        m1_res = await session.execute(
-            select(StoreManagerUserModel).where(StoreManagerUserModel.employee_id == "EMP-STORE-001")
-        )
-        m1 = m1_res.scalar_one_or_none()
-        if not m1:
-            import hashlib
-            m1 = StoreManagerUserModel(
-                id=uuid.uuid4(),
-                store_id=s1.id,
-                employee_id="EMP-STORE-001",
-                username="store_manager_elec",
-                full_name="John Doe (Electrical)",
-                email="john.electrical@wms.local",
-                password_hash=hashlib.sha256("password".encode()).hexdigest(),
-                status="ACTIVE",
-            )
-            session.add(m1)
-            await session.flush()
-
         # 2. Chemical Store (STR-003)
         s3_res = await session.execute(select(StoreModel).where(StoreModel.store_code == "STR-003"))
         s3 = s3_res.scalar_one_or_none()
@@ -103,28 +84,8 @@ async def phase4_seeded_data():
             session.add(s3)
             await session.flush()
 
-        # Chemical Manager
-        m3_res = await session.execute(
-            select(StoreManagerUserModel).where(StoreManagerUserModel.employee_id == "EMP-STORE-003")
-        )
-        m3 = m3_res.scalar_one_or_none()
-        if not m3:
-            import hashlib
-            m3 = StoreManagerUserModel(
-                id=uuid.uuid4(),
-                store_id=s3.id,
-                employee_id="EMP-STORE-003",
-                username="store_mgr_chem",
-                full_name="Chemical_manager",
-                email="chem.manager@wms.local",
-                password_hash=hashlib.sha256("password".encode()).hexdigest(),
-                status="ACTIVE",
-            )
-            session.add(m3)
-            await session.flush()
-
         await session.commit()
-        return {"elec_store": s1, "elec_zone": z1, "elec_mgr": m1, "chem_store": s3, "chem_mgr": m3}
+        return {"elec_store": s1, "elec_zone": z1, "chem_store": s3}
 
 
 @pytest.mark.asyncio
@@ -132,9 +93,8 @@ async def test_store_manager_zone_creation_with_custom_and_auto_code(client: Asy
     """Store Manager can create a Zone with custom code or auto-code in their own store, but is blocked from other stores."""
     chem_store = phase4_seeded_data["chem_store"]
     elec_store = phase4_seeded_data["elec_store"]
-    chem_mgr = phase4_seeded_data["chem_mgr"]
-
-    headers_chem = {"Authorization": f"Bearer mock-jwt-store-manager-{chem_mgr.employee_id}"}
+    headers_chem = await database_session_headers("STORE_MANAGER", username="zone-create-manager",
+        employee_id="EMP-ZONE-CREATE-MANAGER", store_id=str(chem_store.id))
 
     # 1. Chemical Manager creates Zone with custom code CHEM-Z01 in Chemical Store -> 201 Created
     custom_code = f"CHEM-Z01-{uuid.uuid4().hex[:4].upper()}"
@@ -174,9 +134,8 @@ async def test_zone_qr_generation_and_idor_protection(client: AsyncClient, phase
     chem_store = phase4_seeded_data["chem_store"]
     elec_store = phase4_seeded_data["elec_store"]
     elec_zone = phase4_seeded_data["elec_zone"]
-    chem_mgr = phase4_seeded_data["chem_mgr"]
-
-    headers_chem = {"Authorization": f"Bearer mock-jwt-store-manager-{chem_mgr.employee_id}"}
+    headers_chem = await database_session_headers("STORE_MANAGER", username="zone-qr-manager",
+        employee_id="EMP-ZONE-QR-MANAGER", store_id=str(chem_store.id))
 
     # 1. Create a zone in Chemical store
     resp_create = await client.post(
@@ -225,9 +184,8 @@ async def test_zone_qr_scan_lookup_security(client: AsyncClient, phase4_seeded_d
     """Server-side scan lookup validates authorization against scanned zone's store."""
     chem_store = phase4_seeded_data["chem_store"]
     elec_zone = phase4_seeded_data["elec_zone"]
-    chem_mgr = phase4_seeded_data["chem_mgr"]
-
-    headers_chem = {"Authorization": f"Bearer mock-jwt-store-manager-{chem_mgr.employee_id}"}
+    headers_chem = await database_session_headers("STORE_MANAGER", username="zone-scan-manager",
+        employee_id="EMP-ZONE-SCAN-MANAGER", store_id=str(chem_store.id))
 
     # 1. Create a zone in Chemical store
     resp_create = await client.post(
@@ -266,7 +224,7 @@ async def test_warehouse_global_zone_and_qr_access(client: AsyncClient, phase4_s
     """Warehouse user has global visibility across all stores, zones, and can generate QR for any zone."""
     chem_store = phase4_seeded_data["chem_store"]
     elec_zone = phase4_seeded_data["elec_zone"]
-    headers_wh = {"Authorization": "Bearer mock-jwt-warehouse-token"}
+    headers_wh = await database_session_headers("WAREHOUSE")
 
     # 1. Warehouse user views all stores
     resp_stores = await client.get("/api/v1/stores", headers=headers_wh)
@@ -292,7 +250,7 @@ async def test_warehouse_global_zone_and_qr_access(client: AsyncClient, phase4_s
 @pytest.mark.asyncio
 async def test_storage_location_and_putaway_integration(client: AsyncClient):
     """Storage location and Putaway endpoints continue working seamlessly."""
-    headers_wh = {"Authorization": "Bearer mock-jwt-warehouse-token"}
+    headers_wh = await database_session_headers("WAREHOUSE")
 
     # 1. Storage locations list endpoint
     resp_locs = await client.get("/api/storage/putaway-tasks/locations", headers=headers_wh)

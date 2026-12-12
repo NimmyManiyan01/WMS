@@ -89,21 +89,21 @@ export function AssemblyModulePage({ section }: { section: string }) {
 
   const previewFinishedGoodsQr = async (row: any) => {
     const value = getFinishedGoodsQr(row);
-    if (!value) return toast.error("No QR code is available for this finished good.");
+    if (!value) { toast.error("No QR code is available for this finished good."); return; }
     const image = await QRCode.toDataURL(value, { width: 320, margin: 2, errorCorrectionLevel: "H" });
     setQrPreview({ value, image, row });
   };
 
   const copyFinishedGoodsQr = async (row: any) => {
     const value = getFinishedGoodsQr(row);
-    if (!value) return toast.error("No QR code is available for this finished good.");
+    if (!value) { toast.error("No QR code is available for this finished good."); return; }
     await navigator.clipboard.writeText(value);
     toast.success("Finished-goods QR copied");
   };
 
   const downloadFinishedGoodsQr = async (row: any) => {
     const value = getFinishedGoodsQr(row);
-    if (!value) return toast.error("No QR code is available for this finished good.");
+    if (!value) { toast.error("No QR code is available for this finished good."); return; }
     const image = await QRCode.toDataURL(value, { width: 640, margin: 3, errorCorrectionLevel: "H" });
     const link = document.createElement("a");
     link.href = image;

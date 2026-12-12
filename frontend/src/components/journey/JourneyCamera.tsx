@@ -94,13 +94,16 @@ export function JourneyCamera({
     // Find the bounding keyframe segment
     let idx = 0;
     for (let i = 0; i < CAMERA_KEYFRAMES.length - 1; i++) {
-      if (p >= CAMERA_KEYFRAMES[i].p && p <= CAMERA_KEYFRAMES[i + 1].p) {
+      const current = CAMERA_KEYFRAMES[i];
+      const next = CAMERA_KEYFRAMES[i + 1];
+      if (current && next && p >= current.p && p <= next.p) {
         idx = i;
         break;
       }
     }
     const k1 = CAMERA_KEYFRAMES[idx];
     const k2 = CAMERA_KEYFRAMES[idx + 1];
+    if (!k1 || !k2) return;
     const t = smoothstep(k1.p, k2.p, p);
 
     const desiredPos = scratch.position.set(

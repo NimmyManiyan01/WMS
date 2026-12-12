@@ -17,13 +17,14 @@ class DispatchItemDTO(BaseModel):
     bin: str | None = None
 
 class CreateDispatchCommand(BaseModel):
+    finished_goods_request_id: str | None = None
     driver_name: str | None = Field(default=None, max_length=128)
     vehicle_number: str | None = Field(default=None, max_length=64)
     driver_id: str | None = None
     vehicle_id: str | None = None
     order_number: str
     customer_name: str
-    warehouse_id: str = "WH-01"
+    warehouse_id: str = ""
     dispatch_type: str | None = "Standard"
     items: list[DispatchItemDTO] = Field(default_factory=list)
     delivery_address: str | None = None

@@ -82,6 +82,8 @@ async def cleanup_qr_test():
             await session.execute(text("DELETE FROM store_zone WHERE zone_code = :zc;"), {"zc": zone_code_val})
 
         if store_code_val:
+            await session.execute(text("DELETE FROM auth_session WHERE account_id IN (SELECT id FROM store_manager_user WHERE store_id IN (SELECT id FROM store WHERE store_code = :sc));"), {"sc": store_code_val})
+            await session.execute(text("DELETE FROM store_manager_user WHERE store_id IN (SELECT id FROM store WHERE store_code = :sc);"), {"sc": store_code_val})
             await session.execute(text("DELETE FROM store WHERE store_code = :sc;"), {"sc": store_code_val})
 
         await session.commit()
@@ -207,7 +209,6 @@ async def test_qr_driven_putaway_flow_complete_and_partial(client: AsyncClient, 
                 "quantity": 100.0,
                 "uom": "KG",
             }),
-            generated_by="grn_operator",
         )
         session.add(batch_qr)
 

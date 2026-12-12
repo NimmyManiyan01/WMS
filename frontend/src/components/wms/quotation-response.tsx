@@ -142,20 +142,13 @@ export function QuotationResponse({
       }
 
       if (!userInfo) {
-        userInfo = {
-          token: "mock-jwt-supplier-token",
-          username: "supplier_partner",
-          roles: ["SUPPLIER"],
-          supplierId: "sup-00001",
-        };
-        try {
-          storeAuthSession(userInfo, true);
-        } catch {}
+        setTokenError("Please sign in or use a valid supplier invitation.");
+        setLoading(false);
+        return;
       }
-
-      setSupplierId(userInfo.supplierId || "sup-00001");
-      setUsername(userInfo.username || "supplier_partner");
-      setSupplierName((userInfo as any).supplierName || userInfo.username || "Supplier Partner");
+      setSupplierId(userInfo.supplierId || "");
+      setUsername(userInfo.username);
+      setSupplierName((userInfo as any).supplierName || userInfo.username);
 
       if (!effectiveRfqId) {
         setLoading(false);
@@ -423,7 +416,7 @@ export function QuotationResponse({
     const lineCodes = Object.keys(itemsData);
     if (
       lineCodes.some(
-        (code) => !itemsData[code].unitPrice || parseFloat(itemsData[code].unitPrice) <= 0,
+        (code) => !itemsData[code]?.unitPrice || parseFloat(itemsData[code]?.unitPrice ?? "") <= 0,
       )
     ) {
       toast.error("Please enter a valid unit price for all items before submitting");
@@ -450,7 +443,7 @@ export function QuotationResponse({
       toast.error("Delivery time must be a whole number of days between 1 and 9999");
       return;
     }
-    const today = new Date().toISOString().split("T")[0];
+    const today = new Date().toISOString().slice(0, 10);
     if (!metaData.expectedDeliveryDate || metaData.expectedDeliveryDate < today) {
       toast.error("Expected delivery date must be today or a future date");
       return;
@@ -520,7 +513,7 @@ export function QuotationResponse({
   const calculateSubtotal = () =>
     (rfq?.items || []).reduce((total: number, item: any, idx: number) => {
       const key = getItemKey(item, idx);
-      const itemData = itemsData[key] || {};
+      const itemData = itemsData[key] ?? { availableQty: "", unitPrice: "" };
       return total + (Number(itemData.availableQty) || 0) * (Number(itemData.unitPrice) || 0);
     }, 0);
 
@@ -1281,7 +1274,7 @@ export function QuotationResponse({
               <tbody className="divide-y divide-border/40">
                 {(rfq.items || []).map((item: any, idx: number) => {
                   const key = getItemKey(item, idx);
-                  const itemData = itemsData[key] || {};
+                  const itemData = itemsData[key] ?? { availableQty: "", unitPrice: "" };
                   const qty = Number(itemData.availableQty) || 0;
                   const price = Number(itemData.unitPrice) || 0;
                   const lineTotal = qty * price;

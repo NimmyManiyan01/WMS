@@ -40,12 +40,12 @@ export function PalletAndCargo({
       {hasCargo && (
         <group position={[0, 0.2, 0]}>
           {/* Layer 1: 4 Boxes */}
-          {[
+          {([
             [-0.28, 0.3, -0.28],
             [0.28, 0.3, -0.28],
             [-0.28, 0.3, 0.28],
             [0.28, 0.3, 0.28],
-          ].map(([bx, by, bz], i) => (
+          ] as [number, number, number][]).map(([bx, by, bz], i) => (
             <group key={`b1-${i}`} position={[bx, by, bz]}>
               <mesh castShadow receiveShadow>
                 <boxGeometry args={[0.54, 0.58, 0.54]} />
@@ -61,12 +61,12 @@ export function PalletAndCargo({
 
           {/* Layer 2: 4 Boxes */}
           {boxCount > 4 &&
-            [
+            ([
               [-0.28, 0.88, -0.28],
               [0.28, 0.88, -0.28],
               [-0.28, 0.88, 0.28],
               [0.28, 0.88, 0.28],
-            ].map(([bx, by, bz], i) => (
+            ] as [number, number, number][]).map(([bx, by, bz], i) => (
               <group key={`b2-${i}`} position={[bx, by, bz]}>
                 <mesh castShadow receiveShadow>
                   <boxGeometry args={[0.54, 0.58, 0.54]} />

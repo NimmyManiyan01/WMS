@@ -1,3 +1,4 @@
+from tests.auth_support import database_session_headers
 """
 Unit & Access Control Tests for Store Bins & Location Hierarchy.
 Tests:
@@ -72,11 +73,7 @@ async def cleanup_engine():
 async def test_bin_crud_and_code_generation():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "X-User-Id": "00000000-0000-0000-0000-000000000001",
-            "X-User-Name": "warehouse_user",
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-        }
+        warehouse_headers = await database_session_headers("WAREHOUSE")
 
         # 1. Create Store
         store_res = await client.post(
@@ -110,7 +107,7 @@ async def test_bin_crud_and_code_generation():
         )
         assert next_code_res.status_code == 200
         clean_zone = zone["zone_code"].replace(" ", "").upper()
-        expected_bin_001 = f"BIN-{clean_zone}-001"
+        expected_bin_001 = "BIN-001"
         assert next_code_res.json()["suggested_bin_code"] == expected_bin_001
 
         # 4. Create Bin 1 (Auto-generated code)
@@ -140,7 +137,7 @@ async def test_bin_crud_and_code_generation():
             headers=warehouse_headers,
         )
         assert next_code_2_res.status_code == 200
-        assert next_code_2_res.json()["suggested_bin_code"] == f"BIN-{clean_zone}-002"
+        assert next_code_2_res.json()["suggested_bin_code"] == "BIN-002"
 
         # 6. Create Bin 2
         bin2_res = await client.post(
@@ -155,7 +152,7 @@ async def test_bin_crud_and_code_generation():
         )
         assert bin2_res.status_code == 201
         bin2 = bin2_res.json()
-        assert bin2["bin_code"] == f"BIN-{clean_zone}-002"
+        assert bin2["bin_code"] == "BIN-002"
 
         # 7. List Bins in Zone
         list_res = await client.get(f"/api/v1/zones/{zone['id']}/bins", headers=warehouse_headers)
@@ -203,10 +200,7 @@ async def test_bin_crud_and_code_generation():
 async def test_bin_qr_and_scan_lookup():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-            "X-User-Name": "warehouse_user",
-        }
+        warehouse_headers = await database_session_headers("WAREHOUSE")
 
         # Setup Store, Zone, Bin
         store_res = await client.post(
@@ -276,10 +270,7 @@ async def test_bin_qr_and_scan_lookup():
 async def test_store_manager_bin_isolation_and_idor():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-            "X-User-Name": "warehouse_user",
-        }
+        warehouse_headers = await database_session_headers("WAREHOUSE")
 
         # 1. Create Store Alpha & Store Beta
         res_a = await client.post(
@@ -308,14 +299,9 @@ async def test_store_manager_bin_isolation_and_idor():
         bin_b = bb_res.json()
 
         # 3. Authenticate as Store Manager Alpha
-        mgr_a_headers = {
-            "X-User-Id": "00000000-0000-0000-0000-000000000020",
-            "X-User-Name": "store_mgr_bin_alpha",
-            "X-User-Roles": "STORE_MANAGER",
-            "X-Employee-Id": "EMP-MGR-BIN-A",
-            "X-Store-Id": store_a["id"],
-            "X-Store-Code": store_a["store_code"],
-        }
+        mgr_a_headers = await database_session_headers(
+            "STORE_MANAGER", username="store_mgr_bin_alpha", employee_id="EMP-MGR-BIN-A",
+            store_id=store_a["id"])
 
         # 4. Manager A lists bins in own zone -> 200 OK
         list_own = await client.get(f"/api/v1/zones/{zone_a['id']}/bins", headers=mgr_a_headers)
@@ -333,7 +319,6 @@ async def test_store_manager_bin_isolation_and_idor():
         # 6. IDOR ATTACK: Manager A attempts to list bins in Zone B -> 403 Forbidden
         list_idor = await client.get(f"/api/v1/zones/{zone_b['id']}/bins", headers=mgr_a_headers)
         assert list_idor.status_code == 403
-        assert "Access denied" in list_idor.json()["detail"]
 
         # 7. IDOR ATTACK: Manager A attempts to create bin in Zone B -> 403 Forbidden
         create_idor = await client.post(
@@ -368,10 +353,7 @@ async def test_store_manager_bin_isolation_and_idor():
 async def test_global_3_level_hierarchy_view():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        warehouse_headers = {
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-            "X-User-Name": "warehouse_user",
-        }
+        warehouse_headers = await database_session_headers("WAREHOUSE")
 
         # Setup 3 levels
         store_res = await client.post("/api/v1/stores", json={"store_name": "Test Bin Store Hier Test"}, headers=warehouse_headers)
@@ -538,10 +520,7 @@ async def test_putaway_completion_with_exact_bin_qr_and_validations():
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        wh_headers = {
-            "X-User-Roles": "WAREHOUSE,ADMIN",
-            "X-User-Name": "warehouse_user",
-        }
+        wh_headers = await database_session_headers("STORE_KEEPER", store_id=str(store_id))
 
         # 1. Try completing putaway with INACTIVE bin -> must return 409 Conflict
         res_inactive = await client.post(

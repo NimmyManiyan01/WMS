@@ -760,7 +760,7 @@ function ProcurementDashboard() {
                           {po.supplier_name || po.supplierName || "Supplier not specified"}
                         </p>
                       </div>
-                      <StatusBadge status={po.status} className="h-4 px-1.5 text-[9px]" />
+                      <StatusBadge status={po.status} />
                     </Link>
                   ))}
                 </div>

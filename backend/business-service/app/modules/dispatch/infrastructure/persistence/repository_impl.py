@@ -102,7 +102,7 @@ class SQLAlchemyDispatchRepository(DispatchRepository):
         return self._to_domain(reloaded_model or model)
 
     async def get_by_id(self, dispatch_id: str) -> DispatchOrder | None:
-        stmt = select(DispatchModel).options(selectinload(DispatchModel.items)).where((DispatchModel.id.cast(String) == str(dispatch_id)) | (DispatchModel.dispatch_number == str(dispatch_id)))
+        stmt = select(DispatchModel).options(selectinload(DispatchModel.items)).where((DispatchModel.id.cast(String) == str(dispatch_id)) | (DispatchModel.dispatch_number == str(dispatch_id))).with_for_update()
         res = await self._session.execute(stmt)
         model = res.scalar_one_or_none()
         return self._to_domain(model) if model else None
@@ -197,15 +197,25 @@ class SQLAlchemyDispatchRepository(DispatchRepository):
             transport_type=model.transport_type,
             transporter=model.transporter,
             notes=model.notes,
-            current_location=model.current_location,
-            distance_travelled_km=float(model.distance_travelled_km or 0),
-            remaining_distance_km=float(model.remaining_distance_km or 0),
-            eta_minutes=float(model.eta_minutes or 0),
-            route_path=model.route_path,
-            route_deviation=model.route_deviation,
-            driver_status=model.driver_status,
+            current_location=model.current_location if model.telemetry_recorded_at else None,
+            distance_travelled_km=float(model.distance_travelled_km) if model.telemetry_recorded_at and model.distance_travelled_km is not None else None,
+            remaining_distance_km=float(model.remaining_distance_km) if model.telemetry_recorded_at and model.remaining_distance_km is not None else None,
+            eta_minutes=float(model.eta_minutes) if model.telemetry_recorded_at and model.eta_minutes is not None else None,
+            route_path=model.route_path if model.telemetry_recorded_at else None,
+            route_deviation=model.route_deviation if model.telemetry_recorded_at else None,
+            driver_status=model.driver_status if model.telemetry_recorded_at else None,
             created_at=model.created_at,
             updated_at=model.updated_at,
+            finished_goods_request_id=str(model.finished_goods_request_id) if model.finished_goods_request_id else None,
+            gate_exit=model.gate_exit_details,
+            active_exception=next(({
+                "id": str(row.id), "dispatch_id": str(row.dispatch_id), "dispatch_number": model.dispatch_number,
+                "expected_vehicle": row.expected_vehicle, "expected_driver": row.expected_driver,
+                "actual_vehicle": row.actual_vehicle, "actual_driver": row.actual_driver,
+                "verification_result": row.verification_result, "mismatch_reason": row.mismatch_reason,
+                "security_officer_id": row.security_officer_id, "status": row.status,
+                "created_at": row.created_at, "updated_at": row.updated_at,
+            } for row in model.gate_exceptions if row.status == "OPEN"), None),
         )
 
 

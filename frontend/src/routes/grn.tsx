@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
+import grnDashboardBanner from "@/assets/grn-dashboard-banner.png";
 import { DamagePhoto } from "@/components/wms/damage-photo";
 import {
   AlertTriangle,
@@ -2580,6 +2581,7 @@ function GrnPageWorkflow() {
       : materials;
 
     let labelsHtml = "";
+    const labels: Array<{ dataUrl: string; qrId: string }> = [];
     for (const m of filteredMaterials) {
       const materialIndex = materials.indexOf(m);
       const rowKey = materialIndex >= 0 ? grnMaterialKey(m, materialIndex) : m.item_code;
@@ -2588,6 +2590,7 @@ function GrnPageWorkflow() {
         qr_id: `QR-MAT-${m.item_code}-${materialIndex + 1 || 1}`,
         data_url: "",
       };
+      if (qrInfo.data_url) labels.push({ dataUrl: qrInfo.data_url, qrId: qrInfo.qr_id });
       for (const b of bList) {
         labelsHtml += `
           <div class="card">
@@ -2612,7 +2615,7 @@ function GrnPageWorkflow() {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>GRN Batch QR Labels - ${header.grn_number}</title>
+          <title>GRN Batch QR Labels</title>
           <style>
             body { font-family: monospace, sans-serif; padding: 20px; background: #fff; text-align: center; }
             .toolbar { display: flex; justify-content: center; gap: 10px; margin-bottom: 18px; }
@@ -2737,6 +2740,15 @@ function GrnPageWorkflow() {
         </div>
       `;
     }
+
+    const downloadableLabels = JSON.stringify(
+      labels.map((label, index) => ({
+        dataUrl: label.dataUrl,
+        fileName: `${label.qrId || `batch-qr-${index + 1}`}`
+          .replace(/[^a-z0-9._-]+/gi, "-")
+          .replace(/^-+|-+$/g, ""),
+      })),
+    ).replace(/</g, "\\u003c");
 
     win.document.write(`
       <!DOCTYPE html>
@@ -3265,9 +3277,10 @@ function GrnPageWorkflow() {
 
   return (
     <AppShell
-      title="Goods Receiving (GRN)"
+      title={activeTab === "dashboard" ? "" : "Goods Receiving (GRN)"}
+      mainClassName={activeTab === "dashboard" ? "bg-[#F5F8FF]" : undefined}
       actions={
-        activeTab !== "wizard" ? (
+        activeTab === "records" ? (
           <>
             <Button
               variant={activeTab === "records" ? "default" : "outline"}
@@ -3296,6 +3309,59 @@ function GrnPageWorkflow() {
         ) : undefined
       }
     >
+      {activeTab === "dashboard" && (
+        <section aria-labelledby="grn-dashboard-title" className="relative isolate mb-6 overflow-hidden rounded-2xl border border-[#102D57] bg-gradient-to-r from-[#071D3B] via-[#0B2A59] to-[#0866FF] shadow-lg shadow-[#071D3B]/20">
+          <div className="pointer-events-none absolute -left-20 -top-24 h-56 w-80 rounded-full bg-[#00D4FF]/20 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-20 right-1/3 h-48 w-72 rounded-full bg-[#0866FF]/30 blur-2xl" />
+          <div className="relative z-10 grid gap-4 px-6 py-6 sm:px-8 xl:grid-cols-[minmax(0,1fr)_300px] xl:items-center">
+            <div className="text-white">
+              <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#00D4FF]">
+                <span aria-hidden="true" className="h-5 w-1 shrink-0 rounded-full bg-[#00D4FF] shadow-[0_0_10px_3px_rgba(0,212,255,0.9)] motion-safe:animate-pulse" />
+                GRN Workspace
+              </div>
+              <div className="flex items-center gap-4">
+                <span className="hidden size-14 shrink-0 place-items-center rounded-2xl border border-white/20 bg-white/10 shadow-md backdrop-blur-md sm:grid">
+                  <PackageCheck className="size-7 text-[#00D4FF]" />
+                </span>
+                <div>
+                  <h1 id="grn-dashboard-title" className="text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-4xl lg:text-[38px]">Goods Receiving Management</h1>
+                  <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-[#DCE6F3]/90 sm:text-base">
+                    Manage incoming deliveries, purchase order verification, quality checks, and goods receipt notes in one centralized workspace.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm font-semibold text-white/95">
+                <span className="flex items-center gap-2"><CheckCircle2 className="size-4 text-[#00D4FF]" /> Smarter Receiving</span>
+                <span className="flex items-center gap-2"><ShieldCheck className="size-4 text-[#00D4FF]" /> Better Quality Control</span>
+                <span className="flex items-center gap-2"><BarChart3 className="size-4 text-[#00D4FF]" /> Real-Time Visibility</span>
+              </div>
+            </div>
+            <img
+              src={grnDashboardBanner}
+              alt="Goods receiving workspace with a receipt checklist, barcode scanner, and incoming packages"
+              className="pointer-events-none mx-auto w-full max-w-[280px] object-contain xl:justify-self-end"
+              style={{
+                maskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+                WebkitMaskImage: "linear-gradient(to right, transparent, black 4%, black 96%, transparent), linear-gradient(to bottom, transparent, black 4%, black 96%, transparent)",
+                maskComposite: "intersect",
+                WebkitMaskComposite: "source-in",
+              }}
+            />
+            <div className="flex flex-wrap items-center justify-end gap-2 xl:col-span-2">
+              <Button variant="outline" className="rounded-xl border-white/30 bg-white/10 text-sm text-white hover:bg-white/20 hover:text-white" onClick={() => {
+                setActiveTab("records");
+                navigate({ to: "/grn", search: { tab: "records", page: 1 } });
+              }}><ClipboardList className="size-4" /> All GRN Records</Button>
+              <Button className="h-[46px] rounded-xl border border-white bg-white px-6 font-bold text-[#071D3B] shadow-lg shadow-black/15 hover:bg-[#E8F2FF] hover:text-[#071D3B]" onClick={() => {
+                startNewGrn();
+                setActiveTab("wizard");
+                setCurrentPage(1);
+                navigate({ to: "/grn", search: { tab: "wizard", page: 1 } });
+              }}><Plus className="size-4" /> New GRN Entry</Button>
+            </div>
+          </div>
+        </section>
+      )}
       {/* 📊 GRN OPERATIONS DASHBOARD TAB */}
       {activeTab === "dashboard" &&
         (() => {
@@ -5075,8 +5141,10 @@ function GrnPageWorkflow() {
                                   const quantity = Number(event.target.value || 0);
                                   setDamagedMaterialBatches((previous) => {
                                     const next = [...(previous[rowKey] || [])];
+                                    const currentBatch = next[batchIndex];
+                                    if (!currentBatch) return previous;
                                     next[batchIndex] = {
-                                      ...next[batchIndex],
+                                      ...currentBatch,
                                       batch_quantity: quantity,
                                     };
                                     return { ...previous, [rowKey]: next };
