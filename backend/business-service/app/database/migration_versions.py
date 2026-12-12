@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 
-CURRENT_SCHEMA_REVISION = "20261212_dispatch_integrity"
+CURRENT_SCHEMA_REVISION = "20261213_dispatch_integrity_repair"
 
 # These are the reviewed starting points the production migration command may
 # upgrade. Readiness intentionally accepts only CURRENT_SCHEMA_REVISION.
@@ -10,6 +10,7 @@ SUPPORTED_PRODUCTION_REVISIONS = frozenset({
     "20261130_zone_local_bin_codes",
     "20261211_python_auth",
     "20261211_schema_alignment",
+    "20261212_dispatch_integrity",
     CURRENT_SCHEMA_REVISION,
 })
 

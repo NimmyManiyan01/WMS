@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--migration-only", action="store_true")
     parser.add_argument("--production-baseline", action="store_true")
     parser.add_argument("--upgrade-preservation", action="store_true")
+    parser.add_argument("--repair-dispatch", action="store_true")
     args, pytest_args = parser.parse_known_args()
     service = Path(__file__).resolve().parents[1]
     pg = Path(args.postgres_bin)
@@ -50,12 +51,13 @@ def main():
                 EMAIL_HOST_USER="", EMAIL_HOST_PASSWORD="", EMAIL_HOST="", GEMINI_API_KEY="")
             env["DATABASE_URL"] = env["TEST_DATABASE_URL"]
             print("Testing against a new disposable loopback PostgreSQL cluster.", flush=True)
-            command = ([sys.executable, "-m", "tests.security.check_migration_preservation"] if args.upgrade_preservation else
+            command = ([sys.executable, "-m", "tests.security.check_dispatch_integrity_repair"] if args.repair_dispatch else
+                [sys.executable, "-m", "tests.security.check_migration_preservation"] if args.upgrade_preservation else
                 [sys.executable, "-m", "scripts.migrate_production"] if args.production_baseline else
                 [sys.executable, "-m", "alembic", "upgrade", "head"] if args.migration_only else
                 [sys.executable, "-m", "pytest", *(pytest_args or ["tests", "-q"])])
             result = subprocess.run(command, cwd=service, env=env)
-            if result.returncode == 0 and (args.migration_only or args.production_baseline or args.upgrade_preservation):
+            if result.returncode == 0 and (args.migration_only or args.production_baseline or args.upgrade_preservation or args.repair_dispatch):
                 result = subprocess.run([sys.executable, "-m", "scripts.check_schema"], cwd=service, env=env)
             return result.returncode
         finally:

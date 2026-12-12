@@ -52,6 +52,7 @@ class _Engine:
     "20261130_zone_local_bin_codes",
     "20261211_python_auth",
     "20261211_schema_alignment",
+    "20261212_dispatch_integrity",
     CURRENT_SCHEMA_REVISION,
 ])
 def test_migration_runner_accepts_only_reviewed_single_revision_sources(revision):
@@ -76,6 +77,7 @@ async def test_readiness_succeeds_for_current_schema(monkeypatch):
 
 @pytest.mark.parametrize("revision", [
     "20261211_schema_alignment",
+    "20261212_dispatch_integrity",
     "unreviewed_revision",
 ])
 async def test_readiness_rejects_outdated_or_unsupported_schema(monkeypatch, revision):

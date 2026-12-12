@@ -49,6 +49,8 @@ async def inspect_database():
 
 if __name__ == "__main__":
     state = asyncio.run(inspect_database())
-    if state == "upgrade":
+    if state in {"initialized", "upgrade"}:
         command.upgrade(Config(str(SERVICE / "alembic.ini")), "head")
-    print("Production schema is current. No sample accounts or business records were inserted.")
+    from scripts.check_schema import main as check_schema
+    asyncio.run(check_schema())
+    print("Production migrations and schema verification passed; no sample business records were inserted.")
