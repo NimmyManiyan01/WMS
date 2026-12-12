@@ -176,6 +176,19 @@ records remain intact. Unsalted SHA256 passwords, mock tokens, old role-header
 identities, and old invitation links are deliberately rejected. Existing
 browser authentication state must be cleared at cutover.
 
+Treat this as an authentication cutover: prior browser sessions are not
+imported into `auth_session` and will be invalid. Require affected staff and
+supplier accounts with non-Argon2id password hashes to use the interactive
+password-reset process below; do not try to translate legacy hashes. Clear
+browser cookies/local session state before users sign in again. Reissue any
+supplier RFQ/PO invitations created before cutover through the application;
+old signed links cannot be used. Notify API/mobile integrators that legacy JWTs,
+mock tokens, role headers, and development login are removed. They must use the
+database-backed login/session flow (`/api/v1/auth/login`); mobile clients request
+the bearer-session response and must store/send that returned short-lived token.
+Complete this transition with pilot users and integrations in staging before
+changing production traffic.
+
 Create the first named administrator interactively, without a dummy store:
 
 ```sh

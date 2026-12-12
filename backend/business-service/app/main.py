@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.config.settings import get_settings
+from app.database.migration_versions import is_current_schema
 from app.database.session import engine
 from app.kafka.producer import start_producer, stop_producer
 from app.logging.logger import configure_logging, get_logger
@@ -1881,20 +1882,7 @@ def create_app() -> FastAPI:
 
     @app.get("/health/ready", tags=["ops"])
     async def readiness() -> dict:
-        try:
-            async with engine.connect() as connection:
-                await connection.execute(text("SELECT 1"))
-                if settings.environment in {"production", "prod", "staging"}:
-                    versions = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalars().all()
-                    if versions != ["20261211_schema_alignment"]:
-                        raise RuntimeError("Database migration required")
-            if settings.kafka_enabled:
-                from app.kafka.producer import is_producer_available
-                if not is_producer_available() or _consumer_task is None or _consumer_task.done():
-                    raise RuntimeError("Kafka unavailable")
-        except Exception:
-            raise HTTPException(503, "Dependency unavailable")
-        return {"status": "READY"}
+        return await check_readiness(settings)
 
     if settings.prometheus_enabled:
         from prometheus_fastapi_instrumentator import Instrumentator
@@ -1902,6 +1890,24 @@ def create_app() -> FastAPI:
         Instrumentator().instrument(app).expose(app, endpoint="/metrics", include_in_schema=False)
 
     return app
+
+
+async def check_readiness(settings=None) -> dict:
+    settings = settings or get_settings()
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+            if settings.environment in {"production", "prod", "staging"}:
+                versions = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalars().all()
+                if not is_current_schema(versions):
+                    raise RuntimeError("Database migration required")
+        if settings.kafka_enabled:
+            from app.kafka.producer import is_producer_available
+            if not is_producer_available() or _consumer_task is None or _consumer_task.done():
+                raise RuntimeError("Kafka unavailable")
+    except Exception as exc:
+        raise HTTPException(503, "Dependency unavailable") from exc
+    return {"status": "READY"}
 
 
 app = create_app()

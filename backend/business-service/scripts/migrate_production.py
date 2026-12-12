@@ -14,14 +14,9 @@ from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config.settings import get_settings
+from app.database.migration_versions import is_supported_migration_source
 
 SERVICE = Path(__file__).resolve().parents[1]
-SUPPORTED = {
-    "20261130_zone_local_bin_codes",
-    "20261211_python_auth",
-    "20261211_schema_alignment",
-    "20261212_dispatch_integrity",
-}
 
 
 async def inspect_database():
@@ -45,7 +40,7 @@ async def inspect_database():
             if "alembic_version" not in names:
                 raise RuntimeError("Unversioned existing database: restore a clone and reconcile before deployment")
             revisions = set((await connection.execute(text("SELECT version_num FROM alembic_version"))).scalars())
-            if len(revisions) != 1 or not revisions.issubset(SUPPORTED):
+            if not is_supported_migration_source(revisions):
                 raise RuntimeError("Existing database requires historical migration review; no changes were applied")
             return "upgrade"
     finally:
