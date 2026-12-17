@@ -33,14 +33,21 @@ def main():
         port = sock.getsockname()[1]
     with tempfile.TemporaryDirectory(prefix="warehub_test_") as directory:
         data = Path(directory) / "data"
+        log = Path(directory) / "postgres.log"
         run([binary("initdb"), "-D", str(data), "-U", "warehub_test", "--auth=trust", "--encoding=UTF8", "--no-locale"], stdout=subprocess.DEVNULL)
         started = False
         try:
             # This newly initialized cluster is discarded after the run.
             # Disabling fsync avoids durable writes for every fixture TRUNCATE;
             # it never changes settings on an existing/application cluster.
-            run([binary("pg_ctl"), "-D", str(data), "-l", str(Path(directory)/"postgres.log"),
-                 "-o", f"-F -p {port} -h 127.0.0.1", "-w", "start"], stdout=subprocess.DEVNULL)
+            try:
+                run([binary("pg_ctl"), "-D", str(data), "-l", str(log),
+                     "-o", f"-F -p {port} -h 127.0.0.1", "-w", "start"], stdout=subprocess.DEVNULL)
+            except subprocess.CalledProcessError:
+                print("PostgreSQL startup failed. postgres.log:", file=sys.stderr, flush=True)
+                print(log.read_text(encoding="utf-8", errors="replace") if log.exists()
+                      else "No PostgreSQL log was created.", file=sys.stderr, flush=True)
+                raise
             started = True
             db = "warehub_test_" + secrets.token_hex(8)
             run([binary("createdb"), "-h", "127.0.0.1", "-p", str(port), "-U", "warehub_test", db])
