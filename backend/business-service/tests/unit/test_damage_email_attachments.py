@@ -37,6 +37,19 @@ class FakeGrn:
         self.lines = lines
 
 
+def test_absolute_attachment_rejects_sibling_root_prefix(tmp_path):
+    upload_dir = tmp_path / "allowed" / "media"
+    upload_dir.mkdir(parents=True)
+    outside = tmp_path / "allowed-other" / "photo.jpg"
+    outside.parent.mkdir()
+    outside.write_bytes(b"\xff\xd8\xff" + b"test photo")
+    evidence = FakeEvidence(uuid.uuid4(), outside.name, str(outside))
+    line = FakeLine(uuid.uuid4(), "MAT-003", 1, [evidence])
+    grn = FakeGrn(uuid.uuid4(), "GRN-TEST", [line])
+
+    assert collect_damage_attachments(grn, upload_dir) == []
+
+
 def test_collect_damage_attachments_isolation():
     # Setup test media folder
     media_root = Path(os.getcwd(), "media_uploads")
