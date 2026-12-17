@@ -2,159 +2,128 @@
 
 This is a reviewable deployment configuration, not an instruction to deploy an
 unreviewed checkout. Read `PRODUCTION_CHANGES.md` and the test results before
-cutover. No AWS resources, live database changes, or Git pushes were performed
-while preparing this change.
+cutover. The documented CD flow does not itself access AWS or deploy the
+application; host installation and activation require a separate operator step.
 
 ## Continuous deployment foundation
 
-The GitHub Actions setup has two independent gates:
+CI and image publishing run on GitHub-hosted runners. `.github/workflows/deploy-production.yml`
+is manually dispatched from `main`; its hosted verification job requires
+successful CI and image publishing for the exact full commit SHA, confirms the
+commit is on `main`, and resolves API, frontend, and Kafka images to SHA-256
+digests. A second GitHub-hosted job uses the protected `production` environment.
+GitHub must require at least one human reviewer there and restrict deployments
+to `main`, with self-review disabled. The workflow checks for both an assigned
+reviewer and `prevent_self_review` before image release verification. It
+publishes a signed release manifest only after environment approval. If
+environment protection or its read-only API check is missing or unavailable,
+release publication fails closed.
 
-1. `.github/workflows/publish-images.yml` starts only after `WareHub360 CI`
-   completes successfully for a push to `main`, checks that the run is from this
-   repository's main branch, and builds the exact tested commit. It publishes
-   `ghcr.io/nimmymaniyan01/warehub360-api`, `warehub360-web`, and
-   `warehub360-kafka` under `sha-<full-commit>` tags. The publishing workflow
-   treats these as write-once and fails closed if it cannot determine whether
-   a tag already exists. GHCR does not enforce tag immutability at the registry
-   level; deployments use immutable `@sha256:` references after resolving the
-   successful commit tag, never a floating tag. Restrict package write access
-   to the publishing workflow.
-2. `.github/workflows/deploy-production.yml` is started manually from `main`
-   with a full commit SHA. A hosted verification job requires successful push
-   CI and image publishing for that exact SHA, confirms it is an ancestor of
-   `main`, and resolves all three image digests. The production job then waits
-   at the GitHub `production` environment and runs only on a dedicated
-   self-hosted Linux x64 runner on the Lightsail instance. The runner initiates
-   outbound HTTPS polling to GitHub; do not open inbound SSH for Actions.
+The production host has no GitHub Actions runner. A dedicated outbound-only
+agent polls public GitHub Releases over HTTPS, validates the signed manifest
+against a pinned Ed25519 public key, verifies repository, release SHA, unique
+workflow run, time window, and all three digest-pinned image names, and checks
+the local signed backup/migration readiness attestation before updating
+services. Its durable run-ID watermark rejects replay; the watermark advances
+before a deployment starts, so a failed attempt requires a newly approved run.
+The poller needs no GitHub token, SSH, inbound deployment port, or cloud
+credential. Set the three GHCR packages to public so the host can pull images
+without a stored registry token; verify no secrets or private assets are
+included in those images. A malformed, unsigned, unapproved, expired, or
+replayed release is rejected without changing the running application.
 
-The repository is public, so GitHub documents required-reviewer protection
-for public repositories across current plans. The actual `production`
-environment and required reviewer are repository settings and cannot be
-created by this workflow file. An administrator must create the environment,
-require at least one reviewer, prevent self-review, restrict deployment to
-`main`, and verify the approval screen before enabling the runner. Before the
-self-hosted job is even eligible, a hosted check uses the job's read-only
-`GITHUB_TOKEN` to confirm the environment has a required-reviewers rule.
-Missing environment data, an API error, or a missing reviewer rule fails that
-check. The GHCR
-packages do not exist until the first successful publish. After creation,
-review each package's visibility and Actions access: grant this repository's
-publish workflow write access and its deployment workflow read access. The
-deployment job uses its short-lived `GITHUB_TOKEN`; no long-lived registry
-credential is stored on the instance. Public package visibility is optional.
-If the administrator cannot configure and verify required reviewers on the
-`production` environment, keep the runner offline and do not run this workflow.
-The secure fallback is the existing manually operated release process with a
-documented independent human approval before an authorized operator acts from
-the host's approved management channel; do not remove or weaken the approval
-gate to make automation proceed.
+### Host preparation (documented only; not installed by this change)
 
-### Host runner setup
+Prepare a dedicated service account with no interactive login and install its
+reviewed code and pinned public key through the host's normal administrative
+process. The agent needs outbound HTTPS to `api.github.com`, `github.com`, and
+GHCR. It needs local Docker access to pull images and run Compose; Docker socket
+access is effectively root, so isolate the host and run no untrusted code as
+this account. Do not install a GitHub Actions runner.
+No inbound SSH or deployment port is needed by the agent; retain only the
+existing application ingress policy.
 
-Use a dedicated runner account and runner group restricted to this repository.
-Register one runner with labels `self-hosted`, `linux`, `x64`, and
-`warehub-production`. Install it as a service configured to start on boot and
-poll GitHub over outbound HTTPS. Do not run untrusted pull request workflows on
-this runner. The deployment job is the only job assigned to its label. Docker
-socket access grants root-equivalent host control, so keep repository write
-access and branch protection tightly limited and do not use the runner for
-general CI. Keep inbound firewall rules limited to the application ports and
-administrator-approved management paths; Actions requires no inbound SSH.
+Example agent configuration (paths and repository are non-secret):
 
-Prepare `/opt/warehub360` on the host with owner/group permissions for the
-runner where needed and administrator-only read access for secrets. Preserve
-existing data and configuration in place. Required paths:
-
-```text
-/opt/warehub360/config/.env.production
-/opt/warehub360/config/cd-attestation.pub
-/opt/warehub360/config/deploy/secrets/{postgres_password,database_url,email_host_password,gemini_api_key}
-/opt/warehub360/config/<existing Let's Encrypt directory>
-/opt/warehub360/cd-state/release.env
-/opt/warehub360/cd-state/last-good.json
-/opt/warehub360/cd-state/release-templates/<commit-sha>/default.conf.template
-/opt/warehub360/cd-state/readiness.json   # refreshed per approved release
+```json
+{
+  "repository": "NimmyManiyan01/WMS",
+  "manifest_public_key": "/opt/warehub360/config/release-manifest.pub",
+  "replay_state_file": "/opt/warehub360/cd-state/replay-state.json",
+  "poll_seconds": 60,
+  "deployment": {
+    "host_config_dir": "/opt/warehub360/config",
+    "env_file": "/opt/warehub360/config/.env.production",
+    "compose_file": "/opt/warehub360/agent/compose.production.yml",
+    "nginx_template": "/opt/warehub360/agent/default.conf.template",
+    "state_dir": "/opt/warehub360/cd-state",
+    "readiness_file": "/opt/warehub360/cd-state/readiness.json"
+  }
+}
 ```
 
-Set `HOST_CONFIG_DIR=/opt/warehub360/config` in the existing production env
-file. Keep the same `COMPOSE_PROJECT_NAME` and exact `BUSINESS_DB_VOLUME`,
-`MEDIA_VOLUME`, `KAFKA_DATA_VOLUME`, and `ACME_WEBROOT_VOLUME` names, TLS
-directory, and secret files. All four named volumes are declared external, so
-Compose refuses to create a replacement if an expected volume is missing.
-The workflow stores the reviewed Nginx template per release and points the
-Compose bind mount at that versioned file; the previous template remains for
-rollback. The workflow never prunes or removes volumes,
-does not write the production env/secrets/certificates, and does not use
-`down -v`. The Compose deploy file uses GHCR digest references supplied by the
-workflow and explicitly checks that every declared volume already exists.
+After administrator review, a systemd unit can run the poller as that dedicated
+account. Keep the unit and config administrator-owned; grant write access only
+to the replay/deployment state directory. Docker socket access remains
+root-equivalent even with systemd hardening:
 
-Before the first CD run, an administrator must prepare `release.env` and
-`last-good.json` with the current known-good API, web, and Kafka image digests,
-the active Nginx template path, and the resolved volume names. `release.env`
-uses `API_IMAGE`, `WEB_IMAGE`, `KAFKA_IMAGE`, and `NGINX_TEMPLATE_FILE` keys;
-`last-good.json` records those image references, `nginx_template`, and a
-`volumes` object keyed by Compose volume name. Do not guess these values: inspect the running
-containers and verify their image digests and mounts. This baseline is the
-application-only rollback target. Confirm that the existing application can
-run with the current production database schema and the reviewed migration
-behavior before approving a first release.
+```ini
+[Unit]
+Description=WareHub360 approved release poller
+After=docker.service network-online.target
+Wants=network-online.target
 
-Create an Ed25519 approval key pair outside the host; keep the private key
-offline with the release approvers and install only its public key as
-`config/cd-attestation.pub`. For each release, create
-`/opt/warehub360/cd-state/readiness.json` only after an off-host backup has
-been copied, checksum-verified, and a restore/migration rehearsal has passed.
-The signed JSON payload must include `release_sha`, `backup_verified: true`,
-an `s3://` or `https://` backup URI, its SHA-256, `backup_created_at`,
-`migration_rehearsed: true`, an `s3://` or `https://` migration evidence URI,
-its SHA-256, `migration_rehearsed_at`, and `reviewed_at`, all timestamps in
-ISO UTC. Sign canonical JSON (sorted keys, compact separators, UTF-8, excluding
-the `signature` field) with `openssl pkeyutl -sign -rawin`, then base64 encode
-the signature into the `signature` field. The deployer verifies it against the
-host public key, requires the backup and review to be under 24 hours old, and
-requires the migration rehearsal to be under 7 days old. The reviewer verifies
-the referenced evidence before approving the GitHub environment. The workflow dry run
-is the first execution for a release. It checks host configuration, persistent
-volumes, baseline, readiness, and resolved Compose images without pulling
-images, running migrations, or changing containers. Optional failure simulation
-is available to host-side tests only.
+[Service]
+Type=simple
+User=warehub-deploy
+ExecStart=/usr/bin/python3 /opt/warehub360/agent/release_agent.py --config /opt/warehub360/agent/agent-config.json
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/warehub360/cd-state
+BindPaths=/var/run/docker.sock
 
-### Release behavior and recovery
+[Install]
+WantedBy=multi-user.target
+```
 
-After the protected-environment approval, the host deployer takes a nonblocking
-`flock`, checks the readiness attestation and baseline volume map, pulls pinned
-digests, runs the one-shot migration, updates only the database, Kafka, API,
-frontend, and Nginx services, and waits for database/Kafka/API/frontend/Nginx
-health plus API readiness and frontend response. Each health poll is bounded
-to 15 seconds, the readiness loop stops after 30 checks, and the deployment
-job has a 90-minute ceiling to leave time for bounded rollback. The existing named volumes
-and host-mounted configuration remain in place.
+Review the unit, filesystem access, and container mount permissions for the
+host's Docker and systemd versions before an administrator enables it.
 
-If image pull or migration fails, the app update is not run. If service update
-or health checking fails, the deployer reapplies the prior digest-pinned
-application images and checks their health. It never restores a database
-backup, runs a destructive downgrade, or deletes volumes. If the schema
-migration already succeeded, restoring the old app can still be incompatible;
-stop and assess the migration and application logs, then use a forward fix or
-an explicitly reviewed manual database recovery plan. The automated rollback
-does not claim data rollback.
+Keep `/opt/warehub360/config/.env.production`, existing database and media
+volumes, Kafka data, ACME webroot, TLS certificate directory, and secret files
+in place. The Compose volumes remain external and the TLS mount read-only. The
+agent does not prune, remove, recreate, or rename volumes and never restores a
+database. Preserve the known-good `release.env` and `last-good.json` rollback
+baseline. Install only the release manifest public key on the host; store the
+matching private key as the `PRODUCTION_MANIFEST_SIGNING_KEY` secret on the
+GitHub `production` environment so it is available only to the approved hosted
+job. The separate host readiness public key continues to verify the signed
+off-host backup and migration rehearsal evidence.
 
-The GitHub workflow concurrency group serializes all production runs and does
-not cancel an active deployment; the host `flock` also rejects overlapping
-deployments from another invocation. Workflow permissions are read-only for
-contents/actions/packages on verification and read-only contents on the
-deployment runner. Only image publishing receives `packages: write`.
+For each release, refresh the signed readiness attestation only after an
+off-host backup has been checksum-verified and migration rehearsal has passed.
+The deployer requires the reviewed backup under 24 hours old and migration
+rehearsal under 7 days old. It verifies the image digests and all existing
+volume mappings, pulls images, runs migration, updates services, and performs
+bounded service and HTTP health checks. If update or health checks fail, it
+reapplies prior application image references only; it does not restore or
+downgrade the database. GitHub workflow concurrency and the host deployment
+lock prevent overlapping approvals and deployments.
 
-Run the failure-path tests from the repository root with:
+Run local failure-path tests from the repository root with:
 
 ```sh
 python3 -m unittest deploy.cd.test_deploy -v
 ```
 
-The tests cover dry run, missing images, missing backup evidence, invalid
-attestation signature, migration failure, partial service update, and failed
-health checks. They verify that the previous image manifest remains active and
-no database restore or downgrade command is issued.
+Coverage includes dry run, missing images or backup evidence, invalid
+attestation and manifest signatures, unapproved releases, replay, migration
+failure, partial update, health-check failure, volume preservation, and
+application-only rollback.
 
 ## Architecture
 

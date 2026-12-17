@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guarded Compose deployer for the dedicated Lightsail Actions runner."""
+"""Guarded Compose deployer invoked only by the verified Lightsail release agent."""
 
 from __future__ import annotations
 
@@ -259,6 +259,23 @@ class Deployer:
         raise DeployError(f"production health checks timed out: {last_error}")
 
     def execute(self) -> None:
+        lock_path = self.state_dir / ".deploy.lock"
+        with lock_path.open("a+") as lock:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                else:
+                    lock.seek(0, os.SEEK_END)
+                    if lock.tell() == 0:
+                        lock.write("0")
+                        lock.flush()
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except BlockingIOError as exc:
+                raise DeployError("another production deployment holds the host lock") from exc
+            self.execute_locked()
+
+    def execute_locked(self) -> None:
         host_env = self.validate_inputs()
         release_env = self.state_dir / "release.env"
         candidate = self.state_dir / f".candidate-{self.args.release_sha}.env"
@@ -354,23 +371,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.simulate_failure and not args.dry_run:
         parser().error("failure simulation is available only with --dry-run")
-    state_dir = Path(args.state_dir)
-    lock_path = state_dir / ".deploy.lock"
     try:
-        with lock_path.open("a+") as lock:
-            try:
-                if fcntl is not None:
-                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                else:
-                    lock.seek(0, os.SEEK_END)
-                    if lock.tell() == 0:
-                        lock.write("0")
-                        lock.flush()
-                    lock.seek(0)
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            except BlockingIOError as exc:
-                raise DeployError("another production deployment holds the host lock") from exc
-            Deployer(args).execute()
+        Deployer(args).execute()
     except (DeployError, OSError) as exc:
         print(f"DEPLOYMENT BLOCKED: {exc}", file=sys.stderr)
         return 1

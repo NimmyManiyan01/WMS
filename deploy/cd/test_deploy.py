@@ -1,16 +1,18 @@
-import importlib.util
 import base64
 import json
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
+from deploy.cd import deploy
+from deploy.cd.release_agent import ReleaseAgent
 
 
 MODULE_PATH = Path(__file__).with_name("deploy.py")
-SPEC = importlib.util.spec_from_file_location("warehub_deploy", MODULE_PATH)
-deploy = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(deploy)
 
 
 class FakeRunner:
@@ -218,6 +220,118 @@ class DeploymentPersistenceTests(unittest.TestCase):
         source = MODULE_PATH.read_text(encoding="utf-8").lower()
         for forbidden in ("volume rm", "volume prune", "down -v", "pg_restore", "docker volume rm"):
             self.assertNotIn(forbidden, source)
+
+
+class ReleaseAgentAuthorizationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.state = self.root / "replay-state.json"
+        self.now = datetime.now(timezone.utc)
+        self.deployments = []
+        self.manifest = {
+            "schema": "warehub360.release.v1",
+            "repository": "nimmymaniyan01/wms",
+            "release_sha": "d" * 40,
+            "run_id": 4815,
+            "run_attempt": 1,
+            "issued_at": self.now.isoformat().replace("+00:00", "Z"),
+            "expires_at": (self.now + timedelta(hours=24)).isoformat().replace("+00:00", "Z"),
+            "images": {
+                "api": "ghcr.io/nimmymaniyan01/warehub360-api@sha256:" + "1" * 64,
+                "web": "ghcr.io/nimmymaniyan01/warehub360-web@sha256:" + "2" * 64,
+                "kafka": "ghcr.io/nimmymaniyan01/warehub360-kafka@sha256:" + "3" * 64,
+            },
+        }
+        self.payload = json.dumps(self.manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        self.signature = b"valid test signature"
+        self.release = {
+            "tag_name": "warehub360-approved-4815-1",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {"name": "release-manifest.json", "size": len(self.payload), "test_data": self.payload},
+                {"name": "release-manifest.sig", "size": len(self.signature), "test_data": self.signature},
+            ],
+        }
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make_agent(self, *, valid_signature=True, release=None):
+        return ReleaseAgent(
+            repository="NimmyManiyan01/WMS",
+            public_key=self.root / "release-manifest.pub",
+            state_file=self.state,
+            fetch_releases=lambda: [release or self.release],
+            fetch_asset=lambda asset: asset["test_data"],
+            deployment_config={},
+            signature_verifier=lambda _payload, _signature: valid_signature,
+            verify_commit=lambda _sha: True,
+            clock=lambda: self.now,
+            preflight=lambda _manifest: None,
+            deploy=lambda manifest: self.deployments.append(manifest["run_id"]),
+        )
+
+    def test_unapproved_release_without_signature_is_rejected(self):
+        release = dict(self.release)
+        release["assets"] = [self.release["assets"][0]]
+        with self.assertRaisesRegex(deploy.DeployError, "exactly one release-manifest.sig"):
+            self.make_agent(release=release).poll_once()
+        self.assertEqual(self.deployments, [])
+        self.assertFalse(self.state.exists())
+
+    def test_invalid_manifest_signature_is_rejected_before_deployment(self):
+        with self.assertRaisesRegex(deploy.DeployError, "signature is invalid"):
+            self.make_agent(valid_signature=False).poll_once()
+        self.assertEqual(self.deployments, [])
+        self.assertFalse(self.state.exists())
+
+    def test_ed25519_signature_verification_accepts_only_original_manifest(self):
+        openssl = shutil.which("openssl")
+        if not openssl:
+            candidate = Path(r"C:\Program Files\Git\usr\bin\openssl.exe")
+            if not candidate.is_file():
+                self.skipTest("OpenSSL is required for the cryptographic integration check")
+            openssl = str(candidate)
+        private_key = self.root / "ephemeral-test-key.pem"
+        public_key = self.root / "ephemeral-test-key.pub"
+        manifest_path = self.root / "manifest.json"
+        signature_path = self.root / "ephemeral-test-signature.bin"
+        manifest_path.write_bytes(self.payload)
+        subprocess.run([openssl, "genpkey", "-algorithm", "ED25519", "-out", str(private_key)], check=True, capture_output=True)
+        subprocess.run([openssl, "pkey", "-in", str(private_key), "-pubout", "-out", str(public_key)], check=True, capture_output=True)
+        subprocess.run([openssl, "pkeyutl", "-sign", "-inkey", str(private_key), "-rawin", "-in", str(manifest_path), "-out", str(signature_path)], check=True, capture_output=True)
+        agent = self.make_agent()
+        agent.public_key = public_key
+        signed_bytes = signature_path.read_bytes()
+        path_value = str(Path(openssl).parent) + os.pathsep + os.environ.get("PATH", "")
+        with patch.dict(os.environ, {"PATH": path_value}):
+            self.assertTrue(agent.verify_openssl(self.payload, signed_bytes))
+            self.assertFalse(agent.verify_openssl(self.payload + b"tamper", signed_bytes))
+
+    def test_replayed_approved_release_is_ignored(self):
+        agent = self.make_agent()
+        self.assertTrue(agent.poll_once())
+        self.assertEqual(json.loads(self.state.read_text(encoding="utf-8"))["last_consumed_run_id"], 4815)
+        self.assertFalse(agent.poll_once())
+        self.assertEqual(self.deployments, [4815])
+
+    def test_preflight_rejection_does_not_consume_or_deploy_release(self):
+        agent = self.make_agent()
+        agent.preflight = lambda _manifest: (_ for _ in ()).throw(deploy.DeployError("backup readiness failed"))
+        with self.assertRaisesRegex(deploy.DeployError, "backup readiness failed"):
+            agent.poll_once()
+        self.assertFalse(self.state.exists())
+        self.assertEqual(self.deployments, [])
+
+    def test_commit_not_on_main_is_rejected(self):
+        agent = self.make_agent()
+        agent.verify_commit = lambda _sha: False
+        with self.assertRaisesRegex(deploy.DeployError, "no longer an ancestor of main"):
+            agent.poll_once()
+        self.assertFalse(self.state.exists())
+        self.assertEqual(self.deployments, [])
 
 
 if __name__ == "__main__":
