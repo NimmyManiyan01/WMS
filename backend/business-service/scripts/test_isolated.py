@@ -35,6 +35,16 @@ def main():
         data = Path(directory) / "data"
         log = Path(directory) / "postgres.log"
         run([binary("initdb"), "-D", str(data), "-U", "warehub_test", "--auth=trust", "--encoding=UTF8", "--no-locale"], stdout=subprocess.DEVNULL)
+        if os.name != "nt":
+            # Distribution defaults may use /var/run/postgresql, which CI users
+            # cannot write. Keep sockets and lock files private and disposable.
+            sockets = Path(directory) / "sockets"
+            sockets.mkdir(mode=0o700)
+            sockets.chmod(0o700)
+            socket_path = str(sockets).replace("'", "''")
+            with (data / "postgresql.conf").open("a", encoding="utf-8") as config:
+                config.write(f"\nunix_socket_directories = '{socket_path}'\n"
+                             "unix_socket_permissions = 0700\n")
         started = False
         try:
             # This newly initialized cluster is discarded after the run.
