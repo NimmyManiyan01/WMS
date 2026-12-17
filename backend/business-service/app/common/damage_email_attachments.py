@@ -90,6 +90,14 @@ def collect_damage_attachments(
             raw_path = str(file_path_str).strip()
             resolved_file: Path | None = None
 
+            # Saved evidence can contain an absolute filesystem path. Resolve
+            # it explicitly; basename fallback loses GRN subfolders on POSIX.
+            physical_path = Path(raw_path)
+            if physical_path.is_absolute():
+                candidate = physical_path.resolve()
+                if candidate.is_file() and any(candidate.is_relative_to(root) for root in possible_roots):
+                    resolved_file = candidate
+
             if raw_path.startswith("/media/"):
                 sub_path = raw_path[len("/media/"):].lstrip("/\\")
                 for root in possible_roots:
@@ -115,7 +123,7 @@ def collect_damage_attachments(
                 continue
 
             # Ensure file is inside media root or upload_dir (prevent path traversal)
-            if not any(str(resolved_file).startswith(str(ar)) for ar in possible_roots):
+            if not any(resolved_file.is_relative_to(ar) for ar in possible_roots):
                 continue
 
             # If path contains damage_evidence subfolder, verify it belongs to current GRN
