@@ -1,0 +1,107 @@
+name: WareHub360 CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend/business-service
+    env:
+      UV_PYTHON: '3.12'
+      ENVIRONMENT: test
+      KAFKA_ENABLED: 'false'
+      EMAIL_HOST: ''
+      EMAIL_HOST_USER: ''
+      EMAIL_HOST_PASSWORD: ''
+      GEMINI_API_KEY: ''
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install uv and PostgreSQL 16 binaries
+        run: |
+          python -m pip install uv==0.12.3
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-16
+          /usr/lib/postgresql/16/bin/postgres --version
+      - name: Install and validate locked backend dependencies
+        run: |
+          uv sync --locked --group dev
+          uv pip check
+          # Fail if the Dockerfile requirements would change the locked environment.
+          uv pip install --python .venv/bin/python --dry-run -r requirements.txt 2>&1 | tee /tmp/requirements-check.log
+          if grep -Eq 'Would (install|uninstall)|^Would update' /tmp/requirements-check.log; then
+            echo 'requirements.txt is incompatible with the locked environment'
+            exit 1
+          fi
+      - name: Complete backend regression suite
+        run: .venv/bin/python scripts/test_isolated.py --postgres-bin /usr/lib/postgresql/16/bin tests -q --tb=short
+      - name: Validate production baseline on disposable database
+        if: ${{ !cancelled() }}
+        run: .venv/bin/python scripts/test_isolated.py --postgres-bin /usr/lib/postgresql/16/bin --production-baseline
+      - name: Validate migration data preservation
+        if: ${{ !cancelled() }}
+        run: .venv/bin/python scripts/test_isolated.py --postgres-bin /usr/lib/postgresql/16/bin --upgrade-preservation
+      - name: Validate dispatch integrity repair
+        if: ${{ !cancelled() }}
+        run: .venv/bin/python scripts/test_isolated.py --postgres-bin /usr/lib/postgresql/16/bin --repair-dispatch
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Validate TypeScript
+        run: npx --no-install tsc --noEmit
+      - name: Build production frontend
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+            context: backend/business-service
+          - image: frontend
+            context: frontend
+          - image: kafka
+            context: deploy/kafka
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build image locally without publishing
+        run: docker build --file "${{ matrix.context }}/Dockerfile" --tag "warehub360-${{ matrix.image }}:ci" "${{ matrix.context }}"
