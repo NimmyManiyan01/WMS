@@ -1,0 +1,138 @@
+name: Deploy production
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Full 40-character main commit SHA to deploy
+        required: true
+        type: string
+      dry_run:
+        description: Validate readiness and show actions without changing containers
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warehub360-production
+  cancel-in-progress: false
+
+jobs:
+  verify-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      api_image: ${{ steps.images.outputs.api_image }}
+      web_image: ${{ steps.images.outputs.web_image }}
+      kafka_image: ${{ steps.images.outputs.kafka_image }}
+    steps:
+      - name: Check out selected release
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fail closed unless production has required reviewers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/environments/production" \
+            --jq 'if any(.protection_rules[]?; .type == "required_reviewers" and ((.reviewers // []) | length > 0)) then "production reviewer protection verified" else error("production has no required reviewers; refusing deployment") end'
+
+      - name: Require exact main commit with successful CI and image publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${RELEASE_SHA}&per_page=100" \
+            --jq '.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .conclusion == "success") | .id' | grep -q .
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/publish-images.yml/runs?head_sha=${RELEASE_SHA}&per_page=100" \
+            --jq '.workflow_runs[] | select(.event == "workflow_run" and .head_branch == "main" and .conclusion == "success") | .id' | grep -q .
+
+      - name: Log in to GHCR for digest lookup
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Resolve immutable OCI digests
+        id: images
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          for name in api web kafka; do
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/warehub360-${name}"
+            tagged_image="$image:sha-${RELEASE_SHA}"
+            docker pull "$tagged_image"
+            revision="$(docker image inspect "$tagged_image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+            [[ "$revision" == "$RELEASE_SHA" ]]
+            digest="$(docker buildx imagetools inspect "$tagged_image" --format '{{.Manifest.Digest}}')"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "${name}_image=${image}@${digest}" >> "$GITHUB_OUTPUT"
+          done
+
+  deploy:
+    needs: verify-release
+    if: needs.verify-release.result == 'success'
+    environment:
+      name: production
+      url: https://github.com/${{ github.repository }}/actions
+    runs-on: [self-hosted, linux, x64, warehub-production]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Check out deployment code at the verified release
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_sha }}
+          persist-credentials: false
+
+      - name: Log in to GHCR with job-scoped read access
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Deploy or dry run
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          API_IMAGE: ${{ needs.verify-release.outputs.api_image }}
+          WEB_IMAGE: ${{ needs.verify-release.outputs.web_image }}
+          KAFKA_IMAGE: ${{ needs.verify-release.outputs.kafka_image }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          WAREHUB_DEPLOY_ROOT: /opt/warehub360
+        run: |
+          set -euo pipefail
+          args=(
+            --release-sha "$RELEASE_SHA"
+            --api-image "$API_IMAGE"
+            --web-image "$WEB_IMAGE"
+            --kafka-image "$KAFKA_IMAGE"
+            --host-config-dir "$WAREHUB_DEPLOY_ROOT/config"
+            --env-file "$WAREHUB_DEPLOY_ROOT/config/.env.production"
+            --compose-file "$GITHUB_WORKSPACE/compose.production.yml"
+            --nginx-template "$GITHUB_WORKSPACE/deploy/nginx/default.conf.template"
+            --state-dir "$WAREHUB_DEPLOY_ROOT/cd-state"
+            --readiness-file "$WAREHUB_DEPLOY_ROOT/cd-state/readiness.json"
+          )
+          if [[ "$DRY_RUN" == "true" ]]; then args+=(--dry-run); fi
+          python3 deploy/cd/deploy.py "${args[@]}"

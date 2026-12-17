@@ -1,8 +1,7 @@
 name: ${COMPOSE_PROJECT_NAME:-warehub360}
 
 x-api: &api
-  image: warehub360-api:${APP_VERSION:-local}
-  build: ./backend/business-service
+  image: ${API_IMAGE:?Set API_IMAGE to a GHCR digest reference}
   environment:
     ENVIRONMENT: production
     PUBLIC_APP_URL: https://${PUBLIC_HOST:?Set PUBLIC_HOST}
@@ -56,8 +55,7 @@ services:
       retries: 10
 
   kafka:
-    image: warehub360-kafka:${APP_VERSION:-local}
-    build: ./deploy/kafka
+    image: ${KAFKA_IMAGE:?Set KAFKA_IMAGE to a GHCR digest reference}
     restart: unless-stopped
     logging: *bounded-logs
     environment:
@@ -109,8 +107,7 @@ services:
       retries: 5
 
   frontend:
-    image: warehub360-web:${APP_VERSION:-local}
-    build: ./frontend
+    image: ${WEB_IMAGE:?Set WEB_IMAGE to a GHCR digest reference}
     restart: unless-stopped
     logging: *bounded-logs
     environment: {NODE_ENV: production, HOST: 0.0.0.0, PORT: "3000"}
@@ -133,7 +130,7 @@ services:
       NGINX_ENVSUBST_FILTER: PUBLIC_HOST
     ports: ["80:80", "443:443"]
     volumes:
-      - ./deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${NGINX_TEMPLATE_FILE:?Set NGINX_TEMPLATE_FILE}:/etc/nginx/templates/default.conf.template:ro
       - ${TLS_CERT_DIR:?Set absolute TLS_CERT_DIR}:/etc/letsencrypt:ro
       - acme-webroot:/var/www/certbot:ro
     networks: [private, egress]
@@ -167,11 +164,19 @@ volumes:
   media-uploads:
     external: true
     name: ${MEDIA_VOLUME:?Set the prepared persistent upload volume name}
-  kafka-data: {}
-  acme-webroot: {}
+  kafka-data:
+    external: true
+    name: ${KAFKA_DATA_VOLUME:?Set the exact existing Kafka volume name}
+  acme-webroot:
+    external: true
+    name: ${ACME_WEBROOT_VOLUME:?Set the exact existing ACME volume name}
 
 secrets:
-  postgres_password: {file: ./deploy/secrets/postgres_password}
-  database_url: {file: ./deploy/secrets/database_url}
-  email_host_password: {file: ./deploy/secrets/email_host_password}
-  gemini_api_key: {file: ./deploy/secrets/gemini_api_key}
+  postgres_password:
+    file: "${HOST_CONFIG_DIR:?Set HOST_CONFIG_DIR}/deploy/secrets/postgres_password"
+  database_url:
+    file: "${HOST_CONFIG_DIR:?Set HOST_CONFIG_DIR}/deploy/secrets/database_url"
+  email_host_password:
+    file: "${HOST_CONFIG_DIR:?Set HOST_CONFIG_DIR}/deploy/secrets/email_host_password"
+  gemini_api_key:
+    file: "${HOST_CONFIG_DIR:?Set HOST_CONFIG_DIR}/deploy/secrets/gemini_api_key"
