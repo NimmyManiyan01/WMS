@@ -1,0 +1,134 @@
+name: Approve production release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Full 40-character main commit SHA to approve
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warehub360-production-approval
+  cancel-in-progress: false
+
+jobs:
+  verify-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      api_image: ${{ steps.images.outputs.api_image }}
+      web_image: ${{ steps.images.outputs.web_image }}
+      kafka_image: ${{ steps.images.outputs.kafka_image }}
+    steps:
+      - name: Check out selected release
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fail closed unless production has required reviewers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/environments/production" \
+            --jq 'if any(.protection_rules[]?; .type == "required_reviewers" and ((.reviewers // []) | length > 0) and .prevent_self_review == true) then "independent production reviewer protection verified" else error("production must require a reviewer and prevent self-review; refusing release publication") end'
+
+      - name: Require exact main commit with successful CI and image publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$RELEASE_SHA" origin/main
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${RELEASE_SHA}&per_page=100" \
+            --jq '.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .conclusion == "success") | .id' | grep -q .
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/publish-images.yml/runs?head_sha=${RELEASE_SHA}&per_page=100" \
+            --jq '.workflow_runs[] | select(.event == "workflow_run" and .head_branch == "main" and .conclusion == "success") | .id' | grep -q .
+
+      - name: Log in to GHCR for digest lookup
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Resolve immutable OCI digests
+        id: images
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          for name in api web kafka; do
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/warehub360-${name}"
+            tagged_image="$image:sha-${RELEASE_SHA}"
+            docker pull "$tagged_image"
+            revision="$(docker image inspect "$tagged_image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+            [[ "$revision" == "$RELEASE_SHA" ]]
+            digest="$(docker buildx imagetools inspect "$tagged_image" --format '{{.Manifest.Digest}}')"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "${name}_image=${image}@${digest}" >> "$GITHUB_OUTPUT"
+          done
+
+  publish-approved-manifest:
+    name: Publish approved release ${{ inputs.release_sha }}
+    needs: verify-release
+    if: needs.verify-release.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: https://github.com/${{ github.repository }}/commit/${{ inputs.release_sha }}
+    permissions:
+      contents: write
+    steps:
+      - name: Check out verified deployment manifest builder
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Create and sign release manifest
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          API_IMAGE: ${{ needs.verify-release.outputs.api_image }}
+          WEB_IMAGE: ${{ needs.verify-release.outputs.web_image }}
+          KAFKA_IMAGE: ${{ needs.verify-release.outputs.kafka_image }}
+          MANIFEST_SIGNING_KEY: ${{ secrets.PRODUCTION_MANIFEST_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$MANIFEST_SIGNING_KEY"
+          manifest="$RUNNER_TEMP/release-manifest.json"
+          private_key="$RUNNER_TEMP/manifest-signing-key.pem"
+          signature="$RUNNER_TEMP/release-manifest.sig"
+          trap 'rm -f "$private_key" "$signature" "$manifest"' EXIT
+          umask 077
+          printf '%s' "$MANIFEST_SIGNING_KEY" > "$private_key"
+          python3 deploy/cd/create_manifest.py \
+            --output "$manifest" \
+            --repository "$GITHUB_REPOSITORY" \
+            --release-sha "$RELEASE_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --api-image "$API_IMAGE" \
+            --web-image "$WEB_IMAGE" \
+            --kafka-image "$KAFKA_IMAGE"
+          openssl pkeyutl -sign -inkey "$private_key" -rawin -in "$manifest" -out "$signature"
+          gh release create "warehub360-approved-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            "$manifest#release-manifest.json" "$signature#release-manifest.sig" \
+            --title "Approved WareHub360 release ${RELEASE_SHA}" \
+            --notes "Published only after production environment approval." \
+            --target "$RELEASE_SHA"
