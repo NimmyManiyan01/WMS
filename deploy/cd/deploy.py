@@ -250,7 +250,7 @@ class Deployer:
                     for name in REQUIRED_SERVICES
                 ):
                     self.run(compose + ["exec", "-T", "business-service", "curl", "-fsS", "http://localhost:8000/health/ready"], timeout=15)
-                    self.run(compose + ["exec", "-T", "frontend", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/login"], timeout=15)
+                    self.run(compose + ["exec", "-T", "frontend", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/login"], timeout=15)
                     return
                 last_error = "one or more required services are not healthy"
             except DeployError as exc:
