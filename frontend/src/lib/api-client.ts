@@ -7,7 +7,7 @@ import QRCode from "qrcode";
 
 export const BUSINESS_API_URL =
   import.meta.env.VITE_BUSINESS_API_URL || import.meta.env.VITE_BUSINESS_SERVICE_URL || "";
-import { clearAuthSession, storeAuthSession } from "./auth-utils";
+import { clearAuthSession, getPageAccess, storeAuthSession } from "./auth-utils";
 function getApiErrorMessage(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== "object") return fallback;
 
@@ -79,6 +79,18 @@ function normalizeQuantityValues(value: unknown, key = ""): unknown {
 
 // Request helper with automatic header injection
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  // Friendly early message only; the server enforces page access on every request.
+  // Signing out, passwords, own notifications and scan lookups are not page edits.
+  if (
+    typeof window !== "undefined" &&
+    !["GET", "HEAD"].includes((options.method || "GET").toUpperCase()) &&
+    !/\/auth\/|\/notifications\/|\/scan-lookup/.test(url) &&
+    getPageAccess(window.location.pathname) === "READ"
+  ) {
+    const error = new Error("You have Read Only access to this page") as Error & { status?: number };
+    error.status = 403;
+    throw error;
+  }
   const headers = new Headers(options.headers || {});
 
   // Fetch treats a string body as plain text unless its media type is declared.
@@ -2007,6 +2019,12 @@ export const api = {
   },
   async getAdminRoles(): Promise<any[]> {
     return request<any[]>(`${BUSINESS_API_URL}/api/v1/procurement/admin/roles`);
+  },
+  async getAdminRolePages(role: string): Promise<any[]> {
+    return request<any[]>(`${BUSINESS_API_URL}/api/v1/procurement/admin/roles/${encodeURIComponent(role)}/pages`);
+  },
+  async getUserNavigation(): Promise<{ navigation: { label: string; to: string; icon: string }[] }> {
+    return request<any>(`${BUSINESS_API_URL}/api/v1/procurement/user/navigation`);
   },
   async getAdminAuditLogs(limit = 200): Promise<any[]> {
     return request<any[]>(`${BUSINESS_API_URL}/api/v1/procurement/admin/audit-logs?limit=${limit}`, {

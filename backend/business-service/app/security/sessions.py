@@ -46,6 +46,20 @@ async def revoke_supplier_sessions(db, supplier_id: uuid.UUID):
         SupplierUserModel.supplier_id == supplier_id))).all()
     for account_id in account_ids:
         await revoke_account_sessions(db, account_id, "supplier")
+    staff_ids = (await db.scalars(select(StoreManagerUserModel.id).where(
+        StoreManagerUserModel.supplier_id == supplier_id))).all()
+    for account_id in staff_ids:
+        await revoke_account_sessions(db, account_id, "staff")
+
+
+async def staff_account_active(db, account) -> bool:
+    """Active staff; supplier-role staff also need an active supplier company."""
+    if account.status.upper() != "ACTIVE":
+        return False
+    if account.supplier_id is None:
+        return True
+    supplier = await db.get(SupplierModel, account.supplier_id)
+    return bool(supplier and supplier.status.upper() == "ACTIVE")
 
 
 async def resolve_session(db, token: str):
@@ -59,7 +73,7 @@ async def resolve_session(db, token: str):
     if not account or not secrets.compare_digest(record.credential_hash, digest(account.password_hash)):
         raise HTTPException(401, "Session revoked")
     if record.account_kind == "staff":
-        if account.status.upper() != "ACTIVE":
+        if not await staff_account_active(db, account):
             raise HTTPException(401, "Account unavailable")
     else:
         supplier = await db.get(SupplierModel, account.supplier_id)
@@ -77,7 +91,14 @@ async def account_identity(db, account, kind):
     role = canonical_role(account.role)
     claims = {"account_kind": kind, "employee_id": account.employee_id,
               "full_name": account.full_name, "store_id": str(account.store_id) if account.store_id else None,
-              "assembly_unit_code": account.assembly_unit_code, "applications": account.applications}
+              "assembly_unit_code": account.assembly_unit_code, "applications": account.applications,
+              "page_permissions": account.page_permissions or {}, "account_source": account.account_source}
+    if account.supplier_id:
+        claims["supplier_id"] = str(account.supplier_id)
+    if claims["page_permissions"]:
+        from app.security.modules import PAGE_ALIASES
+        claims["page_aliases"] = {page: list(PAGE_ALIASES[page]) for page in claims["page_permissions"]
+                                  if page in PAGE_ALIASES}
     if account.store_id:
         store = await db.get(StoreModel, account.store_id)
         if store:

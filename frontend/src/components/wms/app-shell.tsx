@@ -46,7 +46,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api-client";
 import logoUrl from "@/assets/Logo.png";
-import { getUserInfo, type UserInfo } from "@/lib/auth-utils";
+import { getPageAccess, hasPageAccess, getUserInfo, type UserInfo } from "@/lib/auth-utils";
 
 const SecureAssistant = lazy(() =>
   import("@/components/wms/secure-assistant").then((module) => ({
@@ -131,6 +131,7 @@ const grnNav = [
   { label: "Dashboard", to: "/grn?tab=dashboard", icon: LayoutDashboard },
   { label: "Create GRN", to: "/grn?tab=wizard", icon: PlusCircle },
   { label: "GRN History", to: "/grn?tab=records", icon: ClipboardList },
+  { label: "Damage & Quarantine", to: "/warehouse/quarantine", icon: ShieldAlert },
 ];
 
 const dispatchNav = [
@@ -655,7 +656,31 @@ export function AppShell({
   const navigationPending =
     !mounted && (isSharedOperationsRoute || isSharedFinanceRoute || isOutboundGateRoute);
   const useGateSecurityNav = isGateSecurityUser && !isAdminUser;
-  const nav = navigationPending ? [] : useGateSecurityNav ? gateSecurityNav : resolvedNav;
+  const hasSavedPageAccess = mounted && !isAdminUser && Object.keys(user?.page_permissions || {}).length > 0;
+  const [assignedPages, setAssignedPages] = useState<NavItem[]>([]);
+  useEffect(() => {
+    if (!hasSavedPageAccess) return;
+    let cancelled = false;
+    api
+      .getUserNavigation()
+      .then((data) => {
+        if (!cancelled)
+          setAssignedPages(data.navigation.map((item) => ({ ...item, icon: getIconComponent(item.icon) })));
+      })
+      .catch(() => undefined); // The standard sidebar still works without the extra links.
+    return () => {
+      cancelled = true;
+    };
+  }, [hasSavedPageAccess]);
+  const roleNav = navigationPending ? [] : useGateSecurityNav ? gateSecurityNav : resolvedNav;
+  // Page access can include pages that are normally reached from inside another page.
+  const nav = !hasSavedPageAccess
+    ? roleNav
+    : [
+        ...roleNav,
+        ...assignedPages.filter((page) => !roleNav.some((item) => item.to.split("?")[0] === page.to)),
+      ].filter((item) => hasPageAccess(item.to.split("?")[0] ?? "", "READ", user));
+  const isReadOnlyPage = hasSavedPageAccess && getPageAccess(path, user) === "READ";
   const showGateSecurityBranding = useGateSecurityNav && isOutboundGateRoute;
   useEffect(() => {
     setMobileSidebarOpen(false);
@@ -1060,6 +1085,11 @@ export function AppShell({
         </header>
 
         <main className={`page-enter flex-1 px-4 py-6 lg:px-8 ${mainClassName || ""}`}>
+          {isReadOnlyPage && (
+            <p role="status" className="mb-4 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-900">
+              <ShieldCheck className="size-4" aria-hidden="true" /> Read Only: you can view this page but not make changes.
+            </p>
+          )}
           <div className="wms-page-content mx-auto w-full max-w-[1536px]">
             {(title || subtitle || actions || breadcrumbs || bannerDetails) && (
               <div className="mb-6 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-4 rounded-2xl bg-[#0B2A55] p-5 text-white shadow-sm sm:p-6">

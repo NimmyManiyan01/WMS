@@ -7,8 +7,8 @@ _hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=1, type=Typ
 
 
 def hash_password(password: str) -> str:
-    if not 12 <= len(password) <= 128:
-        raise ValueError("Passwords must contain between 12 and 128 characters")
+    if not 7 <= len(password) <= 128:
+        raise ValueError("Passwords must contain between 7 and 128 characters")
     return _hasher.hash(password)
 
 

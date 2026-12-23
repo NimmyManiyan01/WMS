@@ -72,7 +72,8 @@ async def verify_repaired_schema(dispatch_id, before):
         """), {"id": dispatch_id})).one()
         revision = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
     assert tuple(before) == tuple(after), "Existing dispatch row changed during additive repair"
-    assert revision == "20261213_dispatch_integrity_repair", revision
+    from app.database.migration_versions import CURRENT_SCHEMA_REVISION
+    assert revision == CURRENT_SCHEMA_REVISION, revision
 
 
 if __name__ == "__main__":

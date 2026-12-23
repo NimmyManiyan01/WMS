@@ -31,7 +31,16 @@ async def get_dashboard_stats(
     gate_res = await uow.session.execute(
         select(GateEntryModel).order_by(GateEntryModel.created_at.desc())
     )
-    models = result.scalars().all()
+    gate_models = gate_res.scalars().all()
+
+    # 2. Fetch active dock allocation requests from PostgreSQL
+    dock_req_res = await uow.session.execute(
+        select(DockAllocationRequestModel).options(
+            selectinload(DockAllocationRequestModel.assigned_dock)
+        ).order_by(DockAllocationRequestModel.created_at.desc())
+    )
+    dock_requests = dock_req_res.scalars().all()
+    models = gate_models
 
     total_arrivals = len(models)
 

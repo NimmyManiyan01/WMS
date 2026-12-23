@@ -4,6 +4,7 @@ Provides automatic sequential Store, Zone & Bin Code generation, Store -> Zone -
 Store Manager User provisioning, Bin QR codes, and strict IDOR protection.
 """
 from __future__ import annotations
+from app.security.permissions import canonical_role
 from app.security.passwords import hash_password
 from app.config.settings import get_settings
 
@@ -83,6 +84,10 @@ def _is_warehouse_or_admin(user: CurrentUser) -> bool:
         for role in (user.roles or [])
     }
     return bool(roles.intersection({"ADMIN", "WAREHOUSE", "WAREHOUSE_MANAGER", "PROCUREMENT", "SUPERUSER"}))
+
+
+def _is_admin(user: CurrentUser) -> bool:
+    return bool({"ADMIN", "SUPERUSER"} & set(user.roles or []))
 
 
 def _to_store_response(store: StoreModel, zones_count: int = 0, bins_count: int = 0) -> StoreResponse:
@@ -383,11 +388,13 @@ async def create_store_manager(
     """
     Create a new real Store Manager user account and assign them to a Store.
     """
-    if not _is_warehouse_or_admin(user):
+    if not _is_admin(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied: Only Warehouse or Admin users can provision manager accounts.",
+            detail="Only an administrator can create accounts.",
         )
+    if canonical_role(payload.role) not in {"STORE_MANAGER", "STORE_KEEPER"}:
+        raise HTTPException(status_code=422, detail="Use User Management for roles other than store staff.")
 
     store = await _resolve_store(uow.session, payload.store_id)
     if not store:
@@ -481,6 +488,21 @@ async def update_store_manager(
     if not mgr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Store Manager '{manager_id}' not found")
 
+    # Warehouse staff may reassign store personnel. Credentials, role, status and any
+    # other account belong to administrators.
+    store_staff = {"STORE_MANAGER", "STORE_KEEPER"}
+    if not _is_admin(user) and (
+        canonical_role(mgr.role) not in store_staff
+        or any(value is not None for value in (
+            payload.password, payload.role, payload.status, payload.email, payload.applications))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an administrator can change account credentials, role or status.",
+        )
+    if payload.role is not None and canonical_role(payload.role) not in store_staff:
+        raise HTTPException(status_code=422, detail="Use User Management for roles other than store staff.")
+
     target_store = None
     if payload.store_id:
         target_store = await _resolve_store(uow.session, payload.store_id)
@@ -520,10 +542,10 @@ async def update_store_manager_status(
     uow: UnitOfWork = Depends(get_uow),
     user: CurrentUser = Depends(get_current_user),
 ) -> StoreManagerUserResponse:
-    if not _is_warehouse_or_admin(user):
+    if not _is_admin(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied: Only Warehouse or Admin users can change manager account status.",
+            detail="Only an administrator can change account status.",
         )
 
     mgr = None

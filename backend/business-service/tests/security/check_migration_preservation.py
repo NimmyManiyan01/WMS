@@ -9,7 +9,7 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
-from sqlalchemy import text
+from sqlalchemy import insert, text
 
 from app.database.session import engine, AsyncSessionFactory
 from app.modules.store.infrastructure.persistence.models import StoreModel, StoreManagerUserModel
@@ -49,10 +49,12 @@ async def prepare():
             registered_company_name="Upgrade test supplier", vendor_type="Manufacturer", industry="Test", gstin="UPGRADE-TEST")
         db.add_all([store, supplier])
         await db.flush()
+        # A plain INSERT names only these columns, so columns added by later migrations are not required yet.
+        await db.execute(insert(StoreManagerUserModel.__table__).values(id=uuid.uuid4(), store_id=store.id,
+            employee_id="UPGRADE-TEST", username="upgrade-test", full_name="Migration preservation",
+            email="upgrade@example.invalid", role="ADMIN", applications=["WMS"],
+            password_hash=hash_password(secrets.token_urlsafe(24)), status="ACTIVE"))
         db.add_all([
-            StoreManagerUserModel(id=uuid.uuid4(), store_id=store.id, employee_id="UPGRADE-TEST",
-                username="upgrade-test", full_name="Migration preservation", email="upgrade@example.invalid",
-                role="ADMIN", applications=["WMS"], password_hash=hash_password(secrets.token_urlsafe(24)), status="ACTIVE"),
             SupplierUserModel(id=uuid.uuid4(), supplier_id=supplier.id, username="upgrade-supplier",
                 password_hash=hash_password(secrets.token_urlsafe(24)), must_change_password=False),
             PurchaseOrderModel(id=uuid.uuid4(), po_number="UPGRADE-TEST", supplier_id=supplier.id,
@@ -70,5 +72,11 @@ async def capture():
 if __name__ == "__main__":
     before = asyncio.run(prepare())
     subprocess.run([sys.executable, "-m", "scripts.migrate_production"], cwd=SERVICE, check=True)
-    assert asyncio.run(capture()) == before, "Business records changed during authentication migration"
+    after = asyncio.run(capture())
+    # Additive columns may appear; every value that existed before must be unchanged.
+    for table, rows in before.items():
+        old, new = [json.loads(row) for row in rows], [json.loads(row) for row in after[table]]
+        assert len(old) == len(new), f"{table} row count changed"
+        for was, now in zip(old, new):
+            assert {key: now.get(key) for key in was} == was, "Business records changed during authentication migration"
     print("Upgrade preserved all seeded test account hashes, IDs, relationships, and purchase-order fields.")

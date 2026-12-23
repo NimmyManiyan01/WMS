@@ -16,6 +16,9 @@ import { clearAuthSession, requireRouteAccess, storeAuthSession } from "../lib/a
 import { api } from "../lib/api-client";
 import { redirect } from "@tanstack/react-router";
 
+// Routes that do not require authentication
+const publicRoutes = new Set(["/login", "/"]);
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -38,7 +41,7 @@ function NotFoundComponent() {
   );
 }
 
-function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
+function ErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
   console.error(error);
   const router = useRouter();
   useEffect(() => {
@@ -101,13 +104,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
     ],
   }),
+  // The guard below runs in the browser only and is not repeated for a page the server
+  // already rendered, so protected pages must not be server-rendered.
+  ssr: ({ location }) => publicRoutes.has(location.pathname),
   beforeLoad: async ({ location }) => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined") return {};
 
-    // List of routes that don't require authentication
-    const publicRoutes = new Set(["/login", "/"]);
-
-    if (publicRoutes.has(location.pathname)) return;
+    if (publicRoutes.has(location.pathname)) return {};
     try {
       const user = await api.currentUser();
       const rememberMe = localStorage.getItem("auth_session_present") !== null;
@@ -116,6 +119,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       clearAuthSession();
     }
     requireRouteAccess(location.pathname);
+    return {};
   },
   shellComponent: RootShell,
   component: RootComponent,
