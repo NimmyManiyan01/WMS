@@ -12,6 +12,9 @@ export interface UserInfo {
   storeCode?: string;
   employee_id?: string;
   full_name?: string;
+  page_permissions?: Record<string, "NONE" | "READ" | "WRITE">;
+  page_aliases?: Record<string, string[]>;
+  account_source?: string;
 }
 
 const AUTH_SESSION_KEY = "auth_session_present";
@@ -123,7 +126,7 @@ export function getRequiredRolesForPath(pathname: string): string[] | null {
   if (pathname === "/warehouse/stores")
     return ["WAREHOUSE", "WAREHOUSE_MANAGER", "ADMIN", "SUPERUSER"];
   if (pathname === "/warehouse/quarantine")
-    return ["WAREHOUSE", "WAREHOUSE_MANAGER", "ADMIN", "SUPERUSER"];
+    return ["WAREHOUSE", "WAREHOUSE_MANAGER", "GRN", "QUALITY", "ADMIN", "SUPERUSER"];
   if (
     pathname.startsWith("/warehouse") ||
     pathname === "/warehouse-dashboard" ||
@@ -150,9 +153,13 @@ export function getRequiredRolesForPath(pathname: string): string[] | null {
 
 export function requireRouteAccess(pathname: string): void {
   requireAuth();
+  if (pathname === "/access-denied") return;
   const requiredRoles = getRequiredRolesForPath(pathname);
   if (requiredRoles && !hasRole(requiredRoles)) {
     throw redirect({ to: getDefaultRouteForUser(getUserInfo()) as any });
+  }
+  if (!hasPageAccess(pathname, "READ")) {
+    throw redirect({ to: "/access-denied" as any });
   }
 }
 
@@ -178,6 +185,15 @@ export function getSafeRedirectPath(redirectPath: unknown): string | null {
 }
 
 export function getDefaultRouteForUser(user = getUserInfo()): string {
+  const home = getRoleHome(user);
+  if (!user || hasPageAccess(home, "READ", user)) return home;
+  const firstAllowed = Object.keys(user.page_permissions || {}).find((page) =>
+    hasPageAccess(page, "READ", user),
+  );
+  return firstAllowed || "/access-denied";
+}
+
+function getRoleHome(user: UserInfo | null): string {
   const roles = user?.roles || [];
   // Route by explicit permissions only. Username-based routing can send users
   // such as `storemanager` to a dashboard they cannot access, causing a
@@ -188,6 +204,8 @@ export function getDefaultRouteForUser(user = getUserInfo()): string {
   if (roles.includes("MANAGER")) return "/manager-dashboard";
   if (roles.includes("GATE_SECURITY")) return "/gate-entry";
   if (roles.includes("SUPPLIER")) return "/submit-quotation";
+  if (roles.includes("WAREHOUSE") || roles.includes("WAREHOUSE_MANAGER")) return "/warehouse-dashboard";
+  if (roles.includes("QUALITY")) return "/warehouse/quarantine";
   if (roles.includes("ASSEMBLY_MANAGER") || roles.includes("ASSEMBLY") || roles.includes("ASSEMBLY_OPERATOR")) return "/assembly-dashboard";
   if (roles.includes("DISPATCH") || roles.includes("DISPATCH_MANAGER") || roles.includes("DISPATCH_OFFICER") || roles.includes("DISPATCH_OPERATOR")) return "/dispatch";
   if (roles.includes("STORE_MANAGER") || roles.includes("STORE_KEEPER"))
@@ -220,4 +238,45 @@ export function requireRole(roles: string[] | string) {
 
     throw redirect({ to: getDefaultRouteForUser(user) as any });
   }
+}
+
+// Open to every signed-in user regardless of page access.
+const SHARED_PAGES = ["/notifications", "/settings", "/access-denied"];
+
+/** Page access saved by an administrator. Accounts without any keep their role's access. */
+export function getPageAccess(
+  pathname: string,
+  user: UserInfo | null = getUserInfo(),
+): "NONE" | "READ" | "WRITE" {
+  if (!user) return "NONE";
+  const permissions = user.page_permissions || {};
+  if (
+    user.roles.includes("ADMIN") ||
+    user.roles.includes("SUPERUSER") ||
+    Object.keys(permissions).length === 0 ||
+    SHARED_PAGES.includes(pathname)
+  )
+    return "WRITE";
+  // The most specific page (or one of its detail routes) decides.
+  let best = "";
+  let access: "NONE" | "READ" | "WRITE" = "NONE";
+  for (const [page, level] of Object.entries(permissions)) {
+    for (const base of [page, ...(user.page_aliases?.[page] || [])]) {
+      if (pathname !== base && !pathname.startsWith(`${base}/`)) continue;
+      if (base.length > best.length || (base === best && level === "WRITE")) {
+        best = base;
+        access = level;
+      }
+    }
+  }
+  return access;
+}
+
+export function hasPageAccess(
+  pathname: string,
+  requested: "READ" | "WRITE" = "READ",
+  user: UserInfo | null = getUserInfo(),
+): boolean {
+  const access = getPageAccess(pathname, user);
+  return access === "WRITE" || (requested === "READ" && access === "READ");
 }

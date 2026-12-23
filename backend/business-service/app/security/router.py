@@ -16,7 +16,8 @@ from app.security.dependencies import CurrentUser, get_current_user
 from app.security.identity import check_origin
 from app.security.models import AuthLoginAttempt, AuthSession
 from app.security.passwords import hash_password, needs_upgrade, upgrade_password, verify_password
-from app.security.sessions import account_identity, digest, issue_session, revoke_account_sessions
+from app.security.sessions import (
+    account_identity, digest, issue_session, revoke_account_sessions, staff_account_active)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 
@@ -31,7 +32,7 @@ class LoginRequest(BaseModel):
 
 class PasswordChange(BaseModel):
     old_password: str = Field(default="", max_length=128)
-    new_password: str = Field(min_length=12, max_length=128)
+    new_password: str = Field(min_length=7, max_length=128)
 
 
 async def limit_login(db, identity: str):
@@ -64,7 +65,7 @@ async def session_response(db, account, kind, request: Request, response: Respon
             "expires_at": record.expires_at.isoformat(), "supplierId": claims.get("supplier_id"),
             "supplier_id": claims.get("supplier_id"), "mustChangePassword": claims.get("must_change_password", False),
             "must_change_password": claims.get("must_change_password", False),
-            **{k: claims.get(k) for k in ("store_id", "store_code", "employee_id", "full_name", "applications")}}
+            **{k: claims.get(k) for k in ("store_id", "store_code", "employee_id", "full_name", "applications", "page_permissions", "page_aliases", "account_source")}}
 
 
 @router.post("/login")
@@ -90,7 +91,7 @@ async def login(payload: LoginRequest, request: Request, response: Response):
             await run_in_threadpool(upgrade_password, secrets.token_urlsafe(32))
             raise HTTPException(401, "Invalid username or password")
         valid = await run_in_threadpool(verify_password, payload.password, account.password_hash)
-        active = account.status.upper() == "ACTIVE" if kind == "staff" else False
+        active = await staff_account_active(db, account) if kind == "staff" else False
         if kind == "supplier":
             supplier = await db.get(SupplierModel, account.supplier_id)
             active = bool(supplier and supplier.status.upper() == "ACTIVE")

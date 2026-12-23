@@ -62,7 +62,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { api } from "@/lib/api-client";
-import { requireRole } from "@/lib/auth-utils";
+import { hasRole, requireRole } from "@/lib/auth-utils";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -189,6 +189,9 @@ function WarehouseStores() {
   // Create Store Manager Modal State
   const [createMgrOpen, setCreateMgrOpen] = useState(false);
   const [creatingMgr, setCreatingMgr] = useState(false);
+  // Only administrators may create accounts or change credentials and status.
+  const [canManageAccounts, setCanManageAccounts] = useState(false);
+  useEffect(() => setCanManageAccounts(hasRole("ADMIN")), []);
   const [mgrFullName, setMgrFullName] = useState("");
   const [mgrEmployeeId, setMgrEmployeeId] = useState("");
   const [mgrUsername, setMgrUsername] = useState("");
@@ -808,7 +811,7 @@ function WarehouseStores() {
               <Plus className="size-3.5 mr-1.5" />
               Create Store
             </Button>
-          ) : (
+          ) : canManageAccounts ? (
             <Button
               onClick={openCreateMgrDialog}
               size="sm"
@@ -817,7 +820,7 @@ function WarehouseStores() {
               <UserPlus className="size-3.5 mr-1.5" />
               Provision Store Manager
             </Button>
-          )}
+          ) : null}
         </div>
       }
     >
@@ -1383,7 +1386,7 @@ function WarehouseStores() {
                           <StatusBadge status={mgr.status} />
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
+                          {canManageAccounts && (<div className="flex items-center justify-end gap-1.5">
                             <Button
                               variant="ghost"
                               size="icon"
@@ -1409,7 +1412,7 @@ function WarehouseStores() {
                             >
                               <Power className="size-3.5" />
                             </Button>
-                          </div>
+                          </div>)}
                         </td>
                       </tr>
                     ))

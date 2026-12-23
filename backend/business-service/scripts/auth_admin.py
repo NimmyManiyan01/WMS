@@ -19,10 +19,16 @@ from app.security.sessions import revoke_account_sessions
 
 async def run(args):
     username = input("Account username: ").strip().lower()
-    password = getpass("New password (12-128 characters): ")
-    if password != getpass("Confirm password: "):
-        raise SystemExit("Passwords did not match")
-    encoded = hash_password(password)
+    while True:
+        password = getpass("New password (7-128 characters): ")
+        if not 7 <= len(password) <= 128:
+            print("Passwords must contain between 7 and 128 characters. Please try again.")
+            continue
+        if password != getpass("Confirm password: "):
+            print("Passwords did not match. Please try again.")
+            continue
+        encoded = hash_password(password)
+        break
     async with AsyncSessionFactory() as db:
         model = SupplierUserModel if args.kind == "supplier" else StoreManagerUserModel
         account = await db.scalar(select(model).where(model.username == username))

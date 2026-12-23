@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from app.database.session import AsyncSessionFactory
 from app.main import create_app
@@ -351,25 +351,92 @@ async def test_supplier_notifications_are_private(client, supplier_accounts):
         assert not (await db.get(NotificationModel, other_id)).is_read
 
 
-async def test_admin_provisions_staff_and_real_store(client, accounts):
-    account_id, password, _ = accounts
+async def test_admin_provisions_staff_without_store_and_enforces_page_access(client, accounts):
+    account_id, password, store_id = accounts
     async with AsyncSessionFactory() as db:
         admin = await db.get(StoreManagerUserModel, account_id)
         admin.role = "ADMIN"
         admin.store_id = None
+        await db.flush()
+        await db.execute(update(StoreManagerUserModel).where(StoreManagerUserModel.id == account_id).values(store_id=None))
+        await db.execute(delete(StoreModel).where(StoreModel.id == store_id))
         await db.commit()
-    assert (await signin(client, password)).status_code == 200
-    store = await client.post("/api/v1/stores", json={"store_name": "API provisioned store", "warehouse_id": "TEST"})
-    assert store.status_code == 201, store.text
+    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test",
+                           headers={"Origin": "http://test"}) as admin_client:
+        assert (await signin(admin_client, password)).status_code == 200
+        await _exercise_storeless_staff_permissions(client, admin_client)
+
+
+async def _exercise_storeless_staff_permissions(client, admin_client):
     new_password = secrets.token_urlsafe(24)
-    created = await client.post("/api/v1/procurement/admin/users", json={
+    created = await admin_client.post("/api/v1/procurement/admin/users", json={
         "username": "new.staff", "full_name": "Provisioned Test", "email": "provisioned@example.invalid",
-        "password": new_password, "role": "WAREHOUSE_MANAGER"})
+        "password": new_password, "role": "WAREHOUSE_MANAGER",
+        "page_permissions": {"/inventory": "READ"}})
     assert created.status_code == 201, created.text
     assert "password_hash" not in created.json()
+    duplicate_username = await admin_client.post("/api/v1/procurement/admin/users", json={
+        "username": "new.staff", "full_name": "Duplicate User", "email": "different@example.invalid",
+        "password": secrets.token_urlsafe(24), "role": "WAREHOUSE_MANAGER"})
+    assert duplicate_username.status_code == 409
+    duplicate_email = await admin_client.post("/api/v1/procurement/admin/users", json={
+        "username": "different.user", "full_name": "Duplicate Email", "email": "provisioned@example.invalid",
+        "password": secrets.token_urlsafe(24), "role": "WAREHOUSE_MANAGER"})
+    assert duplicate_email.status_code == 409
+    async with AsyncSessionFactory() as db:
+        assert (await db.get(StoreManagerUserModel, uuid.UUID(created.json()["id"]))).store_id is None
+    saved = created.json()["page_permissions"]
+    assert saved["/inventory"] == "READ"
+    assert {access for page, access in saved.items() if page != "/inventory"} == {"NONE"}
     await client.post("/api/v1/auth/logout")
     login = await client.post("/api/v1/auth/login", json={"username": "new.staff", "password": new_password})
     assert login.status_code == 200 and login.json()["roles"] == ["WAREHOUSE"]
+    assert login.json()["page_permissions"] == saved
+    assert (await client.get("/api/storage/inventory/stats")).status_code == 200
+    assert (await client.post("/api/storage/inventory/takeaway", json={})).status_code == 403
+    assert (await client.post("/api/v1/procurement/admin/users", json={})).status_code == 403
+    changed = await admin_client.patch(f"/api/v1/procurement/admin/users/{created.json()['id']}", json={
+        "page_permissions": {"/inventory": "WRITE"}})
+    assert changed.status_code == 200, changed.text
+    assert (await client.get("/api/v1/auth/me")).status_code == 401  # Permission changes revoke sessions.
+    relogin = await client.post("/api/v1/auth/login", json={"username": "new.staff", "password": new_password})
+    assert relogin.status_code == 200
+    assert (await client.post("/api/storage/inventory/takeaway", json={})).status_code == 422
+    assert (await client.delete("/api/v1/stores/not-a-store")).status_code == 403
+    no_access = await admin_client.patch(f"/api/v1/procurement/admin/users/{created.json()['id']}", json={
+        "page_permissions": {"/inventory": "NONE"}})
+    assert no_access.status_code == 200
+    assert (await client.get("/api/storage/inventory/stats")).status_code == 401
+    relogin = await client.post("/api/v1/auth/login", json={"username": "new.staff", "password": new_password})
+    assert relogin.status_code == 200
+    assert (await client.get("/api/storage/inventory/stats")).status_code == 403
+    disabled = await admin_client.patch(f"/api/v1/procurement/admin/users/{created.json()['id']}", json={"status": "INACTIVE"})
+    assert disabled.status_code == 200, disabled.text
+    assert (await client.get("/api/v1/auth/me")).status_code == 401
+    rejected = await client.post("/api/v1/auth/login", json={"username": "new.staff", "password": new_password})
+    assert rejected.status_code == 401
+
+
+async def test_staff_page_access_does_not_cross_roles(client, accounts):
+    account_id, password, _ = accounts
+    async with AsyncSessionFactory() as db:
+        admin = await db.get(StoreManagerUserModel, account_id)
+        admin.role = "ADMIN"
+        await db.commit()
+    async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test",
+                           headers={"Origin": "http://test"}) as admin_client:
+        assert (await signin(admin_client, password)).status_code == 200
+        staff_password = secrets.token_urlsafe(24)
+        account = {"username": "gate.staff", "full_name": "Gate Staff", "email": "gate.staff@example.invalid",
+                   "password": staff_password, "role": "GATE_SECURITY"}
+        rejected = await admin_client.post("/api/v1/procurement/admin/users", json={
+            **account, "page_permissions": {"/gate-entry": "WRITE", "/inventory": "WRITE"}})
+        assert rejected.status_code == 422
+        created = await admin_client.post("/api/v1/procurement/admin/users", json={
+            **account, "page_permissions": {"/gate-entry": "WRITE"}})
+        assert created.status_code == 201, created.text
+        await client.post("/api/v1/auth/login", json={"username": "gate.staff", "password": staff_password})
+        assert (await client.get("/api/storage/inventory/stats")).status_code == 403
 
 
 async def test_private_upload_ownership(client, supplier_accounts, tmp_path, monkeypatch):

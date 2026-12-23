@@ -10,6 +10,7 @@ transaction boundaries in the application layer, matching where
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import AsyncIterator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -33,6 +34,11 @@ AsyncSessionFactory = async_sessionmaker(
 )
 
 
+# Set per request by the access policy. A request admitted through Read Only page
+# access can never persist changes, even if a GET handler synchronises records.
+read_only_request: ContextVar[bool] = ContextVar("read_only_request", default=False)
+
+
 class UnitOfWork:
     """
     One transaction. Repositories are created lazily against `self.session`
@@ -52,15 +58,18 @@ class UnitOfWork:
     async def __aexit__(self, exc_type, exc, tb) -> None:
         assert self.session is not None
         try:
-            if exc_type is None and self.commit_on_exit:
+            if exc_type is None and self.commit_on_exit and not read_only_request.get():
                 await self.session.commit()
-            elif exc_type is not None:
+            else:
                 await self.session.rollback()
         finally:
             await self.session.close()
 
     async def commit(self) -> None:
         assert self.session is not None
+        if read_only_request.get():
+            await self.session.flush()  # Visible to this request only; rolled back on exit.
+            return
         await self.session.commit()
 
     async def rollback(self) -> None:

@@ -146,6 +146,7 @@ async def lifespan(app: FastAPI):
             ("shift_name", "VARCHAR(64) DEFAULT 'GENERAL'"),
             ("assembly_unit_code", "VARCHAR(64)"),
             ("page_permissions", "JSON NOT NULL DEFAULT '{}'::json"),
+            ("supplier_id", "UUID REFERENCES supplier(id) ON DELETE RESTRICT"),
             ("account_source", "VARCHAR(32) NOT NULL DEFAULT 'WAREHOUSE'"),
             ("auth_token_hash", "VARCHAR(128)"),
             ("last_login", "TIMESTAMP WITH TIME ZONE"),
@@ -158,6 +159,11 @@ async def lifespan(app: FastAPI):
                         f"ADD COLUMN IF NOT EXISTS {column_name} {column_type}"
                     )
                 )
+            # Global staff accounts are created before a store is assigned.
+            # Older local schemas may still have this column marked NOT NULL.
+            await connection.execute(text(
+                "ALTER TABLE IF EXISTS store_manager_user ALTER COLUMN store_id DROP NOT NULL"
+            ))
             await connection.execute(text("""
                 CREATE TABLE IF NOT EXISTS admin_audit_log (
                     id UUID PRIMARY KEY,

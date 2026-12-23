@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 from fastapi.security import HTTPBearer
 from sqlalchemy import func, or_, select
 
-from app.database.session import AsyncSessionFactory
+from app.database.session import AsyncSessionFactory, read_only_request
 from app.security.dependencies import get_current_user
 
 PUBLIC = {"/health", "/health/ready", "/api/v1/auth/login",
@@ -122,6 +122,28 @@ def required_permission(path, method, name):
     if path.startswith("/media/"):
         return "authenticated"
     return "*"  # New/unknown endpoints must receive an explicit policy.
+
+
+def enforce_page_access(request, user):
+    """Apply the administrator's per-page choices to accounts that have them.
+
+    Accounts without saved page permissions (created before page access existed, or
+    provisioned by a warehouse) keep the access of their role.
+    """
+    from app.security.modules import NONE, READ, endpoint_access
+    page_permissions = user.raw_claims.get("page_permissions") or {}
+    if not page_permissions or "*" in user.permissions:
+        return
+    route = request.scope["route"]
+    method = "GET" if request.method == "HEAD" else request.method
+    # Own notifications/navigation, and search whose results are filtered by page.
+    if route.name == "global_search" or required_permission(route.path, method, route.name) == "authenticated":
+        return
+    access = endpoint_access(page_permissions, f"{method} {route.path}")
+    if access == NONE:
+        raise HTTPException(403, "Your page access does not allow this action")
+    if access == READ:
+        read_only_request.set(True)
 
 
 async def supplier_access(request, user):
@@ -274,6 +296,7 @@ async def store_scope(request, user):
 
 async def enforce_access(request: Request):
     path = request.url.path
+    read_only_request.set(False)
     if path in PUBLIC:
         return
     credentials = await HTTPBearer(auto_error=False)(request)
@@ -285,6 +308,7 @@ async def enforce_access(request: Request):
         raise HTTPException(403, "Password change required")
     if path.startswith("/api/v1/auth/") or path == "/api/v1/procurement/auth/change-password" or path.startswith("/media/"):
         return
+    enforce_page_access(request, user)
     if "SUPPLIER" in user.roles:
         await supplier_access(request, user)
         return

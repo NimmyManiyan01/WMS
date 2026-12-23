@@ -5013,8 +5013,9 @@ async def change_password(payload: ChangePasswordRequest, user: CurrentUser = De
 
 
 from app.security.permissions import ROLE_PERMISSIONS
-ADMIN_ROLES = [{"value": role, "label": role.replace("_", " ").title()}
-               for role in sorted(ROLE_PERMISSIONS) if role != "SUPPLIER"]
+from app.security.modules import (
+    BUSINESS_ROLES, MODULES, can_open, normalize_page_permissions, role_pages)
+ASSIGNABLE_ROLES = {role for role, _ in BUSINESS_ROLES}
 
 
 def _require_admin(user: CurrentUser) -> None:
@@ -5026,19 +5027,36 @@ class AdminUserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=64)
     full_name: str = Field(..., min_length=2, max_length=128)
     email: str = Field(..., min_length=3, max_length=128)
-    password: str = Field(..., min_length=12, max_length=128)
+    password: str = Field(..., min_length=7, max_length=128)
     role: str = Field(..., max_length=64)
     shift_name: str | None = Field("GENERAL", max_length=64)
     assembly_unit_code: str | None = Field(None, max_length=64)
     page_permissions: dict[str, str] = Field(default_factory=dict)
+    supplier_id: uuid.UUID | None = None
+
+    @field_validator("username")
+    @classmethod
+    def clean_username(cls, value):
+        value = value.strip().lower()
+        if len(value) < 3:
+            raise ValueError("Username must contain at least 3 characters")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value):
+        value = value.strip().lower()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Enter a valid email address")
+        return value
 
     @field_validator("role")
     @classmethod
     def supported_role(cls, value):
-        from app.security.permissions import canonical_role, ROLE_PERMISSIONS
+        from app.security.permissions import canonical_role
         role = canonical_role(value)
-        if role not in ROLE_PERMISSIONS or role == "SUPPLIER":
-            raise ValueError("Choose a supported staff role; supplier accounts use supplier onboarding")
+        if role not in ASSIGNABLE_ROLES:
+            raise ValueError("Choose a supported staff role")
         return role
 
 
@@ -5046,17 +5064,51 @@ class AdminUserUpdate(BaseModel):
     username: str | None = Field(None, min_length=3, max_length=64)
     full_name: str | None = Field(None, min_length=2, max_length=128)
     email: str | None = Field(None, min_length=3, max_length=128)
-    password: str | None = Field(None, min_length=12, max_length=128)
+    password: str | None = Field(None, min_length=7, max_length=128)
     role: str | None = Field(None, max_length=64)
     shift_name: str | None = Field(None, max_length=64)
     assembly_unit_code: str | None = Field(None, max_length=64)
     page_permissions: dict[str, str] | None = None
+    supplier_id: uuid.UUID | None = None
     status: str | None = Field(None, max_length=32)
+
+    @field_validator("username")
+    @classmethod
+    def clean_username(cls, value):
+        if value is None:
+            return value
+        value = value.strip().lower()
+        if len(value) < 3:
+            raise ValueError("Username must contain at least 3 characters")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value):
+        if value is None:
+            return value
+        value = value.strip().lower()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Enter a valid email address")
+        return value
+
+    @field_validator("status")
+    @classmethod
+    def valid_status(cls, value):
+        if value is not None and value.upper() not in {"ACTIVE", "INACTIVE"}:
+            raise ValueError("Status must be ACTIVE or INACTIVE")
+        return value.upper() if value else value
 
     @field_validator("role")
     @classmethod
     def supported_role(cls, value):
-        return AdminUserCreate.supported_role(value) if value is not None else value
+        # Existing accounts may keep a role that is no longer offered; the handler checks changes.
+        from app.security.permissions import canonical_role, ROLE_PERMISSIONS
+        if value is None:
+            return value
+        if canonical_role(value) not in ROLE_PERMISSIONS:
+            raise ValueError("Choose a supported staff role")
+        return canonical_role(value)
 
 
 class AssemblyUnitCreate(BaseModel):
@@ -5078,7 +5130,44 @@ def _admin_user_response(account: StoreManagerUserModel) -> dict:
         "page_permissions": account.page_permissions or {}, "status": account.status,
         "last_login": account.last_login, "can_manage_status": True,
         "source": getattr(account, "account_source", "WAREHOUSE"),
+        "supplier_id": str(account.supplier_id) if account.supplier_id else None,
     }
+
+
+def _page_permissions_for(role: str, requested: dict[str, str]) -> dict[str, str]:
+    try:
+        return normalize_page_permissions(role, requested)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+async def _staff_supplier(uow: UnitOfWork, role: str, supplier_id: uuid.UUID | None) -> uuid.UUID | None:
+    """Supplier accounts must belong to a real, active company; other roles to none."""
+    if role != "SUPPLIER":
+        return None
+    supplier = await uow.session.get(SupplierModel, supplier_id) if supplier_id else None
+    if not supplier or supplier.status.upper() != "ACTIVE":
+        raise HTTPException(status_code=422, detail="Select an active supplier company for this account")
+    return supplier.id
+
+
+async def _ensure_unique_login(uow: UnitOfWork, username: str | None, email: str | None,
+                               account_id: uuid.UUID | None = None) -> None:
+    exclude_id = account_id or uuid.UUID(int=0)
+    if username and await uow.session.scalar(select(StoreManagerUserModel.id).where(
+        func.lower(StoreManagerUserModel.username) == username,
+        StoreManagerUserModel.id != exclude_id).limit(1)):
+        raise HTTPException(status_code=409, detail="That username is already in use")
+    if email and await uow.session.scalar(select(StoreManagerUserModel.id).where(
+        func.lower(StoreManagerUserModel.email) == email,
+        StoreManagerUserModel.id != exclude_id).limit(1)):
+        raise HTTPException(status_code=409, detail="That email address is already in use")
+    # Supplier portal logins share the sign-in form, so a clash would lock both accounts out.
+    if username:
+        taken = await uow.session.scalar(select(SupplierUserModel.id).where(
+            func.lower(SupplierUserModel.username) == username).limit(1))
+        if taken:
+            raise HTTPException(status_code=409, detail="That username is already used by a supplier account")
 
 
 def _assembly_unit_response(unit: AssemblyUnitModel) -> dict:
@@ -5088,8 +5177,17 @@ def _assembly_unit_response(unit: AssemblyUnitModel) -> dict:
 
 @router.get("/admin/roles")
 async def list_admin_roles(user: CurrentUser = Depends(get_current_user)) -> list[dict]:
+    """Business roles with the pages and default access each one starts from."""
     _require_admin(user)
-    return ADMIN_ROLES
+    return [{"value": role, "label": label, "pages": role_pages(role)} for role, label in BUSINESS_ROLES]
+
+
+@router.get("/admin/roles/{role}/pages")
+async def list_admin_role_pages(role: str, user: CurrentUser = Depends(get_current_user)) -> list[dict]:
+    """Pages of any role, including ones kept only for existing accounts."""
+    _require_admin(user)
+    from app.security.permissions import canonical_role
+    return role_pages(canonical_role(role))
 
 
 @router.get("/admin/users")
@@ -5114,32 +5212,37 @@ async def create_admin_user(payload: AdminUserCreate, uow: UnitOfWork = Depends(
                             user: CurrentUser = Depends(get_current_user)) -> dict:
     _require_admin(user)
     clean_username, clean_email = payload.username.strip().lower(), payload.email.strip().lower()
-    duplicate = await uow.session.execute(select(StoreManagerUserModel).where(or_(
-        func.lower(StoreManagerUserModel.username) == clean_username,
-        func.lower(StoreManagerUserModel.email) == clean_email,
-    )))
-    if duplicate.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="That username or email is already in use")
-    store = (await uow.session.execute(select(StoreModel).order_by(StoreModel.created_at.asc()))).scalars().first()
-    if not store:
-        raise HTTPException(status_code=409, detail="Create a store before creating staff accounts")
+    page_permissions = _page_permissions_for(payload.role, payload.page_permissions)
+    supplier_id = await _staff_supplier(uow, payload.role, payload.supplier_id)
+    await _ensure_unique_login(uow, clean_username, clean_email)
     count = (await uow.session.execute(select(func.count()).select_from(StoreManagerUserModel))).scalar_one()
     employee_id = f"EMP-{count + 1:05d}"
     while (await uow.session.execute(select(StoreManagerUserModel.id).where(StoreManagerUserModel.employee_id == employee_id))).first():
         count += 1
         employee_id = f"EMP-{count + 1:05d}"
     account = StoreManagerUserModel(
-        store_id=store.id, employee_id=employee_id, username=clean_username,
+        store_id=None, employee_id=employee_id, username=clean_username,
         full_name=payload.full_name.strip(), email=clean_email,
         password_hash=hash_password(payload.password), role=payload.role,
         applications=["WMS"], shift_name=payload.shift_name,
-        assembly_unit_code=payload.assembly_unit_code, page_permissions=payload.page_permissions,
-        status="ACTIVE", account_source="ADMIN",
+        assembly_unit_code=payload.assembly_unit_code, page_permissions=page_permissions,
+        status="ACTIVE", account_source="ADMIN", supplier_id=supplier_id,
     )
     uow.session.add(account)
     from app.modules.store.infrastructure.persistence.models import AdminAuditLogModel
-    uow.session.add(AdminAuditLogModel(actor=user.username, action="USER_CREATED", target_type="USER", target_id=str(account.id), target_name=account.username, details={"role": account.role, "employee_id": account.employee_id}))
-    await uow.session.flush(); await uow.commit()
+    uow.session.add(AdminAuditLogModel(actor=user.username, action="USER_CREATED", target_type="USER", target_id=str(account.id), target_name=account.username, details={"role": account.role, "employee_id": account.employee_id, "page_permissions": account.page_permissions or {}}))
+    try:
+        await uow.session.flush(); await uow.commit()
+    except IntegrityError as error:
+        await uow.rollback()
+        constraint = getattr(getattr(error, "orig", None), "constraint_name", "") or ""
+        if "username" in constraint:
+            detail = "That username is already in use"
+        elif "email" in constraint:
+            detail = "That email address is already in use"
+        else:
+            detail = "The account conflicts with an existing record. Please check the username and email."
+        raise HTTPException(status_code=409, detail=detail) from error
     return _admin_user_response(account)
 
 
@@ -5150,23 +5253,50 @@ async def update_admin_user(user_id: uuid.UUID, payload: AdminUserUpdate,
     _require_admin(user)
     account = await uow.session.get(StoreManagerUserModel, user_id)
     if not account: raise HTTPException(status_code=404, detail="User not found")
-    changes = payload.model_dump(exclude_unset=True)
+    from app.security.permissions import canonical_role
+    changes = {key: value for key, value in payload.model_dump(exclude_unset=True).items()
+               if value is not None or key in {"shift_name", "assembly_unit_code"}}
     password = changes.pop("password", None)
+    current_role = canonical_role(account.role)
+    role = changes.get("role", current_role)
+    if role == current_role:
+        changes.pop("role", None)  # Keep the stored spelling, e.g. "Store Manager".
+    elif role not in ASSIGNABLE_ROLES:
+        raise HTTPException(status_code=422, detail="Choose a supported staff role")
+    if "page_permissions" in changes:
+        changes["page_permissions"] = _page_permissions_for(role, changes["page_permissions"])
+    elif role != current_role and account.page_permissions:
+        # Keep only what also exists for the new role; everything else becomes No Access.
+        allowed = {page["path"] for page in role_pages(role)}
+        changes["page_permissions"] = _page_permissions_for(role, {
+            page: access for page, access in account.page_permissions.items() if page in allowed})
+    if role != current_role or "supplier_id" in changes:
+        changes["supplier_id"] = await _staff_supplier(uow, role, changes.get("supplier_id") or account.supplier_id)
+    await _ensure_unique_login(uow, changes.get("username"), changes.get("email"), account.id)
+    access_changed = password is not None or any(
+        key in changes and changes[key] != getattr(account, key)
+        for key in ("role", "page_permissions", "status", "supplier_id"))
     if password: account.password_hash = hash_password(password)
     for key, value in changes.items():
-        if key in {"username", "email"} and value: value = value.strip().lower()
-        if key == "status" and value: value = value.upper()
         setattr(account, key, value)
-    if password or str(account.status).upper() != "ACTIVE":
+    if access_changed:
         from app.security.sessions import revoke_account_sessions
         await revoke_account_sessions(uow.session, account.id, "staff")
     from app.modules.store.infrastructure.persistence.models import AdminAuditLogModel
-    uow.session.add(AdminAuditLogModel(actor=user.username, action="USER_STATUS_CHANGED" if "status" in changes else "USER_UPDATED", target_type="USER", target_id=str(account.id), target_name=account.username, details={key: value for key, value in changes.items() if key != "password_hash"}))
+    uow.session.add(AdminAuditLogModel(actor=user.username, action="USER_STATUS_CHANGED" if "status" in changes else "USER_UPDATED", target_type="USER", target_id=str(account.id), target_name=account.username, details={key: str(value) if isinstance(value, uuid.UUID) else value for key, value in changes.items()}))
     account.updated_at = datetime.now(timezone.utc)
     try:
         await uow.session.flush(); await uow.commit()
-    except IntegrityError:
-        raise HTTPException(status_code=409, detail="That username or email is already in use")
+    except IntegrityError as error:
+        await uow.rollback()
+        constraint = getattr(getattr(error, "orig", None), "constraint_name", "") or ""
+        if "username" in constraint:
+            detail = "That username is already in use"
+        elif "email" in constraint:
+            detail = "That email address is already in use"
+        else:
+            detail = "The account conflicts with an existing record. Please check the username and email."
+        raise HTTPException(status_code=409, detail=detail) from error
     return _admin_user_response(account)
 
 
@@ -5342,6 +5472,9 @@ async def global_search(
 
 
 
+        page_permissions = _user.raw_claims.get("page_permissions") or {}
+        if page_permissions and "*" not in _user.permissions:
+            results = [item for item in results if can_open(page_permissions, item["link"].split("?")[0])]
         return {"results": results}
     except Exception as e:
         logger.error(f"Global search failed: {e}", exc_info=True)
@@ -5360,104 +5493,6 @@ async def get_user_navigation(
     role_str = roles[0] if roles else "WAREHOUSE"
     if "GRN" in roles or user.username.lower() in ("grn", "grn_manager", "operations_manager", "grn_officer"):
         role_str = "GRN"
-
-    modules = {
-        "GRN": {
-            "module_label": "GRN Operations",
-            "items": [
-                {"label": "GRN Operations Dashboard", "to": "/grn", "search": {"tab": "dashboard"}, "icon": "LayoutDashboard"},
-                {"label": "GRN Records History", "to": "/grn", "search": {"tab": "records"}, "icon": "ClipboardList"},
-                {"label": "Material Receiving", "to": "/grn", "search": {"tab": "wizard", "page": 2}, "icon": "PackageCheck"},
-                {"label": "Quality & Photos", "to": "/grn", "search": {"tab": "wizard", "page": 3}, "icon": "AlertTriangle"},
-                {"label": "Batch Allocation", "to": "/grn", "search": {"tab": "wizard", "page": 4}, "icon": "Boxes"},
-                {"label": "Documents & Posting", "to": "/grn", "search": {"tab": "wizard", "page": 5}, "icon": "FileText"},
-                {"label": "Batch QR Code Labels", "to": "/grn", "search": {"tab": "wizard", "page": 6}, "icon": "QrCode"},
-            ]
-        },
-        "STORE_MANAGER": {
-            "module_label": "Store Management",
-            "items": [
-                {"label": "My Store", "to": "/my-store", "icon": "Store"},
-                {"label": "Material Master", "to": "/warehouse/materials", "icon": "Database"},
-                {"label": "Inventory", "to": "/inventory", "icon": "Boxes"},
-                {"label": "Putaway Tasks", "to": "/putaway-tasks", "icon": "PackageCheck"},
-                {"label": "Assembly Requisitions", "to": "/warehouse/assembly-requisitions", "icon": "ClipboardList"},
-                {"label": "Damage & Quarantine", "to": "/warehouse/quarantine", "icon": "ShieldAlert"},
-            ]
-        },
-        "WAREHOUSE": {
-            "module_label": "Warehouse Operations",
-            "items": [
-                {"label": "Dashboard", "to": "/warehouse-dashboard", "icon": "LayoutDashboard"},
-                {"label": "Store Master", "to": "/warehouse/stores", "icon": "Building2"},
-                {"label": "Material Master", "to": "/warehouse/materials", "icon": "Database"},
-                {"label": "Inventory", "to": "/inventory", "icon": "Boxes"},
-                {"label": "Putaway Tasks", "to": "/putaway-tasks", "icon": "PackageCheck"},
-                {"label": "Material Requests", "to": "/warehouse/material-requests", "icon": "ClipboardList"},
-                {"label": "Assembly Requisitions", "to": "/warehouse/assembly-requisitions", "icon": "ClipboardList"},
-                {"label": "Finished Goods Requests", "to": "/warehouse/finished-goods-requests", "icon": "Boxes"},
-                {"label": "Vehicle Exit", "to": "/vehicle-exit", "icon": "LogOut"},
-                {"label": "Dock Management", "to": "/dock-management", "icon": "Warehouse"},
-                {"label": "Dock / Receiving", "to": "/receiving", "icon": "PackageCheck"},
-                {"label": "GRN", "to": "/grn", "icon": "FileCheck2"},
-                {"label": "Damage & Quarantine", "to": "/warehouse/quarantine", "icon": "ShieldAlert"},
-            ]
-        },
-        "PROCUREMENT": {
-            "module_label": "Procurement Portal",
-            "items": [
-                {"label": "Dashboard", "to": "/procurement-dashboard", "icon": "LayoutDashboard"},
-                {"label": "Suppliers", "to": "/master-data", "icon": "Building2"},
-                {"label": "Finished Goods Requests", "to": "/procurement/finished-goods", "icon": "Boxes"},
-                {"label": "Material Requests", "to": "/procurement/material-requests", "icon": "ClipboardList"},
-                {"label": "RFQs", "to": "/procurement/rfqs", "icon": "FileQuestion"},
-                {"label": "Quotations", "to": "/procurement/quotations", "icon": "FileBadge"},
-                {"label": "Purchase Orders", "to": "/procurement/purchase-orders", "icon": "FileText"},
-                {"label": "ASNs", "to": "/procurement/asns", "icon": "Truck"},
-                {"label": "Reports", "to": "/procurement/reports", "icon": "BarChart3"},
-            ]
-        },
-        "SUPPLIER": {
-            "module_label": "Supplier Portal",
-            "items": [
-                {"label": "Dashboard", "to": "/supplier-dashboard", "icon": "LayoutDashboard"},
-                {"label": "Quotation Portal", "to": "/submit-quotation", "icon": "FileBadge"},
-                {"label": "ASNs", "to": "/supplier/asns/new", "icon": "Truck"},
-                {"label": "Quality Issues", "to": "/supplier/quality-issues", "icon": "AlertTriangle"},
-                {"label": "Damage Claims", "to": "/damage-claims", "icon": "FileCheck2"},
-            ]
-        },
-        "FINANCE": {
-            "module_label": "Finance Portal",
-            "items": [
-                {"label": "Dashboard", "to": "/finance-dashboard", "icon": "LayoutDashboard"},
-                {"label": "Pending Approvals", "to": "/finance/approvals", "icon": "FileCheck2"},
-            ]
-        },
-        "GATE_SECURITY": {
-            "module_label": "Gate Security Portal",
-            "items": [
-                {"label": "Dashboard", "to": "/gate-dashboard", "icon": "LayoutDashboard"},
-                {"label": "Gate Entry", "to": "/gate-entry", "icon": "DoorOpen"},
-                {"label": "Vehicle Exit", "to": "/vehicle-exit", "icon": "LogOut"},
-                {"label": "Unscheduled Arrivals", "to": "/unscheduled-arrivals", "icon": "FileQuestion"},
-                {"label": "Replacement Claims", "to": "/damage-claims", "icon": "AlertTriangle"},
-            ]
-        },
-        "ASSEMBLY_MANAGER": {
-            "module_label": "Assembly Portal",
-            "items": [
-                {"label": "Dashboard", "to": "/assembly-dashboard", "icon": "LayoutDashboard"},
-                {"label": "Assembly Orders", "to": "/assembly-orders", "icon": "Factory"},
-                {"label": "Finished Goods Requests", "to": "/assembly/finished-goods-requests", "icon": "ClipboardList"},
-                {"label": "Material Requests", "to": "/assembly/requests", "icon": "ClipboardList"},
-                {"label": "Material/Pickup Status", "to": "/assembly-material-issues", "icon": "PackageCheck"},
-                {"label": "Production", "to": "/assembly-progress", "icon": "ListOrdered"},
-                {"label": "Finished Goods", "to": "/assembly-finished-goods", "icon": "Boxes"},
-                {"label": "Genealogy", "to": "/assembly-genealogy", "icon": "GitFork"},
-            ]
-        }
-    }
 
     unread_count = 0
     try:
@@ -5478,15 +5513,18 @@ async def get_user_navigation(
     except Exception:
         pass
 
-    active_module = modules.get(role_str, modules["WAREHOUSE"])
+    active_module = MODULES.get(role_str, MODULES["WAREHOUSE"])
+    page_permissions = user.raw_claims.get("page_permissions") or {}
+    items = [item for item in active_module["items"]
+             if not page_permissions or can_open(page_permissions, item["to"])]
 
     return {
         "username": user.username,
         "roles": roles,
         "active_role": role_str,
         "module_label": active_module["module_label"],
-        "navigation": active_module["items"],
-        "all_modules": modules,
+        "navigation": items,
+        "all_modules": MODULES,
         "unread_notifications": unread_count,
     }
 

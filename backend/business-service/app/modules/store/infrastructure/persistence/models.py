@@ -159,6 +159,9 @@ class StoreManagerUserModel(Base):
     assembly_unit_code: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     page_permissions: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     account_source: Mapped[str] = mapped_column(String(32), nullable=False, default="WAREHOUSE", index=True)
+    # Set only for supplier-role staff: the company whose records the account may see.
+    supplier_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID, ForeignKey("supplier.id", ondelete="RESTRICT"), nullable=True, index=True)
     auth_token_hash: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="ACTIVE", index=True)

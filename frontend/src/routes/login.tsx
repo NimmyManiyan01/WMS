@@ -311,8 +311,8 @@ function LoginPage() {
             <div className="space-y-1.5">
               {initialAccount && (
               <div className="space-y-2">
-                <Label htmlFor="new-password">Set permanent password (12–128 characters)</Label>
-                <Input id="new-password" type="password" autoComplete="new-password" minLength={12} maxLength={128}
+                <Label htmlFor="new-password">Set permanent password (7–128 characters)</Label>
+                <Input id="new-password" type="password" autoComplete="new-password" minLength={7} maxLength={128}
                   value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required />
               </div>
             )}

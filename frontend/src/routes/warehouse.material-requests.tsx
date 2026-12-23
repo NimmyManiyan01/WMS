@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { useEffect, useState, useMemo } from "react";
 import {
   ClipboardList,
@@ -110,7 +110,9 @@ export const Route = createFileRoute("/warehouse/material-requests")({
       items_json: search.items_json as string | undefined,
     };
   },
-  component: WarehouseMaterialRequests,
+  // Exported and shared with the Assembly route; a private component here is split into its
+  // own chunk and leaves that route without it.
+  component: () => <MaterialRequestsPage />,
 });
 
 // Assembly reuses the canonical material-request workflow through its own route.
@@ -302,7 +304,7 @@ function MaterialMasterSearchCombobox({
 }
 
 function WarehouseMaterialRequests() {
-  const searchParams = Route.useSearch();
+  const searchParams = useSearch({ strict: false }) as MaterialRequestSearch;
   const [requests, setRequests] = useState<any[]>([]);
   const [masterMaterials, setMasterMaterials] = useState<any[]>([]);
   const [warehouses, setWarehouses] = useState<string[]>([]);
