@@ -28,7 +28,7 @@ from app.modules.dispatch.infrastructure.persistence.repository_impl import (
     SQLAlchemyVehicleRepository,
 )
 from app.modules.dispatch.infrastructure.persistence.models import DispatchModel, DriverModel, VehicleModel, DispatchGateExceptionModel
-from app.modules.dispatch.infrastructure.inventory import lock_dispatch, reserve_inventory, settle_inventory
+from app.modules.dispatch.infrastructure.inventory import lock_dispatch, reserve_inventory, settle_inventory, use_stored_goods
 from app.modules.dispatch.infrastructure.api.schemas import (
     DispatchOrderResponse,
     DispatchItemResponse,
@@ -308,6 +308,7 @@ async def create_dispatch(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Dispatch items and quantity must match the released finished goods request",
                 )
+            await use_stored_goods(db, source_request, cmd)
         assigned_driver = None
         assigned_vehicle = None
         for selected_id, model_type, label in ((cmd.driver_id, DriverModel, "Driver"), (cmd.vehicle_id, VehicleModel, "Vehicle")):

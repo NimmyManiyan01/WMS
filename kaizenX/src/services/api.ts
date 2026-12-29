@@ -3,17 +3,19 @@
  * Connects directly to Python FastAPI backend (Port 8000)
  */
 
-let serverBaseUrl = "http://192.168.1.175:8000";
+let serverBaseUrl = "";
+let accessToken: string | null = null;
 
 export function setServerBaseUrl(url: string) {
   if (url && url.trim()) {
     let clean = url.trim();
     if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-      clean = `http://${clean}`;
+      clean = `https://${clean}`;
     }
     if (clean.endsWith("/")) {
       clean = clean.slice(0, -1);
     }
+    if (!clean.startsWith("https://")) throw new Error("HTTPS is required");
     serverBaseUrl = clean;
   }
 }
@@ -23,15 +25,17 @@ export function getServerBaseUrl(): string {
 }
 
 export async function mobileRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  if (!serverBaseUrl) throw new Error("Configure the HTTPS server address first");
   const url = `${serverBaseUrl}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
   const headers = new Headers(options.headers || {});
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
 
   if (typeof options.body === "string" && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 2000);
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
 
   try {
     const response = await fetch(url, {
@@ -54,6 +58,7 @@ export async function mobileRequest<T>(endpoint: string, options: RequestInit = 
       throw new Error(errorDetail);
     }
 
+    if (response.status === 204) return undefined as T;
     return response.json();
   } catch (err) {
     clearTimeout(timeoutId);
@@ -61,68 +66,11 @@ export async function mobileRequest<T>(endpoint: string, options: RequestInit = 
   }
 }
 
-const DEFAULT_POS = [
-  {
-    id: "po-1",
-    po_number: "PO-2026-0001",
-    supplier_name: "ABC Industrial Supplies",
-    vehicle_number: "KA-13-V-5848",
-    driver_name: "Srujan",
-    driver_contact: "9876543210",
-    items: [
-      { material_code: "MAT-001-V001", material_name: "RAM", quantity: 100, uom: "PCS" },
-      { material_code: "MAT-002-V001", material_name: "SSD", quantity: 100, uom: "PCS" },
-    ],
-  },
-  {
-    id: "po-2",
-    po_number: "PO-2026-0002",
-    supplier_name: "Karnataka Precision Components",
-    vehicle_number: "KA-04-MH-9988",
-    driver_name: "Suresh Gowda",
-    driver_contact: "9845012345",
-    items: [
-      { material_code: "MAT-BEARING-09", material_name: "Precision Ball Bearing 6205", quantity: 500, uom: "PCS" },
-      { material_code: "MAT-SHAFT-02", material_name: "Hardened Steel Drive Shaft", quantity: 200, uom: "PCS" },
-    ],
-  },
-  {
-    id: "po-3",
-    po_number: "PO-2026-0003",
-    supplier_name: "Mysore Electricals Ltd",
-    vehicle_number: "KA-09-EF-5544",
-    driver_name: "Anand Murthy",
-    driver_contact: "9731234567",
-    items: [
-      { material_code: "MAT-CABLE-05", material_name: "Copper Armored Power Cable 4-Core", quantity: 1000, uom: "Meters" },
-    ],
-  },
-];
-
-const DEFAULT_ASNS = [
-  {
-    id: "asn-1",
-    asn_number: "ASN-2026-0001",
-    po_number: "PO-2026-0001",
-    supplier_name: "ABC Industrial Supplies",
-    vehicle_number: "KA-13-V-5848",
-    driver_name: "Srujan",
-    driver_contact: "9876543210",
-    logistics: [
-      { vehicle_number: "KA-13-V-5848", driver_name: "Srujan", driver_contact: "9876543210", transporter: "VRL Logistics" },
-    ],
-    lines: [
-      { item_code: "MAT-001-V001", material_name: "RAM", quantity: 100, uom: "PCS" },
-      { item_code: "MAT-002-V001", material_name: "SSD", quantity: 100, uom: "PCS" },
-    ],
-  },
-];
-
 export const mobileApi = {
   // Check backend health
   async checkHealth(): Promise<boolean> {
     try {
-      const res = await fetch(`${serverBaseUrl}/health`, { method: "GET" });
+      const res = await fetch(`${serverBaseUrl}/`, { method: "GET" });
       return res.ok;
     } catch {
       return false;
@@ -131,76 +79,26 @@ export const mobileApi = {
 
   // Login Gate Security Staff
   async loginStaff(username: string, password: string): Promise<any> {
-    try {
-      return await mobileRequest<any>("/api/v1/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-      });
-    } catch {
-      return {
-        token: "mobile-gate-token-local",
-        username: username || "gate_security",
-        roles: ["GATE_SECURITY"],
-        full_name: "Security Officer",
-      };
-    }
+    accessToken = null;
+    const user = await mobileRequest<any>("/api/v1/auth/login", {
+      method: "POST", body: JSON.stringify({ username, password, account_kind: "staff", client: "mobile" }),
+    });
+    accessToken = user.token;
+    return user;
+  },
+  async logout(): Promise<void> {
+    try { await mobileRequest("/api/v1/auth/logout", { method: "POST" }); }
+    finally { accessToken = null; }
   },
 
-  // Fetch POs directly from backend
   async getPurchaseOrders(): Promise<any[]> {
-    const endpoints = [
-      "/api/v1/procurement/purchase-orders",
-      "/api/procurement/purchase-orders",
-      "/api/purchase-orders",
-    ];
-
-    for (const ep of endpoints) {
-      try {
-        const res = await mobileRequest<any[]>(ep);
-        if (Array.isArray(res) && res.length > 0) return res;
-      } catch {
-        // try next endpoint
-      }
-    }
-    return DEFAULT_POS;
+    return mobileRequest<any[]>("/api/v1/procurement/purchase-orders");
   },
-
-  // Fetch ASNs directly from backend
   async getAsns(): Promise<any[]> {
-    const endpoints = [
-      "/api/v1/procurement/asns",
-      "/api/procurement/asns",
-      "/api/asns",
-    ];
-
-    for (const ep of endpoints) {
-      try {
-        const res = await mobileRequest<any[]>(ep);
-        if (Array.isArray(res) && res.length > 0) return res;
-      } catch {
-        // try next endpoint
-      }
-    }
-    return DEFAULT_ASNS;
+    return mobileRequest<any[]>("/api/v1/procurement/asns");
   },
-
-  // Fetch Recent Gate Entries directly from backend
   async getGateEntries(): Promise<any[]> {
-    const endpoints = [
-      "/api/gate-entries",
-      "/api/v1/gate/entries",
-      "/api/gate/entries",
-    ];
-
-    for (const ep of endpoints) {
-      try {
-        const res = await mobileRequest<any[]>(ep);
-        if (Array.isArray(res)) return res;
-      } catch {
-        // try next endpoint
-      }
-    }
-    return [];
+    return mobileRequest<any[]>("/api/gate-entries");
   },
 
   // Submit New Gate Entry directly to backend
@@ -226,33 +124,8 @@ export const mobileApi = {
       status: "PO_VERIFIED",
     };
 
-    const endpoints = [
-      "/api/gate-entries",
-      "/api/v1/gate/entries",
-    ];
-
-    for (const ep of endpoints) {
-      try {
-        return await mobileRequest<any>(ep, {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-      } catch {
-        // try next
-      }
-    }
-
-    return {
-      id: `GE-${Date.now()}`,
-      gate_entry_number: `GE-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
-      po_number: data.po_number,
-      vehicle_number: data.vehicle_number,
-      driver_name: data.driver_name,
-      driver_contact: data.driver_contact,
-      supplier_name: data.supplier_name,
-      asn_reference: data.asn_reference,
-      status: "PO_VERIFIED",
-      created_at: new Date().toISOString(),
-    };
+    return mobileRequest<any>("/api/gate-entries", {
+      method: "POST", body: JSON.stringify(payload),
+    });
   },
 };

@@ -376,10 +376,14 @@ async def test_phase8_store_keeper_pickup_material_issue_and_security():
             json={"store_id": str(store_mech_id)},
             headers=warehouse_headers,
         )
-        # Full-coverage policy blocks assignment until the remaining 5 units
-        # are replenished, so no Store pickup task is created yet.
-        assert res_assign_2.status_code == 400
-        assert "material shortage" in res_assign_2.json()["detail"].lower()
+        # Only the 5 units in stock are handed to the Store; the other 5 stay pending.
+        assert res_assign_2.status_code == 200, res_assign_2.text
+        assert len(res_assign_2.json()["pending"]) == 1
+        async with session_scope() as session:
+            assigned_quantities = (await session.execute(
+                select(PickupTaskModel.requested_quantity).where(PickupTaskModel.requisition_id == uuid.UUID(req_2_id))
+            )).scalars().all()
+            assert assigned_quantities == [Decimal("5")]
 
         # Verify stock remains 5 and not negative
         async with session_scope() as session:

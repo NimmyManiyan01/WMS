@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { Html } from "@react-three/drei";
+import { JourneyHtml } from "../JourneyHtml";
 import * as THREE from "three";
 
 function Block({ p, s, color = "#475569" }: { p: [number, number, number]; s: [number, number, number]; color?: string }) {
@@ -78,6 +78,6 @@ export function PumpAssemblyCell({ position }: { position: [number, number, numb
     <mesh ref={scan} position={[0, 1.9, 0]}><planeGeometry args={[1.3, 1.2]} /><meshBasicMaterial color="#22d3ee" transparent opacity={0.2} side={THREE.DoubleSide} depthWrite={false} /></mesh>
     <Operator position={[-2.55, 0.05, 1.3]} rotation={0.7} />
     <Operator position={[2.55, 0.05, 1.3]} rotation={-0.7} quality />
-    <Html position={[0, 3.85, 0]} center distanceFactor={10} zIndexRange={[30, 0]}><div className="pointer-events-none w-72 rounded-lg border border-cyan-400/50 bg-slate-950/90 p-3 text-center font-mono"><div className="text-sm font-bold text-white">PUMP-100 · AUTOMATED ASSEMBLY</div><div ref={label} className="mt-2 text-[10px] text-cyan-300">CASING / IMPELLER FEED</div><div className="mt-1 text-[9px] text-slate-400">ILLUSTRATIVE CYCLE · OPERATOR SUPERVISED</div></div></Html>
+    <JourneyHtml position={[0, 3.85, 0]} center distanceFactor={10} zIndexRange={[30, 0]}><div className="pointer-events-none w-72 rounded-lg border border-cyan-400/50 bg-slate-950/90 p-3 text-center font-mono"><div className="text-sm font-bold text-white">PUMP-100 · AUTOMATED ASSEMBLY</div><div ref={label} className="mt-2 text-[10px] text-cyan-300">CASING / IMPELLER FEED</div><div className="mt-1 text-[9px] text-slate-400">ILLUSTRATIVE CYCLE · OPERATOR SUPERVISED</div></div></JourneyHtml>
   </group>;
 }

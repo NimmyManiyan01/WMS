@@ -416,9 +416,14 @@ async def test_phase9_inventory_control_and_stock_ledger_full_lifecycle():
             json={"store_id": str(store_mech_id)},
             headers=warehouse_headers,
         )
-        # Full-coverage policy prevents assignment while 5 units are short.
-        assert res_assign_over.status_code == 400, res_assign_over.text
-        assert "material shortage" in res_assign_over.json()["detail"].lower()
+        # Only the 75 available units are handed to the Store; the other 5 stay pending.
+        assert res_assign_over.status_code == 200, res_assign_over.text
+        assert len(res_assign_over.json()["pending"]) == 1
+        async with session_scope() as session:
+            assigned_quantities = (await session.execute(
+                select(PickupTaskModel.requested_quantity).where(PickupTaskModel.requisition_id == uuid.UUID(req_over_id))
+            )).scalars().all()
+            assert assigned_quantities == [Decimal("75")]
 
         # Verify Available stock strictly remains 75 (never negative)
         async with session_scope() as session:

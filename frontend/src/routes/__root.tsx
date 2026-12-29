@@ -19,6 +19,10 @@ import { redirect } from "@tanstack/react-router";
 // Routes that do not require authentication
 const publicRoutes = new Set(["/login", "/"]);
 
+function isPublicRoute(pathname: string): boolean {
+  return publicRoutes.has(pathname) || pathname.startsWith("/q/") || pathname.startsWith("/po/");
+}
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -106,11 +110,11 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   }),
   // The guard below runs in the browser only and is not repeated for a page the server
   // already rendered, so protected pages must not be server-rendered.
-  ssr: ({ location }) => publicRoutes.has(location.pathname),
+  ssr: ({ location }) => isPublicRoute(location.pathname),
   beforeLoad: async ({ location }) => {
     if (typeof window === "undefined") return {};
 
-    if (publicRoutes.has(location.pathname)) return {};
+    if (isPublicRoute(location.pathname)) return {};
     try {
       const user = await api.currentUser();
       const rememberMe = localStorage.getItem("auth_session_present") !== null;

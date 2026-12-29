@@ -18,8 +18,8 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
-  const [username, setUsername] = useState("gate_security");
-  const [password, setPassword] = useState("password123");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [serverIp, setServerIp] = useState(getServerBaseUrl());
   const [showConfig, setShowConfig] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -39,23 +39,8 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
       onLoginSuccess(user);
     } catch (e: any) {
       setLoading(false);
-      // Fallback offline login for physical mobile phone testing
-      onLoginSuccess({
-        token: "mobile-gate-token",
-        username: username.trim() || "gate_security",
-        roles: ["GATE_SECURITY"],
-        full_name: "Security Officer",
-      });
+      Alert.alert("Login failed", e?.message || "Check your credentials and server connection.");
     }
-  };
-
-  const handleOfflineQuickLogin = () => {
-    onLoginSuccess({
-      token: "mobile-gate-token-offline",
-      username: "gate_security",
-      roles: ["GATE_SECURITY"],
-      full_name: "Security Officer (Mobile Offline)",
-    });
   };
 
   return (
@@ -159,12 +144,6 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
           </TouchableOpacity>
 
           {/* Instant Local Offline Login Button */}
-          <TouchableOpacity
-            style={styles.offlineBtn}
-            onPress={handleOfflineQuickLogin}
-          >
-            <Text style={styles.offlineBtnText}>⚡ OFFLINE / LOCAL TEST LOGIN</Text>
-          </TouchableOpacity>
         </View>
 
         <Text style={styles.footerText}>© 2026 Kaizentrix Global Solutions • KaizenX Mobile</Text>

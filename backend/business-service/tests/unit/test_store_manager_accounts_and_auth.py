@@ -128,7 +128,7 @@ async def seeded_stores():
 
 @pytest.mark.asyncio
 async def test_store_manager_creation_authorization(client: AsyncClient, seeded_stores):
-    """Only an administrator can create a Store Manager account."""
+    """Warehouse managers can create a Store Manager account; store managers cannot."""
     store1 = seeded_stores["store1"]
     new_emp_id = f"EMP-TEST-{uuid.uuid4().hex[:6].upper()}"
     new_uname = f"mgr_test_{uuid.uuid4().hex[:6]}"
@@ -144,11 +144,9 @@ async def test_store_manager_creation_authorization(client: AsyncClient, seeded_
         "status": "ACTIVE",
     }
 
-    # 1. Warehouse user is rejected; an administrator creates the manager -> 201 Created
+    # 1. The warehouse manager creates the store manager -> 201 Created
     headers_wh = {"Authorization": "Bearer mock-jwt-warehouse-token"}
-    assert (await client.post("/api/v1/stores/managers", json=payload, headers=headers_wh)).status_code == 403
-    headers_admin = {"Authorization": "Bearer mock-jwt-admin-token"}
-    resp_create = await client.post("/api/v1/stores/managers", json=payload, headers=headers_admin)
+    resp_create = await client.post("/api/v1/stores/managers", json=payload, headers=headers_wh)
     assert resp_create.status_code == 201, f"Expected 201, got {resp_create.status_code}: {resp_create.text}"
     created_data = resp_create.json()
     assert created_data["employee_id"] == new_emp_id

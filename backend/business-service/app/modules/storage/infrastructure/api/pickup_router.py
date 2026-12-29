@@ -503,7 +503,7 @@ async def complete_pickup_task(
                     func.upper(StoreBinModel.bin_code) == candidate_code.strip().upper(),
                     func.lower(StoreBinModel.bin_name) == candidate_code.strip().lower(),
                 )
-            )
+            ).order_by((StoreBinModel.store_id == task.store_id).desc())  # codes repeat across stores
             bin_res = await uow.session.execute(bin_stmt)
             scanned_bin = bin_res.scalars().first()
         if scanned_bin is not None:
@@ -680,24 +680,42 @@ async def complete_pickup_task(
     task.updated_at = now_utc
 
     # 9. Update Assembly Requisition Lifecycle
+    all_completed = True
+    reserved_left: dict[uuid.UUID, Decimal] = {}
     if req_id_val:
         req_stmt = select(AssemblyRequisitionModel).options(selectinload(AssemblyRequisitionModel.items)).where(
             AssemblyRequisitionModel.id == req_id_val
-        )
+        ).with_for_update()
         req_res = await uow.session.execute(req_stmt)
         req = req_res.scalar_one_or_none()
         if req:
-            # Update item issued quantity
+            # Update item issued quantity; issued units use up the line's reservation
+            left = payload.quantity
+            required: dict[str, Decimal] = {}
             for it in req.items:
-                if it.material_code == task.material_code:
-                    it.issued_quantity = (it.issued_quantity or Decimal("0.0")) + payload.quantity
+                required[it.material_code] = required.get(it.material_code, Decimal("0")) + it.requested_quantity
+                if it.material_code != task.material_code:
+                    continue
+                issued_before = it.issued_quantity or Decimal("0.0")
+                taken = min(left, max(Decimal("0"), it.requested_quantity - issued_before))
+                it.issued_quantity = issued_before + taken
+                it.reserved_quantity = max(Decimal("0"), (it.reserved_quantity or Decimal("0")) - taken)
+                reserved_left[it.id] = it.reserved_quantity
+                left -= taken
 
             # Check all tasks for this Requisition
             all_tasks_res = await uow.session.execute(
                 select(PickupTaskModel).where(PickupTaskModel.requisition_id == req.id)
             )
             all_tasks = all_tasks_res.scalars().all()
-            all_completed = all(t.status.upper() == "COMPLETED" for t in all_tasks)
+            # Materials still waiting for stock have no task yet, so compare with what was requested.
+            picked: dict[str, Decimal] = {}
+            for t in all_tasks:
+                picked[t.material_code] = picked.get(t.material_code, Decimal("0")) + t.picked_quantity
+            all_completed = (
+                all(t.status.upper() in ("COMPLETED", "CANCELLED") for t in all_tasks)
+                and all(picked.get(code, Decimal("0")) >= quantity for code, quantity in required.items())
+            )
             if all_completed:
                 req.status = "PICKED_UP"
             else:
@@ -711,14 +729,19 @@ async def complete_pickup_task(
         )
         res_rows = (await uow.session.execute(res_stmt)).scalars().all()
         for res_obj in res_rows:
-            if task.status.upper() == "COMPLETED":
+            if res_obj.status != "RESERVED FOR ASSEMBLY":
+                continue
+            still_reserved = reserved_left.get(res_obj.requisition_item_id, Decimal("0"))
+            if still_reserved > 0:
+                res_obj.reserved_quantity = still_reserved
+            else:
                 res_obj.status = "FULFILLED"
 
     # 10. Notifications to Assembly and Warehouse
     notif_assembly = NotificationModel(
         id=uuid.uuid4(),
         user_role="ASSEMBLY",
-        title=f"Material Handover Complete — {req_no_val}",
+        title=f"{'Material Handover Complete' if all_completed else 'Partial Material Handover'} — {req_no_val}",
         message=f"{payload.quantity} {task.uom} of {task.material_name} ({task.material_code}) issued from {task.store_name} ({zone.zone_code}) to {task.department}.",
         link="/assembly/requests",
         is_read=False,

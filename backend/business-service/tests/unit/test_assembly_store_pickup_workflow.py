@@ -518,17 +518,24 @@ async def test_assembly_requisition_material_availability_and_store_assignment_g
         req_data = res_create.json()
         req_id = req_data["id"]
 
-        # Verify availability response payload indicates shortage and can_assign_store = False
+        # The 15 in stock can be assigned now; the other 35 stay short
         assert req_data["allItemsAvailable"] is False or req_data.get("all_items_available") is False
-        assert req_data["canAssignStore"] is False or req_data.get("can_assign_store") is False
-        assert req_data["availabilityStatus"] == "SHORTAGE" or req_data.get("availability_status") == "SHORTAGE"
+        assert req_data["canAssignStore"] is True
+        assert float(req_data["items"][0]["assignableQuantity"]) == 15.0
+        assert req_data["availabilityStatus"] == "PARTIAL_AVAILABLE"
         avail_msg = req_data.get("availabilityMessage") or req_data.get("availability_message") or ""
-        assert "Material shortage" in avail_msg and "Store assignment unavailable" in avail_msg
+        assert "35 units short" in avail_msg
         assert req_data["items"][0]["hasSufficientStock"] is False
         assert float(req_data["items"][0]["availableQuantity"]) == 15.0
         assert float(req_data["items"][0]["shortageQuantity"]) == 35.0
 
-        # 3. Attempt to Assign Store during shortage -> Must be rejected with HTTP 400
+        # 3. Attempt to Assign Store with nothing in stock -> Must be rejected with HTTP 400
+        async with session_scope() as session:
+            stk = (await session.execute(
+                select(MaterialStockModel).where(MaterialStockModel.material_code == "MAT-AVAIL-TEST-01")
+            )).scalar_one()
+            stk.available = stk.on_hand = Decimal("0.0")
+            await session.commit()
         # Get a valid store id
         stores_res = await client.get("/api/v1/stores", headers=await secure_headers(headers))
         store_id = stores_res.json()[0]["id"]
@@ -776,7 +783,7 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
         assert float(item_data["availableQuantity"]) == 6.0
         assert float(item_data["reservedQuantity"]) == 0.0
         assert float(item_data["shortageQuantity"]) == 4.0
-        assert req_data["canAssignStore"] is False
+        assert req_data["canAssignStore"] is True
 
         # Step 3: Reserve Available Stock
         res_reserve = await client.post(
@@ -835,14 +842,18 @@ async def test_assembly_requisition_reservation_shortage_and_store_visibility_ac
         assert float(matching_res["reserved_quantity"]) == 6.0
         assert matching_res["status"] == "RESERVED FOR ASSEMBLY"
 
-        # Step 6: Store assignment rejected while shortage exists
-        res_assign_fail = await client.post(
+        # Step 6: The 6 in stock are assigned now; the other 4 stay pending
+        res_assign_part = await client.post(
             f"/api/v1/assembly-requisitions/{req_id}/assign-store",
             json={"store_id": str(store_res.id)},
             headers=await secure_headers(headers),
         )
-        assert res_assign_fail.status_code == 400
-        assert "shortage" in res_assign_fail.text.lower()
+        assert res_assign_part.status_code == 200, res_assign_part.text
+        assert len(res_assign_part.json()["pending"]) == 1
+        after_part = (await client.get(
+            f"/api/v1/assembly-requisitions/{req_id}", headers=await secure_headers(headers))).json()
+        assert after_part["canAssignStore"] is False
+        assert float(after_part["totalShortage"]) == 4.0
 
         # Step 7: Replenish remaining 4 so available = 10
         async with session_scope() as session:

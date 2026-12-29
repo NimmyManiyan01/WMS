@@ -280,8 +280,9 @@
   .animate-pulse-ring {
     animation: wms-pulse-ring 2s infinite;
   }
+  /* "backwards", not "both": a retained transform animation traps fixed popups inside <main>. */
   .page-enter {
-    animation: wms-fade-up 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: wms-fade-up 0.4s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
   .ripple-ink {
     position: absolute;

@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Loader2, Clock, AlertTriangle, ArrowRight, ShieldCheck, Warehouse } from "lucide-react";
 import { api } from "@/lib/api-client";
@@ -11,8 +11,6 @@ export const Route = createFileRoute("/q/$code")({
 
 function ShortLinkResolver() {
   const { code } = Route.useParams();
-  const navigate = useNavigate();
-
   const [loading, setLoading] = useState(true);
   const [isExpired, setIsExpired] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -40,7 +38,7 @@ function ShortLinkResolver() {
           : "/supplier-dashboard";
 
         setTimeout(() => {
-          navigate({ to: target as any });
+          window.location.replace(target);
         }, 250);
       } catch (err: any) {
         if (!isMounted) return;

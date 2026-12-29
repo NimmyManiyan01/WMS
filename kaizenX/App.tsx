@@ -1,3 +1,4 @@
+import { mobileApi } from "./src/services/api";
 /**
  * KaizenX Mobile - Gate Entry & Scanner Android Application
  * Kaizentrix Global Solutions
@@ -22,7 +23,8 @@ export default function App() {
     setCurrentScreen("scanner");
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try { await mobileApi.logout(); } catch { /* Local credentials are cleared by logout. */ }
     setUser(null);
     setCurrentScreen("scanner");
     setLastEntryResult(null);

@@ -71,7 +71,9 @@ function FinishedGoodsStore() {
       api.getPickupTasks().catch(() => []), api.getInventoryLocationBalances().catch(() => []),
     ]);
     const storeRows = Array.isArray(stores) ? stores : [];
-    const fg = storeRows.find((s: any) => {
+    // Assembly always sends finished goods to STR-FG, so another store of the
+    // same type must not take its place here.
+    const fg = storeRows.find((s: any) => String(s.store_code || s.storeCode || "").toUpperCase() === "STR-FG") || storeRows.find((s: any) => {
       const storeType = String(s.store_type || s.storeType || "").toUpperCase().replace(/[\s-]+/g, "_");
       const storeName = String(s.store_name || s.storeName || "").toUpperCase();
       return storeType.includes("FINISHED_GOODS") || storeName.includes("FINISHED GOODS");

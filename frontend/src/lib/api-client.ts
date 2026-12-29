@@ -3,11 +3,10 @@
  * Links frontend components to the backend python business-service (port 8000)
  * with Python database-backed authentication.
  */
-import QRCode from "qrcode";
 
 export const BUSINESS_API_URL =
   import.meta.env.VITE_BUSINESS_API_URL || import.meta.env.VITE_BUSINESS_SERVICE_URL || "";
-import { clearAuthSession, getPageAccess, storeAuthSession } from "./auth-utils";
+import { clearAuthSession, getPageAccess, getUserInfo, storeAuthSession } from "./auth-utils";
 function getApiErrorMessage(payload: unknown, fallback: string): string {
   if (!payload || typeof payload !== "object") return fallback;
 
@@ -135,6 +134,19 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   return normalizeQuantityValues(JSON.parse(responseText)) as T;
 }
 
+/** The server sends requisitions in camelCase; screens read snake_case, so provide both. */
+function withSnakeCase<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(withSnakeCase) as T;
+  if (!value || typeof value !== "object") return value;
+  const result: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    const converted = withSnakeCase(entry);
+    result[key] = converted;
+    result[key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)] = converted;
+  }
+  return result as T;
+}
+
 export const api = {
   // Authentication Use Cases
   async login(username: string, password: string, rememberMe = false): Promise<any> {
@@ -175,11 +187,6 @@ export const api = {
       mustChangePassword: response.mustChangePassword || response.must_change_password,
       expires_at: response.expires_at,
     };
-    if (supplierUser.mustChangePassword) {
-      clearAuthSession();
-      window.location.replace("/login?setup=1");
-      throw new Error("Set your permanent password to continue");
-    }
     storeAuthSession(supplierUser, true);
     return {
       ...supplierUser,
@@ -774,7 +781,7 @@ export const api = {
     return request<any>(`${BUSINESS_API_URL}/api/gate-entries/${id}`);
   },
 
-  async downloadGatePass(id: string, gateEntryNumber?: string): Promise<void> {
+  async downloadGatePass(id: string): Promise<void> {
     // Open synchronously from the click handler so browser pop-up protection
     // does not prevent the printable pass from appearing after the fetch.
     const passWindow = window.open("", "gate-pass", "width=520,height=760");
@@ -795,43 +802,7 @@ export const api = {
         throw new Error("Failed to download gate pass");
       }
 
-      let passHtml = await response.text();
-
-      // Generate QR Code to embed in the pass for digital verification at internal checkpoints
-      try {
-        const qrData = gateEntryNumber || id;
-        const qrDataUrl = await QRCode.toDataURL(qrData, {
-          width: 160,
-          margin: 1,
-          color: {
-            dark: "#000000",
-            light: "#ffffff",
-          },
-        });
-
-        const qrHtml = `
-          <div style="display: flex; flex-direction: column; align-items: center;" class="qr-container">
-            <img src="${qrDataUrl}" style="width: 140px; height: 140px; border: 1px solid #eee; padding: 8px; border-radius: 12px; background: #fff;" alt="Pass QR Code" />
-          </div>
-        `;
-
-        // Replace the placeholder entirely if it exists
-        if (passHtml.includes('<div class="pass-number">')) {
-          // Find the end of the div and replace its contents or the whole div
-          // For simplicity with string replacement, we'll just target the placeholder text if found
-          const placeholderText = "(Auto-generated)";
-          if (passHtml.includes(placeholderText)) {
-            passHtml = passHtml.replace(/<div class="pass-number">[\s\S]*?<\/div>/, qrHtml);
-          } else {
-            passHtml = passHtml.replace(
-              '<div class="pass-number">',
-              `${qrHtml}<div class="pass-number">`,
-            );
-          }
-        }
-      } catch (qrErr) {
-        console.error("QR generation failed", qrErr);
-      }
+      const passHtml = await response.text();
 
       passWindow.document.open();
       passWindow.document.write(passHtml);
@@ -998,11 +969,15 @@ export const api = {
     if (department) params.append("department", department);
     if (status) params.append("status", status);
     const qs = params.toString() ? `?${params.toString()}` : "";
-    return request<any[]>(`${BUSINESS_API_URL}/api/v1/assembly-requisitions${qs}`);
+    return withSnakeCase(
+      await request<any[]>(`${BUSINESS_API_URL}/api/v1/assembly-requisitions${qs}`),
+    );
   },
   async getAssemblyRequisition(id: string): Promise<any> {
-    return request<any>(
-      `${BUSINESS_API_URL}/api/v1/assembly-requisitions/${encodeURIComponent(id)}`,
+    return withSnakeCase(
+      await request<any>(
+        `${BUSINESS_API_URL}/api/v1/assembly-requisitions/${encodeURIComponent(id)}`,
+      ),
     );
   },
   async createAssemblyRequisition(data: any): Promise<any> {
@@ -1023,12 +998,14 @@ export const api = {
     );
   },
   async reserveAssemblyRequisitionStock(id: string): Promise<any> {
-    return request<any>(
-      `${BUSINESS_API_URL}/api/v1/assembly-requisitions/${encodeURIComponent(id)}/reserve-stock`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      },
+    return withSnakeCase(
+      await request<any>(
+        `${BUSINESS_API_URL}/api/v1/assembly-requisitions/${encodeURIComponent(id)}/reserve-stock`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+        },
+      ),
     );
   },
   async createMaterialRequestForAssemblyShortage(id: string): Promise<any> {
@@ -1174,8 +1151,10 @@ export const api = {
 
   // New Purchase Order Management Module
   async getRfqs(supplierId?: string): Promise<any[]> {
-    const url = supplierId
-      ? `${BUSINESS_API_URL}/api/v1/procurement/rfqs?supplier_id=${supplierId}`
+    const isSupplier = getUserInfo()?.roles?.includes("SUPPLIER");
+    const scopedSupplierId = isSupplier ? undefined : supplierId;
+    const url = scopedSupplierId
+      ? `${BUSINESS_API_URL}/api/v1/procurement/rfqs?supplier_id=${scopedSupplierId}`
       : `${BUSINESS_API_URL}/api/v1/procurement/rfqs`;
     return request<any[]>(url);
   },
@@ -1253,7 +1232,9 @@ export const api = {
   async getQuotations(rfqId?: string, supplierId?: string): Promise<any[]> {
     const params = new URLSearchParams();
     if (rfqId) params.append("rfq_id", rfqId);
-    if (supplierId) params.append("supplier_id", supplierId);
+    if (supplierId && !getUserInfo()?.roles?.includes("SUPPLIER")) {
+      params.append("supplier_id", supplierId);
+    }
     const query = params.toString();
     const url = query
       ? `${BUSINESS_API_URL}/api/v1/procurement/quotations?${query}`

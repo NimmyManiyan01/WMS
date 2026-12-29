@@ -72,6 +72,8 @@ class AssemblyRequisitionItemSchema(ApiModel):
     available_quantity: Decimal = Decimal("0.0")
     reserved_quantity: Decimal = Decimal("0.0")
     shortage_quantity: Decimal = Decimal("0.0")
+    assignable_quantity: Decimal = Decimal("0.0")
+    pickup_status: str = "PENDING"
     has_sufficient_stock: bool = False
     uom: str = "PCS"
     status: str = "AVAILABLE"
@@ -152,6 +154,20 @@ class AssemblyRequisitionResponse(ApiModel):
     pickup_progress: dict = {}
     created_at: datetime
     updated_at: datetime
+
+
+# A requisition can be fulfilled in several pickups: while it is in one of these states,
+# materials that were short earlier can still be assigned to a Store once stock arrives.
+UNASSIGNED_STATUSES = {"PENDING", "SUBMITTED", "RESERVED", "READY"}
+ASSIGNABLE_STATUSES = UNASSIGNED_STATUSES | {"ASSIGNED_TO_STORE", "PICKING", "PARTIALLY_PICKED_UP"}
+
+
+def _active_pickup_tasks(tasks) -> List[PickupTaskModel]:
+    return [task for task in tasks if (task.status or "").upper() != "CANCELLED"]
+
+
+def _plain(quantity: Decimal) -> str:
+    return f"{quantity.normalize():f}"
 
 
 async def _build_requisition_responses_with_availability(
@@ -378,6 +394,15 @@ async def _build_requisition_responses_with_availability(
         tot_avail = Decimal("0.0")
         tot_res = Decimal("0.0")
         tot_short = Decimal("0.0")
+        tot_assignable = Decimal("0.0")
+        assignable_codes: set[str] = set()
+        tasks = pickup_map.get(r.id, [])
+        # Quantity already handed to Stores, shared out over this requisition's lines.
+        assigned_left: Dict[str, Decimal] = {}
+        for task in _active_pickup_tasks(tasks):
+            assigned_left[task.material_code] = (
+                assigned_left.get(task.material_code, Decimal("0")) + Decimal(str(task.requested_quantity or 0))
+            )
 
         for it in (r.items or []):
             is_custom = bool(
@@ -386,7 +411,13 @@ async def _build_requisition_responses_with_availability(
                 or not it.material_id
             )
             req_qty = Decimal(str(it.requested_quantity or 0))
-            res_qty = Decimal(str(getattr(it, "reserved_quantity", 0) or 0))
+            issued_qty = min(req_qty, Decimal(str(it.issued_quantity or 0)))
+            pending_qty = req_qty - issued_qty
+            # Issued units no longer need a reservation.
+            res_qty = min(pending_qty, Decimal(str(getattr(it, "reserved_quantity", 0) or 0)))
+            assigned_qty = min(req_qty, assigned_left.get(it.material_code, Decimal("0")))
+            assigned_left[it.material_code] = assigned_left.get(it.material_code, Decimal("0")) - assigned_qty
+            assignable = Decimal("0")
 
             tot_req += req_qty
             tot_res += res_qty
@@ -407,17 +438,21 @@ async def _build_requisition_responses_with_availability(
                 # Available to reserve for this line = physical available minus other orders' reservations
                 avail_to_reserve = max(Decimal("0.0"), physical_avail - other_orders_reserved)
 
-                remaining_shortage_after_res = max(Decimal("0.0"), req_qty - res_qty)
+                remaining_shortage_after_res = max(Decimal("0.0"), pending_qty - res_qty)
                 shortage = max(Decimal("0.0"), remaining_shortage_after_res - free_avail)
 
                 avail_qty = avail_to_reserve
-                has_stock = (res_qty >= req_qty) or (shortage == Decimal("0.0"))
+                has_stock = shortage == Decimal("0.0")
+                in_open_tasks = max(Decimal("0"), assigned_qty - issued_qty)
+                assignable = min(req_qty - assigned_qty, max(Decimal("0"), res_qty + free_avail - in_open_tasks))
 
-                if res_qty >= req_qty:
+                if pending_qty <= Decimal("0.0"):
+                    item_stat = "ISSUED"
+                elif res_qty >= pending_qty:
                     item_stat = "RESERVED"
                 elif res_qty > Decimal("0.0"):
                     item_stat = "PARTIALLY_RESERVED"
-                elif free_avail >= req_qty:
+                elif free_avail >= pending_qty:
                     item_stat = "AVAILABLE"
                 else:
                     item_stat = "SHORTAGE"
@@ -427,6 +462,15 @@ async def _build_requisition_responses_with_availability(
 
             tot_avail += avail_qty
             tot_short += shortage
+            tot_assignable += assignable
+            if assignable > 0:
+                assignable_codes.add(it.material_code)
+            if pending_qty <= 0:
+                item_pickup_status = "PICKED_UP"
+            elif issued_qty > 0:
+                item_pickup_status = "PARTIALLY_PICKED_UP"
+            else:
+                item_pickup_status = "ASSIGNED_TO_STORE" if assigned_qty > 0 else "PENDING"
 
             item_schemas.append(
                 AssemblyRequisitionItemSchema(
@@ -442,6 +486,8 @@ async def _build_requisition_responses_with_availability(
                     available_quantity=avail_qty,
                     reserved_quantity=res_qty,
                     shortage_quantity=shortage,
+                    assignable_quantity=assignable,
+                    pickup_status=item_pickup_status,
                     has_sufficient_stock=has_stock,
                     uom=it.uom,
                     status=item_stat,
@@ -456,21 +502,19 @@ async def _build_requisition_responses_with_availability(
             and all(i.has_sufficient_stock and i.shortage_quantity == Decimal("0.0") for i in item_schemas)
         )
         req_status = (r.status or "PENDING").upper()
-        can_assign = bool(
-            req_status in ["PENDING", "RESERVED", "READY"]
-            and all(i.has_sufficient_stock and i.shortage_quantity == Decimal("0.0") for i in item_schemas)
-        )
+        can_assign = req_status in ASSIGNABLE_STATUSES and tot_assignable > 0
 
         # Automatic Store Determination
         res_store_counts: Dict[str, Decimal] = {}
         for res_obj in req_res_rows:
-            if res_obj.store_id and (res_obj.reserved_quantity or 0) > 0:
+            if (res_obj.store_id and (res_obj.reserved_quantity or 0) > 0
+                    and res_obj.status == "RESERVED FOR ASSEMBLY"):
                 res_store_counts[str(res_obj.store_id)] = res_store_counts.get(str(res_obj.store_id), Decimal("0")) + Decimal(str(res_obj.reserved_quantity))
 
         store_net_avail: Dict[str, Decimal] = {}
         for it in (r.items or []):
             m_code = (it.material_code or "").strip()
-            if not m_code or getattr(it, "is_custom", False):
+            if not m_code or getattr(it, "is_custom", False) or (assignable_codes and m_code not in assignable_codes):
                 continue
             for (mat_c, s_id), physical_q in store_mat_bal_map.items():
                 if mat_c == m_code:
@@ -519,21 +563,24 @@ async def _build_requisition_responses_with_availability(
                     break
         store_avail_summary = " · ".join(summary_parts) if summary_parts else None
 
-        if req_status not in ["PENDING", "RESERVED"]:
+        if req_status not in UNASSIGNED_STATUSES:
             avail_status = req_status
             avail_msg = None
+            if req_status in ASSIGNABLE_STATUSES and can_assign:
+                avail_msg = f"{_plain(tot_assignable)} units are now in stock — assign a Store for the next pickup"
+            elif req_status in ASSIGNABLE_STATUSES and tot_short > 0:
+                avail_msg = f"{_plain(tot_short)} units pending — they can be picked up once stock arrives"
         elif all_available:
             avail_status = "AVAILABLE"
             avail_msg = f"All materials available/reserved in inventory — Auto-assigned to {suggested_s_name or 'Store'}" if suggested_s_name else "All materials available/reserved in inventory — Ready for Store assignment"
         else:
             avail_status = "PARTIAL_AVAILABLE" if can_assign else "SHORTAGE"
             avail_msg = (
-                f"{tot_short} units short — available quantity can be assigned for Store pickup"
+                f"{_plain(tot_short)} units short — available quantity can be assigned for Store pickup"
                 if can_assign
-                else f"Material shortage ({tot_short} remaining) — Store assignment unavailable"
+                else f"Material shortage ({_plain(tot_short)} remaining) — Store assignment unavailable"
             )
 
-        tasks = pickup_map.get(r.id, [])
         tracking = [{
             "task_number": task.task_number,
             "material_code": task.material_code,
@@ -548,14 +595,15 @@ async def _build_requisition_responses_with_availability(
             "completed_at": task.completed_at,
             "updated_at": task.updated_at,
         } for task in tasks]
-        requested_total = sum((Decimal(str(task.requested_quantity or 0)) for task in tasks), Decimal("0"))
+        # Measure against the whole requisition, including materials still waiting for stock.
+        requested_total = tot_req if tasks else Decimal("0")
         picked_total = sum((Decimal(str(task.picked_quantity or 0)) for task in tasks), Decimal("0"))
         pickup_progress = {
             "task_count": len(tasks),
             "requested_quantity": float(requested_total),
             "picked_quantity": float(picked_total),
             "remaining_quantity": float(max(Decimal("0"), requested_total - picked_total)),
-            "status": "COMPLETED" if tasks and all((task.status or "").upper() == "COMPLETED" for task in tasks)
+            "status": "COMPLETED" if tasks and picked_total >= requested_total
                 else ("PARTIAL" if picked_total > 0 else ("ASSIGNED" if tasks else "PENDING")),
         }
 
@@ -1091,6 +1139,9 @@ async def reserve_assembly_requisition_stock(
             continue
 
         req_qty = Decimal(str(it.requested_quantity or 0))
+        pending_qty = req_qty - Decimal(str(it.issued_quantity or 0))
+        if pending_qty <= 0:
+            continue
         cur_reserved = Decimal(str(getattr(it, "reserved_quantity", 0) or 0))
 
         # Check warehouse stock & location balances
@@ -1128,7 +1179,7 @@ async def reserve_assembly_requisition_stock(
         avail_to_reserve = max(stock_free, location_free)
 
         # Max we can reserve for this line (existing reservation + additional available stock)
-        max_can_reserve = min(req_qty, cur_reserved + avail_to_reserve)
+        max_can_reserve = min(pending_qty, cur_reserved + avail_to_reserve)
 
         # If we can reserve more than currently reserved, or if currently reserved exceeds available, sync
         new_reserved = max_can_reserve
@@ -1341,7 +1392,7 @@ async def create_material_request_for_shortage(
             )
             other_res = Decimal(str((await uow.session.execute(other_res_stmt)).scalar() or 0))
             free_unreserved = max(Decimal("0.0"), effective_avail - other_res - res_qty)
-            remaining_needed = max(Decimal("0.0"), req_qty - res_qty)
+            remaining_needed = max(Decimal("0.0"), req_qty - Decimal(str(it.issued_quantity or 0)) - res_qty)
             shortage_qty = max(Decimal("0.0"), remaining_needed - free_unreserved)
             if shortage_qty > Decimal("0.0"):
                 shortage_items_data.append({
@@ -1566,11 +1617,38 @@ async def assign_store_to_assembly_requisition(
 
     stmt = select(AssemblyRequisitionModel).options(selectinload(AssemblyRequisitionModel.items)).where(
         AssemblyRequisitionModel.id == req_uuid
-    )
+    ).with_for_update()
     res = await uow.session.execute(stmt)
     req = res.scalar_one_or_none()
     if not req:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assembly Requisition not found")
+    if (req.status or "PENDING").upper() not in ASSIGNABLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Requisition {req.requisition_number} is {req.status} and cannot be assigned to a Store.",
+        )
+
+    existing_tasks = _active_pickup_tasks((await uow.session.scalars(
+        select(PickupTaskModel).where(PickupTaskModel.requisition_id == req.id)
+    )).all())
+    # What still has to be handed to a Store, per material.
+    outstanding: dict[str, Decimal] = {}
+    lines: dict[str, AssemblyRequisitionItemModel] = {}
+    unregistered = []
+    for item in req.items:
+        if getattr(item, "is_custom", False) or item.material_code == "CUSTOM" or not item.material_id:
+            unregistered.append(
+                f"Custom/New material '{item.custom_material_name or item.material_name}' must be created in Material Master first."
+            )
+            continue
+        lines[item.material_code] = item
+        outstanding[item.material_code] = (
+            outstanding.get(item.material_code, Decimal("0")) + Decimal(str(item.requested_quantity))
+        )
+    for task in existing_tasks:
+        if task.material_code in outstanding:
+            outstanding[task.material_code] -= Decimal(str(task.requested_quantity))
+    outstanding = {code: quantity for code, quantity in outstanding.items() if quantity > 0}
 
     store_uuid = None
     if payload and payload.store_id:
@@ -1597,11 +1675,7 @@ async def assign_store_to_assembly_requisition(
             store_uuid = res_s_id
         else:
             # 2. Check location balance with highest available stock for requisition's items
-            mat_codes = [
-                it.material_code
-                for it in (req.items or [])
-                if it.material_code and not getattr(it, "is_custom", False)
-            ]
+            mat_codes = list(outstanding)
             if mat_codes:
                 loc_stmt = (
                     select(
@@ -1633,70 +1707,6 @@ async def assign_store_to_assembly_requisition(
             detail="No active Store could be determined for this requisition.",
         )
 
-    # Availability Validation: Ensure all requested material quantities are in stock or reserved
-    shortages = []
-    pickup_quantities: dict[str, Decimal] = {}
-    for item in req.items:
-        if getattr(item, "is_custom", False) or item.material_code == "CUSTOM" or not item.material_id:
-            shortages.append(
-                f"Custom/New material '{item.custom_material_name or item.material_name}' must be created in Material Master first."
-            )
-            continue
-
-        res_qty = Decimal(str(getattr(item, "reserved_quantity", 0) or 0))
-        if res_qty >= item.requested_quantity:
-            pickup_quantities[item.material_code] = Decimal(str(item.requested_quantity))
-            continue
-
-        stock_res = await uow.session.execute(
-            select(MaterialStockModel).where(MaterialStockModel.material_code == item.material_code)
-        )
-        stock = stock_res.scalar_one_or_none()
-
-        quar_stmt = select(func.coalesce(func.sum(QuarantineRecordModel.damaged_quantity), Decimal("0.0"))).where(
-            QuarantineRecordModel.item_code == item.material_code,
-            QuarantineRecordModel.status.in_(["PENDING_REVIEW", "QUARANTINED"]),
-        )
-        quar_res = await uow.session.execute(quar_stmt)
-        quarantined_qty = quar_res.scalar() or Decimal("0.0")
-
-        loc_bal_stmt = select(func.coalesce(func.sum(InventoryLocationBalanceModel.available_quantity), Decimal("0.0"))).where(
-            InventoryLocationBalanceModel.material_code == item.material_code
-        )
-        loc_bal_res = await uow.session.execute(loc_bal_stmt)
-        loc_avail = loc_bal_res.scalar() or Decimal("0.0")
-
-        stk_avail = max(Decimal("0.0"), (stock.available if stock else Decimal("0.0")) - quarantined_qty)
-        effective_avail = max(stk_avail, loc_avail)
-
-        other_res_stmt = select(func.coalesce(func.sum(AssemblyStockReservationModel.reserved_quantity), Decimal("0.0"))).where(
-            AssemblyStockReservationModel.material_code == item.material_code,
-            AssemblyStockReservationModel.status == "RESERVED FOR ASSEMBLY",
-            AssemblyStockReservationModel.requisition_id != req.id,
-        )
-        other_res = (await uow.session.execute(other_res_stmt)).scalar() or Decimal("0.0")
-        free_unreserved = max(Decimal("0.0"), effective_avail - other_res - res_qty)
-
-        total_satisfied = res_qty + free_unreserved
-        pickup_quantities[item.material_code] = min(Decimal(str(item.requested_quantity)), total_satisfied)
-        if total_satisfied < item.requested_quantity:
-            shortages.append(
-                f"Material '{item.material_code}' ({item.material_name}): Required {item.requested_quantity} {item.uom}, Available/Reserved {total_satisfied} {item.uom} (Shortage: {item.requested_quantity - total_satisfied} {item.uom})"
-            )
-
-    # Store assignment is gated until every requested material quantity is
-    # covered by reservations or free stock; the Store receives a full task.
-    if shortages:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Material shortage: Store assignment unavailable until replenishment. {'; '.join(shortages)}",
-        )
-    if not pickup_quantities or all(quantity <= 0 for quantity in pickup_quantities.values()):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"No stock is currently available for Store pickup: {'; '.join(shortages)}",
-        )
-
     store_stmt = select(StoreModel).where(StoreModel.id == store_uuid)
     store_res = await uow.session.execute(store_stmt)
     store = store_res.scalar_one_or_none()
@@ -1707,57 +1717,119 @@ async def assign_store_to_assembly_requisition(
 
     now_utc = datetime.now(timezone.utc)
 
+    # Assign whatever is in stock now. Materials that are short stay pending on the
+    # requisition and are assigned by a later call, once stock arrives.
+    shortages = list(unregistered)
+    pickup_quantities: dict[str, Decimal] = {}
+    for code, needed in outstanding.items():
+        item = lines[code]
+        reserved = sum(
+            (Decimal(str(i.reserved_quantity or 0)) for i in req.items if i.material_code == code), Decimal("0")
+        )
+        stock = await uow.session.scalar(select(MaterialStockModel).where(MaterialStockModel.material_code == code))
+        quarantined = Decimal(str(await uow.session.scalar(
+            select(func.coalesce(func.sum(QuarantineRecordModel.damaged_quantity), 0)).where(
+                QuarantineRecordModel.item_code == code,
+                QuarantineRecordModel.status.in_(["PENDING_REVIEW", "QUARANTINED"]),
+            )
+        )))
+        store_balances = {
+            balance_store_id: Decimal(str(quantity))
+            for balance_store_id, quantity in (await uow.session.execute(
+                select(StorageLocationModel.store_id, func.sum(InventoryLocationBalanceModel.available_quantity))
+                .join(StorageLocationModel, InventoryLocationBalanceModel.storage_location_id == StorageLocationModel.id)
+                .where(
+                    InventoryLocationBalanceModel.material_code == code,
+                    InventoryLocationBalanceModel.available_quantity > 0,
+                )
+                .group_by(StorageLocationModel.store_id)
+            )).all()
+        }
+        other_reserved = Decimal(str(await uow.session.scalar(
+            select(func.coalesce(func.sum(AssemblyStockReservationModel.reserved_quantity), 0)).where(
+                AssemblyStockReservationModel.material_code == code,
+                AssemblyStockReservationModel.status == "RESERVED FOR ASSEMBLY",
+                AssemblyStockReservationModel.requisition_id != req.id,
+            )
+        )))
+        stock_available = max(Decimal("0"), Decimal(str(stock.available if stock else 0)) - quarantined)
+        effective = max(stock_available, sum(store_balances.values(), Decimal("0")))
+        usable = reserved + max(Decimal("0"), effective - other_reserved - reserved)
+        open_tasks = [task for task in existing_tasks if task.material_code == code]
+        usable -= sum((task.requested_quantity - task.picked_quantity for task in open_tasks), Decimal("0"))
+        if store_balances:
+            # The Store can only pick what is on its own shelves.
+            in_store = store_balances.get(store.id, Decimal("0")) - sum(
+                (task.requested_quantity - task.picked_quantity for task in open_tasks if task.store_id == store.id),
+                Decimal("0"),
+            )
+            usable = min(usable, in_store)
+        quantity = min(needed, max(Decimal("0"), usable))
+        if quantity > 0:
+            pickup_quantities[code] = quantity
+        if quantity < needed:
+            shortages.append(
+                f"Material '{code}' ({item.material_name}): Required {_plain(needed)} {item.uom}, "
+                f"Available in {store.store_name} {_plain(quantity)} {item.uom} "
+                f"(Shortage: {_plain(needed - quantity)} {item.uom})"
+            )
+
+    reassigned = []
+    if not pickup_quantities:
+        if shortages:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Material shortage: Store assignment unavailable until replenishment. {'; '.join(shortages)}",
+            )
+        # Everything is already assigned: only tasks nobody has started can move to another Store.
+        reassigned = [task for task in existing_tasks if (task.status or "").upper() == "ASSIGNED_TO_STORE"]
+        if not reassigned:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"All materials of {req.requisition_number} are already assigned and being picked.",
+            )
+
     req.assigned_store_id = store.id
     req.assigned_store_code = store.store_code
     req.assigned_store_name = store.store_name
     req.assigned_by = user.username or "warehouse"
     req.assigned_at = now_utc
-    req.status = "ASSIGNED_TO_STORE"
+    if (req.status or "PENDING").upper() in UNASSIGNED_STATUSES:
+        req.status = "ASSIGNED_TO_STORE"
     req.updated_at = now_utc
 
     tasks_created = []
-    for item in req.items:
-        pickup_quantity = pickup_quantities.get(item.material_code, Decimal("0.0"))
-        if pickup_quantity <= 0:
-            continue
-        existing_pck_res = await uow.session.execute(
-            select(PickupTaskModel).where(
-                PickupTaskModel.requisition_id == req.id,
-                PickupTaskModel.material_code == item.material_code,
-            )
+    for task in reassigned:
+        task.store_id = store.id
+        task.store_code = store.store_code
+        task.store_name = store.store_name
+        task.updated_at = now_utc
+        tasks_created.append(task)
+    for code, pickup_quantity in pickup_quantities.items():
+        item = lines[code]
+        pck = PickupTaskModel(
+            id=uuid.uuid4(),
+            task_number=f"PCK-{now_utc.year}-{uuid.uuid4().hex[:6].upper()}",
+            requisition_id=req.id,
+            requisition_number=req.requisition_number,
+            store_id=store.id,
+            store_code=store.store_code,
+            store_name=store.store_name,
+            department=req.department or "Assembly",
+            material_code=code,
+            material_name=item.material_name,
+            requested_quantity=pickup_quantity,
+            picked_quantity=Decimal("0.0"),
+            uom=item.uom or "PCS",
+            priority=req.priority or "MEDIUM",
+            required_date=req.required_date,
+            status="ASSIGNED_TO_STORE",
+            assigned_by=user.username or "warehouse",
+            assigned_at=now_utc,
+            created_at=now_utc,
+            updated_at=now_utc,
         )
-        pck = existing_pck_res.scalar_one_or_none()
-        if not pck:
-            task_no = f"PCK-{now_utc.year}-{uuid.uuid4().hex[:6].upper()}"
-            pck = PickupTaskModel(
-                id=uuid.uuid4(),
-                task_number=task_no,
-                requisition_id=req.id,
-                requisition_number=req.requisition_number,
-                store_id=store.id,
-                store_code=store.store_code,
-                store_name=store.store_name,
-                department=req.department or "Assembly",
-                material_code=item.material_code,
-                material_name=item.material_name,
-                requested_quantity=pickup_quantity,
-                picked_quantity=Decimal("0.0"),
-                uom=item.uom or "PCS",
-                priority=req.priority or "MEDIUM",
-                required_date=req.required_date,
-                status="ASSIGNED_TO_STORE",
-                assigned_by=user.username or "warehouse",
-                assigned_at=now_utc,
-                created_at=now_utc,
-                updated_at=now_utc,
-            )
-            uow.session.add(pck)
-        else:
-            pck.store_id = store.id
-            pck.store_code = store.store_code
-            pck.store_name = store.store_name
-            pck.status = "ASSIGNED_TO_STORE"
-            pck.updated_at = now_utc
+        uow.session.add(pck)
         tasks_created.append(pck)
 
     # Targeted store notification to STR:<store_code>
@@ -1765,7 +1837,7 @@ async def assign_store_to_assembly_requisition(
         id=uuid.uuid4(),
         user_role=f"STR:{store.store_code}",
         title=f"New Pickup Task Assigned — {store.store_name}",
-        message=f"Assembly Requisition {req.requisition_number} ({len(req.items)} items) assigned to {store.store_name}.",
+        message=f"Assembly Requisition {req.requisition_number} ({len(tasks_created)} items) assigned to {store.store_name}.",
         link="/my-store",
         is_read=False,
     )
@@ -1793,5 +1865,6 @@ async def assign_store_to_assembly_requisition(
             "store_name": store.store_name,
         },
         "tasks": [{"id": str(t.id), "task_number": t.task_number} for t in tasks_created],
+        "pending": shortages,
     }
 

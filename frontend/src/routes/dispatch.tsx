@@ -16,6 +16,10 @@ export const Route = createFileRoute("/dispatch")({
 const PROCUREMENT_ROLES = ["PROCUREMENT", "PROCUREMENT_MANAGER", "PROCUREMENT_OFFICER"];
 const RELEASEABLE_STATUSES = new Set(["ASSEMBLY_COMPLETED", "COMPLETED"]);
 
+// Some units are already in the Finished Goods Store, the rest are still coming.
+const isPartial = (row: any) =>
+  String(row.status || "").toUpperCase() === "IN_PROGRESS" && Number(row.stored_quantity || 0) > 0;
+
 function DispatchOverviewPage() {
   const user = getUserInfo();
   const isProcurement = Boolean(user?.roles.some((role) => PROCUREMENT_ROLES.includes(role)));
@@ -46,7 +50,7 @@ function DispatchOverviewPage() {
   useEffect(() => { void loadData(); }, [loadData]);
 
   const reviewQueue = useMemo(() => requests.filter((row) =>
-    RELEASEABLE_STATUSES.has(String(row.status || "").toUpperCase()),
+    RELEASEABLE_STATUSES.has(String(row.status || "").toUpperCase()) || isPartial(row),
   ), [requests]);
   const readyQueue = useMemo(() => requests.filter((row) =>
     String(row.status || "").toUpperCase() === "READY_FOR_DISPATCH",
@@ -134,9 +138,9 @@ function DispatchOverviewPage() {
             <span className="grid size-10 place-items-center rounded-xl bg-blue-50 text-blue-600"><PackageCheck className="size-5" /></span>
             <div>
               <h2 className="font-bold text-foreground">Assembly completed · Procurement review</h2>
-              <p className="text-sm text-muted-foreground">Release completed goods to the dispatch team when ready.</p>
+              <p className="text-sm text-muted-foreground">Release goods to the dispatch team when all units are stored.</p>
             </div>
-            <span className="ml-auto rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">{reviewQueue.length} awaiting review</span>
+            <span className="ml-auto rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">{reviewQueue.filter((row) => !isPartial(row)).length} awaiting review · {reviewQueue.filter(isPartial).length} partial</span>
           </div>
           <div className="overflow-x-auto rounded-xl border border-blue-100">
             <table className="w-full min-w-[760px] text-left text-sm">
@@ -149,12 +153,14 @@ function DispatchOverviewPage() {
                     <td className="px-4 py-3 font-bold text-blue-700">{row.request_number}</td>
                     <td className="px-4 py-3"><div className="font-semibold text-slate-900">{row.finished_goods_name || row.product_name}</div><div className="text-xs text-slate-500">{row.finished_goods_code || row.product_code || "—"}</div></td>
                     <td className="px-4 py-3 font-semibold">{row.quantity ?? row.requested_quantity} {row.uom || "PCS"}</td>
-                    <td className="px-4 py-3"><StatusBadge status={row.status} /></td>
-                    <td className="px-4 py-3 text-right"><Button className="rounded-xl" onClick={() => void markReady(row)} disabled={releasingId === row.id}>
+                    <td className="px-4 py-3">{isPartial(row)
+                      ? <span className="inline-flex whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800">Partial · {row.stored_quantity} of {row.quantity ?? row.requested_quantity} stored</span>
+                      : <StatusBadge status={row.status} />}</td>
+                    <td className="px-4 py-3 text-right"><Button className="rounded-xl" onClick={() => void markReady(row)} disabled={releasingId === row.id || isPartial(row)} title={isPartial(row) ? "Available when all units are stored" : undefined}>
                       {releasingId === row.id ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Check className="mr-2 size-4" />}Ready to Dispatch
                     </Button></td>
                   </tr>
-                )) : <tr><td colSpan={5} className="h-28 text-center text-muted-foreground">No assembly-completed goods awaiting procurement review.</td></tr>}
+                )) : <tr><td colSpan={5} className="h-28 text-center text-muted-foreground">No stored finished goods awaiting procurement review.</td></tr>}
               </tbody>
             </table>
           </div>

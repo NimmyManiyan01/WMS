@@ -53,7 +53,7 @@ function UnscheduledArrivals() {
   async function printGatePass(entry: Entry) {
     setPrinting(entry.id);
     try {
-      await api.downloadGatePass(entry.id, read(entry, "gateEntryNumber", "gate_entry_number") || entry.id);
+      await api.downloadGatePass(entry.id);
     } catch (error) {
       toast.error("Unable to open gate pass", {
         description: error instanceof Error ? error.message : undefined,
@@ -74,10 +74,7 @@ function UnscheduledArrivals() {
       setVehicleNumber("");
       setOrderedBy("");
       await load();
-      await api.downloadGatePass(
-        entry.id,
-        entry.gateEntryNumber || entry.gate_entry_number || entry.id,
-      );
+      await api.downloadGatePass(entry.id);
     } catch (error) {
       toast.error("Unable to create gate pass", {
         description: error instanceof Error ? error.message : undefined,

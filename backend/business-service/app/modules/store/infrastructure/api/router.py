@@ -90,6 +90,11 @@ def _is_admin(user: CurrentUser) -> bool:
     return bool({"ADMIN", "SUPERUSER"} & set(user.roles or []))
 
 
+def _can_create_store_staff(user: CurrentUser) -> bool:
+    """Warehouse managers provision their own store staff; other viewers may not."""
+    return _is_admin(user) or "WAREHOUSE" in {canonical_role(role) for role in (user.roles or [])}
+
+
 def _to_store_response(store: StoreModel, zones_count: int = 0, bins_count: int = 0) -> StoreResponse:
     return StoreResponse(
         id=str(store.id),
@@ -388,10 +393,10 @@ async def create_store_manager(
     """
     Create a new real Store Manager user account and assign them to a Store.
     """
-    if not _is_admin(user):
+    if not _can_create_store_staff(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only an administrator can create accounts.",
+            detail="Only a warehouse manager or administrator can create store staff accounts.",
         )
     if canonical_role(payload.role) not in {"STORE_MANAGER", "STORE_KEEPER"}:
         raise HTTPException(status_code=422, detail="Use User Management for roles other than store staff.")

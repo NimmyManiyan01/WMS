@@ -56,6 +56,29 @@ from app.security.dependencies import CurrentUser, get_current_user, require_per
 router = APIRouter(prefix="/api/storage/putaway-tasks", tags=["storage"])
 
 
+async def _find_bin_by_code(
+    uow: UnitOfWork, code: str, store_ids: set[uuid.UUID], *, partial: bool = False
+) -> StoreBinModel | None:
+    """Find a bin by code. Codes repeat across stores and zones, so prefer the given stores."""
+    code = code.strip()
+    if not code:
+        return None
+    matches = [func.upper(StoreBinModel.bin_code) == code.upper()]
+    if partial:
+        matches.append(StoreBinModel.bin_code.icontains(code, autoescape=True))
+    for match in matches:
+        bins = list((await uow.session.scalars(select(StoreBinModel).where(match))).all())
+        bins = [b for b in bins if b.store_id in store_ids] or bins
+        if len(bins) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail=f"More than one bin matches '{code}'. Scan the QR label printed for the exact bin.",
+            )
+        if bins:
+            return bins[0]
+    return None
+
+
 async def _find_location_by_code(uow: UnitOfWork, code: str) -> StorageLocationModel | None:
     normalized = (code or "").strip().upper()
     if not normalized:
@@ -953,6 +976,8 @@ async def assign_storage_location(
     task = await uow.session.get(PutawayTaskModel, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Putaway task not found")
+    if task.status == "CANCELLED":
+        raise HTTPException(status_code=409, detail="This putaway task was cancelled")
     if task.status in ("PUTAWAY_COMPLETED", "STORED"):
         raise HTTPException(status_code=409, detail="Completed putaway tasks cannot be reassigned")
 
@@ -1126,6 +1151,8 @@ async def start_putaway(
     task = await uow.session.get(PutawayTaskModel, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Putaway task not found")
+    if task.status == "CANCELLED":
+        raise HTTPException(status_code=409, detail="This putaway task was cancelled")
     if task.status in ("PUTAWAY_COMPLETED", "STORED"):
         raise HTTPException(status_code=409, detail="Putaway task is already completed")
     if task.status == "PUTAWAY_IN_PROGRESS":
@@ -1162,6 +1189,8 @@ async def complete_putaway(
     task = await uow.session.get(PutawayTaskModel, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Putaway task not found")
+    if task.status == "CANCELLED":
+        raise HTTPException(status_code=409, detail="This putaway task was cancelled")
     if task.status in ("PUTAWAY_COMPLETED", "STORED"):
         raise HTTPException(status_code=409, detail="Putaway task is already completed")
 
@@ -1299,10 +1328,9 @@ async def complete_putaway(
             pass
 
     if target_bin is None and scanned_bin_code:
-        bq = await uow.session.execute(
-            select(StoreBinModel).where(func.upper(StoreBinModel.bin_code) == scanned_bin_code.strip().upper())
+        target_bin = await _find_bin_by_code(
+            uow, scanned_bin_code, {task.destination_store_id} if task.destination_store_id else set()
         )
-        target_bin = bq.scalar_one_or_none()
 
     if target_bin is not None:
         target_zone = await uow.session.get(StoreZoneModel, target_bin.zone_id)
@@ -1998,8 +2026,11 @@ async def resolve_grn_qr(
         )
 
     # Locate existing Putaway Task if any
+    if task_obj is not None and task_obj.status == "CANCELLED":
+        task_obj = None
     if task_obj is None:
         task_query = select(PutawayTaskModel).where(
+                PutawayTaskModel.status != "CANCELLED",
                 PutawayTaskModel.grn_id == grn.id,
                 func.upper(PutawayTaskModel.item_code) == item_code.upper(),
             )
@@ -2009,6 +2040,17 @@ async def resolve_grn_qr(
             )
         res_t = await uow.session.execute(task_query)
         task_obj = res_t.scalars().first()
+
+    # Quarantine creates a task when it releases rejected units; without one they stay put.
+    if (task_obj is None and grn_line and not (grn_line.good_quantity or grn_line.quality_approved_quantity)
+            and (grn_line.damaged_quantity or grn_line.rejected_quantity)
+            and not await uow.session.scalar(select(PutawayTaskModel.id).where(
+                PutawayTaskModel.grn_id == grn.id, PutawayTaskModel.status != "CANCELLED",
+                func.upper(PutawayTaskModel.item_code) == item_code.upper()).limit(1))):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Material '{item_code}' from GRN '{grn.grn_number}' was rejected and cannot be put away.",
+        )
 
     # Calculate quantities. A batch QR represents only that batch, not the
     # entire GRN line (for example, 25 of a 100-unit receipt).
@@ -2181,6 +2223,7 @@ async def resolve_bin_qr(
     bin_obj: StoreBinModel | None = None
     target_zone: StoreZoneModel | None = None
     target_store: StoreModel | None = None
+    preferred_stores = {request.store_id} if request.store_id else (await get_user_store_context(user, uow))[0]
 
     # Step 1: Check JSON
     if (raw_scan.startswith("{") and raw_scan.endswith("}")) or (raw_scan.startswith('"{') and raw_scan.endswith('}"')):
@@ -2196,8 +2239,9 @@ async def resolve_bin_qr(
                     except Exception:
                         pass
                 if not bin_obj and bin_code:
-                    bq = await uow.session.execute(select(StoreBinModel).where(func.upper(StoreBinModel.bin_code) == bin_code.strip().upper()))
-                    bin_obj = bq.scalar_one_or_none()
+                    bin_obj = await _find_bin_by_code(uow, bin_code, preferred_stores)
+        except HTTPException:
+            raise
         except Exception:
             pass
 
@@ -2214,16 +2258,9 @@ async def resolve_bin_qr(
         if cand_code.upper().startswith("BIN-QR-") or cand_code.upper().startswith("QR-BIN-") or cand_code.upper().startswith("QR-"):
             cand_code = cand_code.split("-", 2)[-1] if "-" in cand_code else cand_code
 
-        bq = await uow.session.execute(
-            select(StoreBinModel).where(
-                or_(
-                    func.upper(StoreBinModel.bin_code) == raw_scan.upper(),
-                    func.upper(StoreBinModel.bin_code) == cand_code.upper(),
-                    StoreBinModel.bin_code.ilike(f"%{cand_code}%"),
-                )
-            )
-        )
-        bin_obj = bq.scalars().first()
+        bin_obj = await _find_bin_by_code(uow, raw_scan, preferred_stores)
+        if bin_obj is None:
+            bin_obj = await _find_bin_by_code(uow, cand_code, preferred_stores, partial=True)
 
     # Step 4: StorageLocationModel fallback
     if bin_obj is None:
@@ -2317,6 +2354,10 @@ async def execute_putaway(
 
     if request.quantity <= 0:
         raise HTTPException(status_code=422, detail="Putaway quantity must be greater than zero")
+    if request.task_id:
+        requested_task = await uow.session.get(PutawayTaskModel, request.task_id)
+        if requested_task and requested_task.status == "CANCELLED":
+            raise HTTPException(status_code=409, detail="This putaway task was cancelled")
 
     # Step 1: Resolve GRN QR strictly on backend
     grn_info = await resolve_grn_qr(ResolveGrnQrRequest(qr_code=request.grn_qr_code), user=user, uow=uow)
@@ -2451,14 +2492,14 @@ async def execute_putaway(
             quantity=0,
             available_quantity=0,
             uom=uom,
-            last_grn_number=grn_number,
+            last_grn_number=grn_number or "ASSEMBLY-FINISHED-GOODS",
             updated_at=completed_at,
         )
         uow.session.add(balance)
 
     balance.quantity = balance.quantity + request.quantity
     balance.available_quantity = balance.available_quantity + request.quantity
-    balance.last_grn_number = grn_number
+    balance.last_grn_number = grn_number or "ASSEMBLY-FINISHED-GOODS"
     balance.updated_at = completed_at
 
     # Step 6: Update PutawayTaskModel if present

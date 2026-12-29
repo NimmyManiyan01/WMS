@@ -157,7 +157,8 @@ function WindGrass() {
     if (!mesh) return;
     mesh.instanceMatrix.array.set(matrices);
     mesh.instanceMatrix.needsUpdate = true;
-    mesh.geometry.setAttribute("instanceColor", new THREE.InstancedBufferAttribute(colors, 3));
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
+    mesh.instanceColor.needsUpdate = true;
   }, [colors, matrices]);
 
   useFrame(({ clock }) => {

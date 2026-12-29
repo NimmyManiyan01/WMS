@@ -233,6 +233,46 @@ async def test_dock_allocation_lifecycle(async_session):
 
 
 @pytest.mark.asyncio
+async def test_reserved_dock_releases_only_after_this_visits_goods_receipt(async_session):
+    from app.modules.gate.infrastructure.persistence.models import GateEntryModel
+    from app.modules.receiving.infrastructure.persistence.models import GrnModel
+
+    await seed_test_docks(async_session)
+    dock_id = (await DockAllocationService.list_docks(async_session))[0].id
+    vehicle = "KA05CD9876"
+    visits = {}
+    for number in ("GE-OLD", "GE-NEW"):
+        visits[number] = GateEntryModel(id=uuid.uuid4(), gate_entry_number=number, po_number=f"PO-{number}",
+            vehicle_number=vehicle, driver_name="Driver", po_document_path="test", status="AWAITING_DOCK",
+            security_officer_id="gate")
+    async_session.add_all(visits.values())
+    await async_session.flush()
+
+    def receipt(number):
+        return GrnModel(id=uuid.uuid4(), grn_number=f"GRN-{number}", po_number=f"PO-{number}",
+            gate_entry_id=visits[number].id, status="COMPLETED")
+
+    async_session.add(receipt("GE-OLD"))
+    req = await DockAllocationService.auto_create_allocation_request(
+        session=async_session, gate_pass_id="GE-NEW", vehicle_number=vehicle, vendor_reference="XYZ")
+    request_id = req.id
+    await DockAllocationService.allocate_dock(session=async_session, allocation_request_id=request_id,
+        dock_id=dock_id, assigned_store_id=async_session.info["dock_test_store_id"], allocated_by="Warehouse")
+
+    # An earlier trip by the same vehicle does not count.
+    with pytest.raises(HTTPException) as exc_info:
+        await DockAllocationService.release_dock(async_session, request_id, "Store Manager")
+    assert exc_info.value.status_code == 400 and "goods receipt" in exc_info.value.detail
+
+    async_session.add(receipt("GE-NEW"))
+    await async_session.commit()
+    released = await DockAllocationService.release_dock(async_session, request_id, "Store Manager")
+    assert released.status == AllocationStatus.RELEASED.value
+    dock = await async_session.get(DockMasterModel, dock_id)
+    assert dock.status == DockStatus.AVAILABLE.value
+
+
+@pytest.mark.asyncio
 async def test_dock_notifications_on_allocation(async_session):
     await seed_test_docks(async_session)
     docks = await DockAllocationService.list_docks(async_session)

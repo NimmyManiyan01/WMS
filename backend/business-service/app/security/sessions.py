@@ -34,6 +34,23 @@ async def issue_session(db, account, kind: str, remember: bool = False):
     return token, record
 
 
+async def issue_supplier_link_session(db, supplier_id: uuid.UUID):
+    """Create an expiring supplier identity session without a supplier user account."""
+    now = datetime.now(timezone.utc)
+    token = secrets.token_urlsafe(48)
+    record = AuthSession(
+        token_hash=digest(token),
+        account_id=supplier_id,
+        account_kind="supplier_link",
+        credential_hash=digest(f"supplier-link:{supplier_id}"),
+        created_at=now,
+        expires_at=now + timedelta(seconds=get_settings().auth_session_seconds),
+    )
+    db.add(record)
+    await db.flush()
+    return token, record
+
+
 async def revoke_account_sessions(db, account_id: uuid.UUID, kind: str):
     await db.execute(update(AuthSession).where(AuthSession.account_id == account_id,
         AuthSession.account_kind == kind, AuthSession.revoked_at.is_(None))
@@ -50,6 +67,11 @@ async def revoke_supplier_sessions(db, supplier_id: uuid.UUID):
         StoreManagerUserModel.supplier_id == supplier_id))).all()
     for account_id in staff_ids:
         await revoke_account_sessions(db, account_id, "staff")
+    await db.execute(update(AuthSession).where(
+        AuthSession.account_id == supplier_id,
+        AuthSession.account_kind == "supplier_link",
+        AuthSession.revoked_at.is_(None),
+    ).values(revoked_at=datetime.now(timezone.utc)))
 
 
 async def staff_account_active(db, account) -> bool:
@@ -68,6 +90,13 @@ async def resolve_session(db, token: str):
     record = await db.get(AuthSession, digest(token))
     if not record or record.revoked_at or utc(record.expires_at) <= datetime.now(timezone.utc):
         raise HTTPException(401, "Session expired or revoked")
+    if record.account_kind == "supplier_link":
+        supplier = await db.get(SupplierModel, record.account_id)
+        expected_hash = digest(f"supplier-link:{record.account_id}")
+        if (not supplier or supplier.status.upper() != "ACTIVE"
+                or not secrets.compare_digest(record.credential_hash, expected_hash)):
+            raise HTTPException(401, "Account unavailable")
+        return supplier, record
     model = StoreManagerUserModel if record.account_kind == "staff" else SupplierUserModel
     account = await db.get(model, record.account_id)
     if not account or not secrets.compare_digest(record.credential_hash, digest(account.password_hash)):
@@ -84,6 +113,19 @@ async def resolve_session(db, token: str):
 
 async def account_identity(db, account, kind):
     from app.security.permissions import canonical_role, permissions_for
+    if kind == "supplier_link":
+        return dict(
+            subject=str(account.id),
+            username=account.supplier_name,
+            roles=["SUPPLIER"],
+            permissions=[],
+            raw_claims={
+                "supplier_id": str(account.id),
+                "account_kind": kind,
+                "magic_link_session": True,
+                "must_change_password": False,
+            },
+        )
     if kind == "supplier":
         return dict(subject=str(account.id), username=account.username, roles=["SUPPLIER"],
                     permissions=[], raw_claims={"supplier_id": str(account.supplier_id),

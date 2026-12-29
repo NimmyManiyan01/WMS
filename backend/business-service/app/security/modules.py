@@ -20,7 +20,6 @@ BUSINESS_ROLES = (
     ("ASSEMBLY_MANAGER", "Assembly"),
     ("WAREHOUSE", "Warehouse"),
     ("MANAGER", "Manager"),
-    ("SUPPLIER", "Supplier"),
     ("FINANCE", "Finance"),
     ("GATE_SECURITY", "Gate Entry"),
     ("GRN", "GRN / Quality Inspection"),

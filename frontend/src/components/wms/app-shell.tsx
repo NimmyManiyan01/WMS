@@ -46,6 +46,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api-client";
 import logoUrl from "@/assets/Logo.png";
+import { toast } from "sonner";
 import { getPageAccess, hasPageAccess, getUserInfo, type UserInfo } from "@/lib/auth-utils";
 
 const SecureAssistant = lazy(() =>
@@ -145,8 +146,6 @@ const storeManagerNav = [
   { label: "My Store", to: "/my-store", icon: Store },
   { label: "Inventory", to: "/inventory", icon: Boxes },
   { label: "Putaway Tasks", to: "/putaway-tasks", icon: PackageCheck },
-  { label: "Assembly Requisitions", to: "/warehouse/assembly-requisitions", icon: ClipboardList },
-  { label: "Assembly Tracking & Material Issues", to: "/warehouse/assembly-orders", icon: ClipboardList },
 ];
 
 const assemblyNav = [
@@ -424,6 +423,24 @@ export function AppShell({
   const fullHref = path + searchStr;
   const navigate = useNavigate();
   const [user, setUser] = useState<UserInfo | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      // Wait for the server: /login sends anyone with a live session back in.
+      await api.logout();
+    } catch (error: any) {
+      // 401 means the session had already ended, so continue to the login page.
+      if (error?.status !== 401) {
+        setLoggingOut(false);
+        toast.error("Could not log out. Check your connection and try again.");
+        return;
+      }
+    }
+    // Keep the current user on screen until the login page replaces it.
+    await navigate({ to: "/login" });
+  };
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [searchTerm, setSearchTerm] = useState("");
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -1070,14 +1087,15 @@ export function AppShell({
                 <button
                   type="button"
                   className="ml-1 inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2"
-                  onClick={() => {
-                    api.logout();
-                    setUser(null);
-                    void navigate({ to: "/login" });
-                  }}
+                  disabled={loggingOut}
+                  onClick={() => void handleLogout()}
                 >
-                  <LogOut className="size-4" aria-hidden="true" />
-                  Logout
+                  {loggingOut ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <LogOut className="size-4" aria-hidden="true" />
+                  )}
+                  {loggingOut ? "Logging out…" : "Logout"}
                 </button>
               </div>
             </div>
@@ -1197,6 +1215,8 @@ export function StatusBadge({ status }: { status: string }) {
     STOCK_RESERVED: "bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30",
     PICKING_IN_PROGRESS: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30",
     PICKED: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30",
+    "Partially Picked Up": "bg-warning-soft text-warning-foreground border-warning/30",
+    "Pickup Completed": "bg-success-soft text-success border-success/30",
     PACKING_IN_PROGRESS:
       "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30",
     PACKED: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30",

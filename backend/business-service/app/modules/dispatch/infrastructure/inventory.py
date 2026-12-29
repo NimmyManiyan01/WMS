@@ -44,6 +44,48 @@ def location_query(order, item):
     return query.order_by(InventoryLocationBalanceModel.id)
 
 
+async def use_stored_goods(db, request, cmd):
+    """Point a released request's dispatch lines at the stock Assembly stored for it.
+
+    Requests carry the product as Procurement typed it ("LAPTOP" in "MAIN"); stock
+    carries the finished-goods code and the store's warehouse ("FG-LAPTOP" in "WH-01").
+    Lines are left alone when nothing suitable is stored, so reserving reports that.
+    """
+    from app.modules.assembly.infrastructure.api.router import finished_good_code
+    from app.modules.assembly.infrastructure.persistence.models import AssemblyFinishedGoodsModel, AssemblyOrderModel
+
+    requested = (request.finished_goods_code or request.request_number).strip().upper()
+    made = (await db.scalars(select(AssemblyFinishedGoodsModel.product_code)
+        .join(AssemblyOrderModel, AssemblyOrderModel.id == AssemblyFinishedGoodsModel.assembly_order_id)
+        .where(AssemblyOrderModel.request_number == request.request_number))).all()
+    codes = {requested, *(code.upper() for code in made)}
+    if not made:
+        codes.add(finished_good_code(request.finished_goods_name))
+    rows = (await db.execute(select(InventoryLocationBalanceModel, StorageLocationModel, StoreModel)
+        .join(StorageLocationModel, StorageLocationModel.id == InventoryLocationBalanceModel.storage_location_id)
+        .join(StoreModel, StoreModel.id == StorageLocationModel.store_id)
+        .where(fg_store_filter(), StorageLocationModel.active.is_(True),
+               func.upper(InventoryLocationBalanceModel.material_code).in_(codes),
+               InventoryLocationBalanceModel.available_quantity > 0)
+        .order_by(InventoryLocationBalanceModel.id))).all()
+    totals = defaultdict(Decimal)
+    for balance, _, store in rows:
+        totals[(balance.material_code, store.warehouse_id)] += balance.available_quantity
+    enough = [key for key, total in totals.items() if total >= request.quantity]
+    if not enough:
+        return
+    # Keep what the user chose when it already holds the goods.
+    chosen = cmd.warehouse_id.strip().upper()
+    code, warehouse = min(enough, key=lambda key: (key[1].upper() != chosen, key[0].upper() != requested, key))
+    bins = [(location.bin, balance.available_quantity) for balance, location, store in rows
+            if (balance.material_code, store.warehouse_id) == (code, warehouse)]
+    cmd.warehouse_id = warehouse
+    for item in cmd.items:
+        item.material_code = code
+        # Name the bin only when it can supply every line; otherwise any bin may be used.
+        item.bin = next((name for name, free in bins if free >= request.quantity), None)
+
+
 async def stock_for_store(db, code, store):
     stocks = (await db.scalars(select(MaterialStockModel).where(
         MaterialStockModel.material_code == code,

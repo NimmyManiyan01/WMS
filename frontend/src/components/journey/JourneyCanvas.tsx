@@ -1,6 +1,6 @@
 import { memo, Suspense } from "react";
 import { Canvas } from "@react-three/fiber";
-import { Html } from "@react-three/drei";
+import { JourneyHtml } from "./JourneyHtml";
 import type { JourneyStage } from "./data/journeyStages";
 import { JourneyCamera } from "./JourneyCamera";
 import { JourneyRoadmap3D } from "./JourneyRoadmap3D";
@@ -463,7 +463,7 @@ export function JourneyCanvas({
           />
 
           {scrollProgress >= 0.225 && scrollProgress < 0.365 && (
-            <Html
+            <JourneyHtml
               position={[palletPos[0], palletPos[1] + 1.8, palletPos[2]]}
               center
               distanceFactor={12}
@@ -475,7 +475,7 @@ export function JourneyCanvas({
                 </div>
                 <div className="mt-1 text-slate-300">PLT-77291 / AISLE-04 / RACK-B-08 / BIN B1</div>
               </div>
-            </Html>
+            </JourneyHtml>
           )}
 
           {/* Holographic Laser Scanner & Putaway Verification HUD at Rack Bay 1 */}
@@ -502,7 +502,7 @@ export function JourneyCanvas({
                 </mesh>
               )}
               {/* In-Scene 3D Floating Putaway Verification Tag */}
-              <Html center distanceFactor={14} zIndexRange={[45, 0]}>
+              <JourneyHtml center distanceFactor={14} zIndexRange={[45, 0]}>
                 <div className="bg-slate-950/90 border border-emerald-500/70 px-2.5 py-1.5 rounded shadow-xl shadow-emerald-500/20 backdrop-blur pointer-events-none whitespace-nowrap text-center">
                   <div className="flex items-center justify-center gap-1.5 font-mono text-[10px] text-emerald-400 font-bold tracking-wider">
                     <span
@@ -519,7 +519,7 @@ export function JourneyCanvas({
                     )}
                   </div>
                 </div>
-              </Html>
+              </JourneyHtml>
             </group>
           )}
 

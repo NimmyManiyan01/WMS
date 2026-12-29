@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import {
+  canOpenPath,
   clearAuthSession,
   getDefaultRouteForUser,
   getSafeRedirectPath,
@@ -85,19 +86,13 @@ function LoginPage() {
         try {
           const data = await api.magicLogin(magicToken);
           window.history.replaceState(null, "", "/login");
-          if (data.mustChangePassword) {
-            setInitialAccount(data);
-            clearAuthSession();
-            toast.info("Set your permanent password to continue.");
-            return;
-          }
           toast.success("Access link verified! Opening quotation portal...");
           const target = data?.rfq_id
             ? `/submit-quotation?rfqId=${data.rfq_id}`
             : redirectPath || "/supplier-dashboard";
 
           setTimeout(() => {
-            navigate({ to: target as any });
+            window.location.replace(target);
           }, 300);
         } catch (error: any) {
           console.error("Auto-login failed:", error);
@@ -156,7 +151,10 @@ function LoginPage() {
       return;
     }
     toast.success(`Welcome back, ${data.username}!`);
-    const targetPath = redirectPath || getDefaultRouteForUser(data);
+    // The remembered page may belong to whoever was signed in before.
+    const canReturn =
+      redirectPath && canOpenPath(new URL(redirectPath, window.location.origin).pathname);
+    const targetPath = canReturn ? redirectPath : getDefaultRouteForUser(data);
 
     // Keep route transitions internal. `redirectPath` has already rejected external URLs.
     const target = new URL(targetPath, window.location.origin);

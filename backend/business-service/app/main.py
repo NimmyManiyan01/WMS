@@ -109,6 +109,68 @@ async def lifespan(app: FastAPI):
     # available independently of the optional legacy-schema repair setting.
     try:
         async with engine.begin() as connection:
+            # Notification ownership fields were added after some local DBs'
+            # recorded Alembic revision. Both the notification list query and
+            # FGR creation depend on these fields, so reconcile them additively
+            # before serving requests on those databases.
+            await connection.execute(text(
+                "ALTER TABLE IF EXISTS notification "
+                "ADD COLUMN IF NOT EXISTS recipient_supplier_id UUID"
+            ))
+            await connection.execute(text(
+                "ALTER TABLE IF EXISTS notification "
+                "ADD COLUMN IF NOT EXISTS recipient_store_id UUID"
+            ))
+            await connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_notification_recipient_supplier_id "
+                "ON notification (recipient_supplier_id)"
+            ))
+            await connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_notification_recipient_store_id "
+                "ON notification (recipient_store_id)"
+            ))
+            # Older local databases may predate the dispatch linkage used by
+            # the Assembly FGR availability summary. Keep it additive so the
+            # listing can still run when Alembic auto-upgrade is disabled.
+            await connection.execute(text(
+                "ALTER TABLE IF EXISTS dispatch_order "
+                "ADD COLUMN IF NOT EXISTS finished_goods_request_id UUID"
+            ))
+            # Dispatch orders cannot be read at all without these columns and table.
+            await connection.execute(text(
+                "ALTER TABLE IF EXISTS dispatch_order "
+                "ADD COLUMN IF NOT EXISTS gate_exit_details JSON, "
+                "ADD COLUMN IF NOT EXISTS telemetry_recorded_at TIMESTAMP WITH TIME ZONE"
+            ))
+            # A new dispatch has no trip yet, so these stay empty until it leaves.
+            await connection.execute(text(
+                "ALTER TABLE IF EXISTS dispatch_order "
+                "ALTER COLUMN distance_travelled_km DROP NOT NULL, "
+                "ALTER COLUMN remaining_distance_km DROP NOT NULL, "
+                "ALTER COLUMN eta_minutes DROP NOT NULL"
+            ))
+            from app.modules.dispatch.infrastructure.persistence.models import DispatchGateExceptionModel
+            await connection.run_sync(lambda sync: DispatchGateExceptionModel.__table__.create(sync, checkfirst=True))
+            await connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_dispatch_order_finished_goods_request_id "
+                "ON dispatch_order (finished_goods_request_id)"
+            ))
+            await connection.execute(text("""
+                CREATE TABLE IF NOT EXISTS dispatch_stock_allocation (
+                    id UUID PRIMARY KEY,
+                    dispatch_id UUID NOT NULL REFERENCES dispatch_order(id) ON DELETE RESTRICT,
+                    dispatch_item_id UUID NOT NULL REFERENCES dispatch_item(id) ON DELETE RESTRICT,
+                    balance_id UUID NOT NULL REFERENCES inventory_location_balance(id) ON DELETE RESTRICT,
+                    quantity NUMERIC(18, 4) NOT NULL CHECK (quantity > 0),
+                    status VARCHAR(16) NOT NULL,
+                    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CONSTRAINT uq_dispatch_item_balance UNIQUE (dispatch_item_id, balance_id)
+                )
+            """))
+            await connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_dispatch_stock_allocation_dispatch_id "
+                "ON dispatch_stock_allocation (dispatch_id)"
+            ))
             await connection.execute(text("""
                 CREATE TABLE IF NOT EXISTS finished_goods_uom_option (
                     id UUID PRIMARY KEY,
@@ -352,6 +414,28 @@ async def lifespan(app: FastAPI):
                         ) THEN
                             ALTER TABLE inventory_movement_history ADD CONSTRAINT
                                 fk_inventory_movement_history_store_id_store
+                                FOREIGN KEY (store_id) REFERENCES store(id) ON DELETE SET NULL NOT VALID;
+                        END IF;
+                    END IF;
+                END $$;
+            """))
+            # Reservations in older databases still reference the legacy
+            # warehouse_configuration table, which rejects every current store.
+            await connection.execute(text("""
+                DO $$
+                DECLARE
+                    constraint_def TEXT;
+                BEGIN
+                    IF to_regclass('public.assembly_stock_reservation') IS NOT NULL THEN
+                        SELECT pg_get_constraintdef(oid) INTO constraint_def
+                        FROM pg_constraint
+                        WHERE conrelid = 'public.assembly_stock_reservation'::regclass
+                          AND conname = 'fk_assembly_stock_reservation_store_id_store';
+                        IF constraint_def LIKE 'FOREIGN KEY (store_id) REFERENCES warehouse_configuration(id)%' THEN
+                            ALTER TABLE assembly_stock_reservation DROP CONSTRAINT
+                                fk_assembly_stock_reservation_store_id_store;
+                            ALTER TABLE assembly_stock_reservation ADD CONSTRAINT
+                                fk_assembly_stock_reservation_store_id_store
                                 FOREIGN KEY (store_id) REFERENCES store(id) ON DELETE SET NULL NOT VALID;
                         END IF;
                     END IF;
