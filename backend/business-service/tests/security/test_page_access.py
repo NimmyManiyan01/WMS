@@ -50,8 +50,6 @@ async def make_supplier(name="Linked Supplier"):
 async def create(http, admin, role, permissions, **extra):
     password = secrets.token_urlsafe(18)
     name = "staff." + secrets.token_hex(5)
-    if role == "SUPPLIER" and "supplier_id" not in extra:
-        extra["supplier_id"] = await make_supplier()
     response = await http.post(USERS, headers=admin, json={
         "username": name, "full_name": "Page Access Test", "email": name + "@example.invalid",
         "password": password, "role": role, "shift_name": "GENERAL", "page_permissions": permissions, **extra})
@@ -119,9 +117,9 @@ def test_sidebar_pages_are_offered_for_their_role():
         assert links - unavailable.get(role, set()) <= {page["path"] for page in role_pages(role)}, role
 
 
-async def test_admin_receives_nine_roles_with_pages(http, admin):
+async def test_admin_receives_eight_roles_with_pages(http, admin):
     roles = (await http.get("/api/v1/procurement/admin/roles", headers=admin)).json()
-    assert [role["label"] for role in roles] == ["Procurement", "Assembly", "Warehouse", "Manager", "Supplier",
+    assert [role["label"] for role in roles] == ["Procurement", "Assembly", "Warehouse", "Manager",
         "Finance", "Gate Entry", "GRN / Quality Inspection", "Dispatch"]
     for role in roles:
         assert role["pages"]
@@ -263,13 +261,24 @@ async def test_existing_accounts_without_page_access_keep_their_role(http, admin
 
 # --- supplier accounts and account administration ------------------------------------------------
 
-async def test_supplier_account_is_bound_to_one_company(http, admin):
-    assert (await create(http, admin, "SUPPLIER", {}, supplier_id=None))[0].status_code == 422
-    assert (await create(http, admin, "SUPPLIER", {}, supplier_id=str(uuid.uuid4())))[0].status_code == 422
+async def test_supplier_role_cannot_be_assigned_to_staff(http, admin):
+    company = await make_supplier()
+    assert (await create(http, admin, "SUPPLIER", {}, supplier_id=company))[0].status_code == 422
+    created, _, _ = await create(http, admin, "FINANCE", {})
+    assert (await http.patch(f"{USERS}/{created.json()['id']}", headers=admin,
+        json={"role": "SUPPLIER", "supplier_id": company})).status_code == 422
+
+
+async def test_existing_supplier_account_is_bound_to_one_company(http, admin):
+    """The role is no longer offered, but accounts that already have it stay isolated."""
     own, other = await make_supplier("Own"), await make_supplier("Other")
-    created, name, password = await create(http, admin, "SUPPLIER",
-        {"/supplier-dashboard": "READ", "/submit-quotation": "WRITE"}, supplier_id=own)
+    created, name, password = await create(http, admin, "FINANCE", {})
     assert created.status_code == 201, created.text
+    async with AsyncSessionFactory() as db:
+        account = await db.get(StoreManagerUserModel, uuid.UUID(created.json()["id"]))
+        account.role, account.supplier_id = "SUPPLIER", uuid.UUID(own)
+        account.page_permissions = {"/supplier-dashboard": "READ", "/submit-quotation": "WRITE"}
+        await db.commit()
     headers, session = await login(http, name, password)
     assert session["supplier_id"] == own
     asns = "/api/v1/procurement/asns"
@@ -292,7 +301,7 @@ async def test_login_names_are_unique_across_accounts(http, admin):
         json={"username": name})).status_code == 409
 
 
-async def test_warehouse_cannot_take_over_or_create_accounts(http, admin):
+async def test_warehouse_creates_only_store_staff_and_cannot_take_over_accounts(http, admin):
     """Store personnel endpoints accepted any account and any role."""
     warehouse = await database_session_headers("WAREHOUSE")
     await database_session_headers("ADMIN", username="target.admin", employee_id="ADM-1")
@@ -303,14 +312,18 @@ async def test_warehouse_cannot_take_over_or_create_accounts(http, admin):
     managers = "/api/v1/stores/managers"
     account = {"full_name": "New Admin", "employee_id": "EVIL-1", "username": "evil.admin",
                "email": "evil@example.invalid", "password": "long-enough-password", "store_id": str(store.id)}
-    assert (await http.post(managers, headers=warehouse, json={**account, "role": "ADMIN"})).status_code == 403
-    assert (await http.post(managers, headers=warehouse, json=account)).status_code == 403
+    assert (await http.post(managers, headers=warehouse, json={**account, "role": "ADMIN"})).status_code == 422
+    procurement = await database_session_headers("PROCUREMENT")
+    assert (await http.post(managers, headers=procurement, json=account)).status_code == 403
     assert (await http.post(managers, headers=admin, json={**account, "role": "ADMIN"})).status_code == 422
     for change in ({"password": "long-enough-password"}, {"role": "Store Manager"}, {"full_name": "Hijacked"}):
         assert (await http.put(f"{managers}/ADM-1", headers=warehouse, json=change)).status_code == 403
     assert (await http.patch(f"{managers}/ADM-1/status", headers=warehouse,
         json={"status": "INACTIVE"})).status_code == 403
-    # Warehouse staff can still assign an existing store manager to a store.
-    assert (await http.post(managers, headers=admin, json=account)).status_code == 201
+    # Warehouse managers create store managers and assign them to a store.
+    created = await http.post(managers, headers=warehouse, json=account)
+    assert created.status_code == 201, created.text
+    _, session = await login(http, account["username"], account["password"])
+    assert session["roles"] == ["STORE_MANAGER"] and session["store_code"] == "ST-1"
     assert (await http.put(f"{managers}/EVIL-1", headers=warehouse,
         json={"store_id": "ST-1"})).status_code == 200

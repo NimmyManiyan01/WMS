@@ -123,7 +123,12 @@ export function getRequiredRolesForPath(pathname: string): string[] | null {
     return ["GATE_SECURITY", "GATE_OPERATOR", "WAREHOUSE", "WAREHOUSE_MANAGER", "DISPATCH", "ADMIN", "SUPERUSER"];
   if (pathname === "/grn" || pathname === "/receiving")
     return ["GRN", "GRN_MANAGER", "RECEIVING", "WAREHOUSE", "ADMIN", "SUPERUSER"];
-  if (pathname === "/warehouse/stores")
+  // Store staff handle their assembly pickups in My Store; the server denies them these pages.
+  if (
+    pathname === "/warehouse/stores" ||
+    pathname === "/warehouse/assembly-requisitions" ||
+    pathname === "/warehouse/assembly-orders"
+  )
     return ["WAREHOUSE", "WAREHOUSE_MANAGER", "ADMIN", "SUPERUSER"];
   if (pathname === "/warehouse/quarantine")
     return ["WAREHOUSE", "WAREHOUSE_MANAGER", "GRN", "QUALITY", "ADMIN", "SUPERUSER"];
@@ -161,6 +166,12 @@ export function requireRouteAccess(pathname: string): void {
   if (!hasPageAccess(pathname, "READ")) {
     throw redirect({ to: "/access-denied" as any });
   }
+}
+
+/** Whether the signed-in user may open a page; mirrors requireRouteAccess without redirecting. */
+export function canOpenPath(pathname: string): boolean {
+  const requiredRoles = getRequiredRolesForPath(pathname);
+  return (!requiredRoles || hasRole(requiredRoles)) && hasPageAccess(pathname, "READ");
 }
 
 export function isAuthenticated(): boolean {

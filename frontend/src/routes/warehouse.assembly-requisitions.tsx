@@ -71,6 +71,30 @@ const DEFAULT_CATEGORIES = [
   "Consumables",
 ];
 
+// Materials still short can be assigned later, so these stay open until everything is picked up.
+const OPEN_STATUSES = [
+  "PENDING",
+  "SUBMITTED",
+  "RESERVED",
+  "READY",
+  "ASSIGNED_TO_STORE",
+  "PICKING",
+  "PARTIALLY_PICKED_UP",
+];
+const isOpenRequisition = (req: any) => OPEN_STATUSES.includes((req?.status || "").toUpperCase());
+
+const STATUS_LABELS: Record<string, string> = {
+  PARTIALLY_PICKED_UP: "Partially Picked Up",
+  PICKED_UP: "Pickup Completed",
+};
+const statusLabel = (status: string) => STATUS_LABELS[(status || "").toUpperCase()] || status;
+
+/** Stock is free for this line and part of it is neither reserved nor already issued. */
+const canReserveLine = (it: any) =>
+  Number(it.available_quantity ?? 0) > 0 &&
+  Number(it.reserved_quantity ?? 0) + Number(it.issued_quantity ?? 0) <
+    Number(it.required_quantity ?? it.requested_quantity ?? 0);
+
 const UOM_OPTIONS = ["PCS", "MTR", "KG", "LTR", "BOX", "PKT", "SET", "NOS", "ROLL", "TON"];
 
 function WarehouseAssemblyRequisitionsPage() {
@@ -234,7 +258,10 @@ function WarehouseAssemblyRequisitionsPage() {
     try {
       const res = await api.assignAssemblyRequisitionStore(assigningReq.id, storeIdToUse);
       toast.success(
-        `Requisition automatically assigned to ${res?.assigned_store?.store_name || "Store"}! Pickup tasks created for Store Keepers.`,
+        `Requisition assigned to ${res?.assigned_store?.store_name || "Store"}! Pickup tasks created for Store Keepers.`,
+        res?.pending?.length
+          ? { description: "Materials that are still short stay pending until stock arrives." }
+          : undefined,
       );
       setAssigningReq(null);
       setSelectedStoreId("");
@@ -369,8 +396,8 @@ function WarehouseAssemblyRequisitionsPage() {
                 <SelectItem value="RESERVED">Stock Reserved</SelectItem>
                 <SelectItem value="ASSIGNED_TO_STORE">Assigned to Store</SelectItem>
                 <SelectItem value="PICKING">Picking In Progress</SelectItem>
-                <SelectItem value="PARTIALLY_ISSUED">Partially Issued</SelectItem>
-                <SelectItem value="COMPLETED">Completed</SelectItem>
+                <SelectItem value="PARTIALLY_PICKED_UP">Partially Picked Up</SelectItem>
+                <SelectItem value="PICKED_UP">Pickup Completed</SelectItem>
               </SelectContent>
             </Select>
 
@@ -403,9 +430,7 @@ function WarehouseAssemblyRequisitionsPage() {
           <div className="grid gap-4">
             {filteredRequisitions.map((req) => {
               const isAssigned = Boolean(req.assignedStoreId || req.assigned_store_id);
-              const isPending =
-                (req.status || "").toUpperCase() === "PENDING" ||
-                (req.status || "").toUpperCase() === "RESERVED";
+              const isPending = isOpenRequisition(req);
               const canAssign = Boolean(
                 req.canAssignStore ??
                 req.can_assign_store ??
@@ -415,12 +440,7 @@ function WarehouseAssemblyRequisitionsPage() {
               const totalShortage = Number(req.total_shortage ?? req.totalShortage ?? 0);
               const totalReserved = Number(req.total_reserved ?? req.totalReserved ?? 0);
               const totalRequired = Number(req.total_required ?? req.totalRequired ?? 0);
-              const hasUnreservedAvailable = (req.items || []).some((it: any) => {
-                const reqQ = Number(it.required_quantity ?? it.requested_quantity ?? it.quantity ?? 0);
-                const resQ = Number(it.reserved_quantity ?? 0);
-                const avQ = Number(it.available_quantity ?? 0);
-                return avQ > 0 && resQ < reqQ;
-              });
+              const hasUnreservedAvailable = (req.items || []).some(canReserveLine);
 
               return (
                 <Card
@@ -434,7 +454,7 @@ function WarehouseAssemblyRequisitionsPage() {
                           <span className="font-mono text-sm font-bold text-foreground">
                             {req.requisitionNumber || req.requisition_number}
                           </span>
-                          <StatusBadge status={req.status} />
+                          <StatusBadge status={statusLabel(req.status)} />
                           {req.priority && (
                             <span
                               className={cn(
@@ -485,7 +505,10 @@ function WarehouseAssemblyRequisitionsPage() {
                             <span>
                               Assigned Store:{" "}
                               <strong>{req.assignedStoreName || req.assigned_store_name}</strong> (
-                              {req.assignedStoreCode || req.assigned_store_code}) · Tasks dispatched to Store Keepers.
+                              {req.assignedStoreCode || req.assigned_store_code}) ·{" "}
+                              {isPending && req.availability_message
+                                ? req.availability_message
+                                : "Tasks dispatched to Store Keepers."}
                             </span>
                           </div>
                         ) : isPending ? (
@@ -513,7 +536,7 @@ function WarehouseAssemblyRequisitionsPage() {
                         ) : (
                           <div className="text-xs bg-muted/40 border border-border/40 text-muted-foreground px-3 py-1.5 rounded-xl flex items-center gap-2 font-medium">
                             <Clock className="size-3.5 shrink-0" />
-                            <span>Status: {req.status}</span>
+                            <span>Status: {statusLabel(req.status)}</span>
                           </div>
                         )}
                       </div>
@@ -762,15 +785,17 @@ function WarehouseAssemblyRequisitionsPage() {
               </div>
 
               {/* Status Alert in Modal */}
-              {viewingReq.status === "PENDING" && (
-                (viewingReq.allItemsAvailable ??
-                viewingReq.all_items_available ??
-                viewingReq.canAssignStore ??
-                viewingReq.can_assign_store) ? (
+              {(viewingReq.status === "PENDING" ||
+                (isOpenRequisition(viewingReq) && viewingReq.availability_message)) && (
+                viewingReq.can_assign_store ? (
                   <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl flex items-center gap-2.5 text-emerald-800 dark:text-emerald-300">
                     <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <div className="flex-1">
-                      <p className="font-bold text-xs">Inventory Available</p>
+                      <p className="font-bold text-xs">
+                        {Number(viewingReq.total_shortage ?? 0) > 0
+                          ? "Partly Available — Ready for Pickup"
+                          : "Inventory Available"}
+                      </p>
                       <p className="text-[11px] opacity-90">
                         {viewingReq.availabilityMessage ||
                           viewingReq.availability_message ||
@@ -782,7 +807,9 @@ function WarehouseAssemblyRequisitionsPage() {
                   <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center gap-2.5 text-amber-800 dark:text-amber-300">
                     <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400 shrink-0" />
                     <div className="flex-1">
-                      <p className="font-bold text-xs">Store Assignment Unavailable</p>
+                      <p className="font-bold text-xs">
+                        {viewingReq.status === "PENDING" ? "Store Assignment Unavailable" : "Waiting for Stock"}
+                      </p>
                       <p className="text-[11px] opacity-90">
                         {viewingReq.availabilityMessage ||
                           viewingReq.availability_message ||
@@ -802,13 +829,14 @@ function WarehouseAssemblyRequisitionsPage() {
                 </div>
                 <div className="overflow-hidden rounded-xl border border-[#DCE6F3] bg-white">
                   <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Stock availability table">
-                    <table className="w-full min-w-[720px] border-collapse text-left text-xs [&_td:nth-child(-n+5):not(:first-child)]:whitespace-nowrap">
+                    <table className="w-full min-w-[720px] border-collapse text-left text-xs [&_td:nth-child(-n+6):not(:first-child)]:whitespace-nowrap">
                       <thead>
                         <tr className="border-b border-border/40 bg-muted/40 text-muted-foreground text-[11px] font-semibold">
                           <th className="p-3">Material</th>
                           <th className="p-3 text-right">Required</th>
                           <th className="p-3 text-right">Available</th>
                           <th className="p-3 text-right">Reserved</th>
+                          <th className="p-3 text-right">Issued</th>
                           <th className="p-3 text-right">Shortage</th>
                           <th className="p-3">Location / Hint</th>
                           <th className="p-3 text-center">Status</th>
@@ -829,6 +857,7 @@ function WarehouseAssemblyRequisitionsPage() {
                           );
                           const availQty = Number(it.available_quantity ?? it.availableQuantity ?? 0);
                           const resQty = Number(it.reserved_quantity ?? it.reservedQuantity ?? 0);
+                          const issuedQty = Number(it.issued_quantity ?? 0);
                           const shortageQty = Number(
                             it.shortage_quantity ?? it.shortageQuantity ?? Math.max(0, reqQty - resQty - availQty),
                           );
@@ -872,6 +901,9 @@ function WarehouseAssemblyRequisitionsPage() {
                               <td className="p-3 text-right font-mono font-bold text-indigo-600">
                                 {resQty} <span className="text-[10px] text-muted-foreground font-normal">{it.uom}</span>
                               </td>
+                              <td className="p-3 text-right font-mono font-bold text-foreground">
+                                {issuedQty} <span className="text-[10px] text-muted-foreground font-normal">{it.uom}</span>
+                              </td>
                               <td className="p-3 text-right font-mono font-bold text-red-600">
                                 {shortageQty} <span className="text-[10px] text-muted-foreground font-normal">{it.uom}</span>
                               </td>
@@ -889,6 +921,18 @@ function WarehouseAssemblyRequisitionsPage() {
                                   <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 text-[10px]">
                                     Unregistered
                                   </Badge>
+                                ) : it.pickup_status === "PICKED_UP" ? (
+                                  <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px]">
+                                    Picked Up
+                                  </Badge>
+                                ) : it.pickup_status === "PARTIALLY_PICKED_UP" ? (
+                                  <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 text-[10px]">
+                                    Partially Picked
+                                  </Badge>
+                                ) : it.pickup_status === "ASSIGNED_TO_STORE" ? (
+                                  <Badge className="bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30 text-[10px]">
+                                    With Store
+                                  </Badge>
                                 ) : resQty >= reqQty ? (
                                   <Badge className="bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30 text-[10px]">
                                     Reserved
@@ -899,7 +943,7 @@ function WarehouseAssemblyRequisitionsPage() {
                                   </Badge>
                                 ) : (
                                   <Badge className="bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30 text-[10px]">
-                                    Shortage
+                                    Pending Stock
                                   </Badge>
                                 )}
                               </td>
@@ -934,14 +978,9 @@ function WarehouseAssemblyRequisitionsPage() {
           <DialogFooter className="flex-col gap-2 border-t border-[#DCE6F3] bg-[#F5F8FF] px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div className="flex items-center gap-2 flex-wrap">
               {viewingReq &&
-                (viewingReq.status === "PENDING" || viewingReq.status === "RESERVED") && (
+                isOpenRequisition(viewingReq) && (
                   <>
-                    {(viewingReq.items || []).some((it: any) => {
-                      const reqQ = Number(it.required_quantity ?? it.requested_quantity ?? it.quantity ?? 0);
-                      const resQ = Number(it.reserved_quantity ?? 0);
-                      const avQ = Number(it.available_quantity ?? 0);
-                      return avQ > 0 && resQ < reqQ;
-                    }) && (
+                    {(viewingReq.items || []).some(canReserveLine) && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -989,7 +1028,7 @@ function WarehouseAssemblyRequisitionsPage() {
                           setViewingReq(null);
                           setAssigningReq(reqToAssign);
                           setSelectedStoreId(
-                            reqToAssign.assignedStoreId || reqToAssign.assigned_store_id || "",
+                            reqToAssign.suggested_store_id || reqToAssign.assigned_store_id || "",
                           );
                         }}
                       >

@@ -189,9 +189,13 @@ function WarehouseStores() {
   // Create Store Manager Modal State
   const [createMgrOpen, setCreateMgrOpen] = useState(false);
   const [creatingMgr, setCreatingMgr] = useState(false);
-  // Only administrators may create accounts or change credentials and status.
+  // Warehouse managers create store managers; only administrators change credentials and status.
+  const [canCreateManagers, setCanCreateManagers] = useState(false);
   const [canManageAccounts, setCanManageAccounts] = useState(false);
-  useEffect(() => setCanManageAccounts(hasRole("ADMIN")), []);
+  useEffect(() => {
+    setCanManageAccounts(hasRole("ADMIN"));
+    setCanCreateManagers(hasRole(["ADMIN", "WAREHOUSE", "WAREHOUSE_MANAGER"]));
+  }, []);
   const [mgrFullName, setMgrFullName] = useState("");
   const [mgrEmployeeId, setMgrEmployeeId] = useState("");
   const [mgrUsername, setMgrUsername] = useState("");
@@ -811,7 +815,7 @@ function WarehouseStores() {
               <Plus className="size-3.5 mr-1.5" />
               Create Store
             </Button>
-          ) : canManageAccounts ? (
+          ) : canCreateManagers ? (
             <Button
               onClick={openCreateMgrDialog}
               size="sm"
@@ -1909,7 +1913,7 @@ function WarehouseStores() {
                   value={mgrPassword}
                   onChange={(e) => setMgrPassword(e.target.value)}
                   required
-                  minLength={4}
+                  minLength={7}
                   className="rounded-xl pr-11"
                 />
                 <button
@@ -1922,7 +1926,7 @@ function WarehouseStores() {
                   {showMgrPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                 </button>
               </div>
-              <p className="text-xs text-muted-foreground">Use at least 4 characters.</p>
+              <p className="text-xs text-muted-foreground">Use at least 7 characters.</p>
             </div>
 
             <div className="min-w-0 space-y-1.5 rounded-xl border border-primary/15 bg-primary/[0.03] p-4 sm:col-span-2">

@@ -219,11 +219,12 @@ async def test_staff_admin_suspension_and_password_reset_revoke_sessions(client,
         await target_client.aclose()
 
 
-async def test_one_use_invitation_and_supplier_password_setup(client, supplier_accounts):
+async def test_one_use_invitation_needs_no_password_and_stays_scoped(client, supplier_accounts):
     from app.security.links import create_quotation_short_link
     from app.modules.procurement.infrastructure.persistence.models import QuotationMagicLinkModel
     ids, password = supplier_accounts
     supplier, account_id, _ = ids[0]
+    other = ids[1][0]
     async with AsyncSessionFactory() as db:
         account = await db.get(SupplierUserModel, account_id)
         account.must_change_password = True
@@ -231,16 +232,175 @@ async def test_one_use_invitation_and_supplier_password_setup(client, supplier_a
         await db.commit()
         row = await db.get(QuotationMagicLinkModel, digest(token)[:32])
         assert row.token != token and row.token == digest(token)
-    response = await client.post("/api/v1/procurement/auth/magic-login", json={"token": token})
+    login = "/api/v1/procurement/auth/magic-login"
+    response = await client.post(login, json={"token": token})
     assert response.status_code == 200, response.text
-    assert response.json()["mustChangePassword"]
-    assert (await client.get("/api/v1/procurement/purchase-orders")).status_code == 403
-    assert (await client.post("/api/v1/procurement/auth/magic-login", json={"token": token})).status_code == 410
+    assert not response.json()["mustChangePassword"]
+    assert response.json()["supplier_id"] == str(supplier)
+    # The link works once and only opens the invited company's records.
+    assert (await client.post(login, json={"token": token})).status_code == 410
+    orders = "/api/v1/procurement/purchase-orders"
+    assert (await client.get(orders, params={"supplier_id": str(supplier)})).status_code == 200
+    assert (await client.get(orders, params={"supplier_id": str(other)})).status_code == 403
+    assert (await client.get("/api/v1/procurement/suppliers")).status_code == 403
+    # Blocking the supplier ends the link session at once.
+    async with AsyncSessionFactory() as db:
+        (await db.get(SupplierModel, supplier)).status = "Blocked"
+        await db.commit()
+    assert (await client.get(orders, params={"supplier_id": str(supplier)})).status_code == 401
+
+
+async def test_supplier_with_temporary_password_must_replace_it(client, supplier_accounts):
+    ids, password = supplier_accounts
+    async with AsyncSessionFactory() as db:
+        (await db.get(SupplierUserModel, ids[0][1])).must_change_password = True
+        await db.commit()
+    login = {"username": "auth.supplier.0", "password": password}
+    response = await client.post("/api/v1/auth/login", json=login)
+    assert response.status_code == 200 and response.json()["mustChangePassword"]
+    own = {"supplier_id": str(ids[0][0])}
+    for path in ("purchase-orders", "rfqs", "quotations", "asns", "notifications"):
+        blocked = await client.get(f"/api/v1/procurement/{path}", params=own)
+        assert (blocked.status_code, blocked.json()["detail"]) == (403, "Password change required"), path
     new_password = secrets.token_urlsafe(24)
-    assert (await client.post("/api/v1/auth/change-password", json={"new_password": new_password})).status_code == 200
+    changed = await client.post("/api/v1/auth/change-password",
+        json={"current_password": password, "new_password": new_password})
+    assert changed.status_code == 200, changed.text
     assert (await client.get("/api/v1/auth/me")).status_code == 401
-    response = await client.post("/api/v1/auth/login", json={"username": "auth.supplier.0", "password": new_password})
+    response = await client.post("/api/v1/auth/login", json={**login, "password": new_password})
     assert response.status_code == 200 and not response.json()["mustChangePassword"]
+
+
+async def _supplier_link(supplier_id, **kwargs):
+    from app.security.links import create_quotation_short_link
+    async with AsyncSessionFactory() as db:
+        token, _ = await create_quotation_short_link(db, str(supplier_id), "Supplier", None, "test@example.invalid", **kwargs)
+        await db.commit()
+    return token
+
+
+async def test_supplier_link_token_strength_and_lifetime(supplier_accounts):
+    from app.modules.procurement.infrastructure.persistence.models import QuotationMagicLinkModel
+    supplier = supplier_accounts[0][0][0]
+    tokens = [await _supplier_link(supplier) for _ in range(20)]
+    assert len(set(tokens)) == 20 and all(len(token) == 32 for token in tokens)  # 192 random bits
+    async with AsyncSessionFactory() as db:
+        rows = (await db.scalars(select(QuotationMagicLinkModel))).all()
+        assert {row.expires_at - row.created_at for row in rows} == {24 * 3600}
+        assert not {row.token for row in rows} & set(tokens)  # Only digests are stored.
+
+
+async def test_invalid_expired_and_revoked_supplier_links_are_rejected(client, supplier_accounts):
+    supplier = supplier_accounts[0][0][0]
+    login = "/api/v1/procurement/auth/magic-login"
+    valid = await _supplier_link(supplier)
+    tampered = ("A" if valid[0] != "A" else "B") + valid[1:]
+    for token in (await _supplier_link(supplier, validity_seconds=0), tampered, secrets.token_urlsafe(24), "short", ""):
+        assert (await client.post(login, json={"token": token})).status_code == 410
+    assert not client.cookies.get("warehub_session")
+    # Blocking the supplier also disables links that were sent but not opened.
+    async with AsyncSessionFactory() as db:
+        (await db.get(SupplierModel, supplier)).status = "Blocked"
+        await db.commit()
+    assert (await client.post(login, json={"token": valid})).status_code == 401
+    assert (await client.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_supplier_link_has_one_winner_when_opened_at_once(supplier_accounts):
+    import asyncio
+    from fastapi import HTTPException
+    from app.security.links import consume_magic_link
+    token = await _supplier_link(supplier_accounts[0][0][0])
+
+    async def use():
+        async with AsyncSessionFactory() as db:
+            try:
+                await consume_magic_link(db, token)
+                await asyncio.sleep(0.05)  # Hold the row so the others really compete for it.
+                await db.commit()
+                return 200
+            except HTTPException as error:
+                return error.status_code
+
+    assert sorted(await asyncio.gather(*(use() for _ in range(8)))) == [200] + [410] * 7
+
+
+async def test_supplier_link_session_cannot_reach_other_suppliers(client, supplier_accounts):
+    from datetime import date
+    from app.modules.procurement.infrastructure.persistence.models import RfqModel
+    ids, _ = supplier_accounts
+    own, other = ids[0], ids[1]
+    async with AsyncSessionFactory() as db:
+        rfq = RfqModel(id=uuid.uuid4(), rfq_number="RFQ-OTHER", status="OPEN", warehouse="TEST",
+            rfq_date=date.today(), required_delivery_date=date.today(), procurement_officer="test")
+        rfq.suppliers.append(await db.get(SupplierModel, other[0]))
+        db.add(rfq)
+        await db.commit()
+        rfq_id = rfq.id
+    opened = await client.post("/api/v1/procurement/auth/magic-login", json={"token": await _supplier_link(own[0])})
+    assert opened.status_code == 200
+    base = "/api/v1/procurement"
+    assert (await client.get(f"{base}/purchase-orders/{own[2]}")).status_code == 200
+    assert (await client.get(f"{base}/purchase-orders/{other[2]}")).status_code == 404
+    assert (await client.get(f"{base}/rfqs/{rfq_id}")).status_code == 404
+    for path in ("purchase-orders", "rfqs", "quotations", "asns"):
+        response = await client.get(f"{base}/{path}", params={"supplier_id": str(other[0])})
+        assert response.status_code == 403, path
+        listed = await client.get(f"{base}/{path}")
+        assert str(other[0]) not in listed.text and "RFQ-OTHER" not in listed.text, path
+    for path in ("/api/v1/stores", "/api/v1/procurement/suppliers", "/api/v1/procurement/material-requests"):
+        assert (await client.get(path)).status_code == 403, path
+
+
+async def test_sent_rfq_link_opens_supplier_dashboard(client, supplier_accounts, tmp_path, monkeypatch, caplog):
+    """Send an RFQ, open the emailed link, and load everything the dashboard requests."""
+    import re
+    from datetime import date
+    from app.modules.procurement.infrastructure.api import router as procurement
+    from app.modules.procurement.infrastructure.persistence.models import RfqModel, SupplierContactModel
+    from tests.auth_support import database_session_headers
+    monkeypatch.chdir(tmp_path)  # The email preview is written below the working directory.
+    caplog.set_level("DEBUG")
+    mails = []
+
+    async def fake_send(to_email, subject, body, html_body=None, *args, **kwargs):
+        mails.append((to_email, body))
+        return True
+
+    monkeypatch.setattr(procurement, "send_email", fake_send)
+    supplier_id = supplier_accounts[0][0][0]
+    async with AsyncSessionFactory() as db:
+        supplier = await db.get(SupplierModel, supplier_id)
+        supplier.supplier_code = "SUP/00:1"  # Not usable as a file name without cleaning.
+        db.add(SupplierContactModel(supplier_id=supplier_id, primary_contact_name="Contact",
+            primary_email="invited@example.invalid", phone="9876543210"))
+        rfq = RfqModel(id=uuid.uuid4(), rfq_number="RFQ-AUTH-1", status="OPEN", warehouse="TEST",
+            rfq_date=date.today(), required_delivery_date=date.today(), procurement_officer="test")
+        rfq.suppliers.append(supplier)
+        db.add(rfq)
+        await db.commit()
+        rfq_id = str(rfq.id)
+    sent = await client.post(f"/api/v1/procurement/rfqs/{rfq_id}/send",
+        headers=await database_session_headers("PROCUREMENT"))
+    assert sent.status_code == 200, sent.text
+    assert (sent.json()["sent"], sent.json()["failed"]) == (1, 0)
+    assert [to for to, _ in mails] == ["invited@example.invalid"]
+    assert len(list((tmp_path / "media_uploads" / "emails").glob("*.html"))) == 1
+
+    token = re.search(r"/q/(\S+)", mails[0][1]).group(1)
+    opened = await client.post("/api/v1/procurement/auth/magic-login", json={"token": token})
+    assert opened.status_code == 200, opened.text
+    assert not opened.json()["mustChangePassword"] and opened.json()["rfq_id"] == rfq_id
+    # The usable link exists only in the email, not in logs or the saved copy.
+    saved = next((tmp_path / "media_uploads" / "emails").glob("*.html")).read_text(encoding="utf-8")
+    assert token not in saved and "link-removed" in saved
+    assert token not in caplog.text and client.cookies.get("warehub_session") not in caplog.text
+    base, own = "/api/v1/procurement", {"supplier_id": str(supplier_id)}
+    for path, params in ((f"{base}/rfqs", own), (f"{base}/quotations", own), (f"{base}/asns", own),
+                         (f"{base}/purchase-orders", own), ("/api/gate-entries/quality/issues", {}),
+                         (f"{base}/supplier/replacement-requests", {})):
+        response = await client.get(path, params=params)
+        assert response.status_code == 200, (path, response.text)
 
 
 async def test_rate_limit_and_short_password_rejection(client, accounts):

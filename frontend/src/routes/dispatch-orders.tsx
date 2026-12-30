@@ -218,11 +218,18 @@ function DispatchOrdersPage() {
             request.finished_goods_name || request.product_name || "",
           ).toUpperCase();
 
-          const matchingStock = fgBalances.filter((b: any) =>
-            String(b.warehouse_id || "").toUpperCase() === String(request.warehouse_id || "").toUpperCase() && (
-              String(b.material_code || "").toUpperCase() === reqCode ||
-              String(b.material_name || "").toUpperCase() === reqName),
+          // Requests say "LAPTOP" in "MAIN" while stock says "FG-LAPTOP" in the store's
+          // own warehouse, so match on the product and then use one warehouse's stock.
+          const productStock = fgBalances.filter((b: any) =>
+            [reqCode, `FG-${reqCode}`].includes(String(b.material_code || "").toUpperCase()) ||
+            String(b.material_name || "").toUpperCase() === reqName,
           );
+          const freeIn = (warehouse: string) => productStock
+            .filter((b: any) => String(b.warehouse_id || "") === warehouse)
+            .reduce((sum: number, b: any) => sum + Number(b.available_quantity ?? b.quantity ?? 0), 0);
+          const stockWarehouse = Array.from(new Set<string>(productStock.map((b: any) => String(b.warehouse_id || ""))))
+            .sort((a, b) => freeIn(b) - freeIn(a))[0] || "";
+          const matchingStock = productStock.filter((b: any) => String(b.warehouse_id || "") === stockWarehouse);
 
           const stockAvail = matchingStock.reduce(
             (sum: number, b: any) => sum + Number(b.available_quantity ?? b.quantity ?? 0),
@@ -240,7 +247,7 @@ function DispatchOrdersPage() {
             customer_name: request.customer_name || "",
             customer_address: request.customer_address || "",
             destination: "",
-            warehouse_id: request.warehouse_id || "",
+            warehouse_id: stockWarehouse || request.warehouse_id || "",
             dispatch_date: new Date().toISOString(),
             expected_delivery_date: request.required_date || "",
             priority: "Normal",

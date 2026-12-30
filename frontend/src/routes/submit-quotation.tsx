@@ -41,6 +41,7 @@ function QuotationPortal() {
   const [rfqs, setRfqs] = useState<SupplierRfq[]>([]);
   const [lockedRfqs, setLockedRfqs] = useState<Set<string>>(new Set());
   const [status, setStatus] = useState<"loading" | "ready" | "error" | "no-account">("loading");
+  const [errorMessage, setErrorMessage] = useState("");
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -64,8 +65,12 @@ function QuotationPortal() {
         );
         setStatus("ready");
       })
-      .catch(() => {
-        if (active) setStatus("error");
+      .catch((error: any) => {
+        console.error("Failed to load supplier quotation portal:", error);
+        if (active) {
+          setErrorMessage(error?.message || "Please try again.");
+          setStatus("error");
+        }
       });
     return () => {
       active = false;
@@ -84,7 +89,7 @@ function QuotationPortal() {
         {status === "error" && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p role="alert" className="text-sm text-destructive">
-              Could not load your RFQs.
+              Could not load your RFQs. {errorMessage}
             </p>
             <Button
               variant="outline"

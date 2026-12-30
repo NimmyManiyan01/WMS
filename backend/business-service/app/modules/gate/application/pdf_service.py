@@ -147,15 +147,6 @@ class GatePassPdfGenerator:
             gap: 12px 15px;
             align-content: start;
         }}
-        .qr-col {{
-            width: 180px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            border-left: 1px dashed #ddd;
-            padding-left: 30px;
-        }}
         .label {{
             font-size: 10px;
             color: #666;
@@ -167,20 +158,6 @@ class GatePassPdfGenerator:
         .value {{
             font-size: 14px;
             font-weight: bold;
-        }}
-        .qr-placeholder {{
-            width: 140px;
-            height: 140px;
-            background: #f9f9f9;
-            border: 1px solid #eee;
-            border-radius: 12px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 10px;
-            color: #999;
-            text-align: center;
-            padding: 10px;
         }}
         .footer {{
             margin-top: auto;
@@ -256,17 +233,6 @@ class GatePassPdfGenerator:
 
                 <div class="label">Officer</div>
                 <div class="value">{entry.created_by}</div>
-            </div>
-
-            <div class="qr-col">
-                <!-- QR placeholder to be replaced by frontend injector -->
-                <div class="pass-number">
-                    <div style="font-size: 10px; color: #999; text-align: center; border: 1px dashed #ccc; padding: 20px; border-radius: 12px;">
-                        Digital Verification QR<br>
-                        (Auto-generated)
-                    </div>
-                </div>
-                <div style="font-size: 9px; margin-top: 10px; font-weight: bold; color: #888; text-transform: uppercase;">Scan to verify</div>
             </div>
         </div>
 

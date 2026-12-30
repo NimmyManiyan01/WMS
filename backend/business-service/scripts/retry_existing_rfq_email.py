@@ -50,8 +50,11 @@ async def main(number: str, retry: bool):
         path = (email_dir / f"rfq_{row['rfq_number']}_{row['username']}.html").resolve()
         if path.parent != email_dir or not path.is_file():
             raise RuntimeError("Existing rendered invitation not found; no new invitation was created")
+        saved = path.read_text(encoding="utf-8")
+        if "link-removed" in saved:
+            raise RuntimeError("Saved copies no longer contain the link; send the RFQ again from the application")
         try:
-            accepted = await send_email(recipient, f"Request for Quotation - {row['rfq_number']}", "Please see the existing RFQ invitation in the HTML message.", path.read_text(encoding="utf-8"))
+            accepted = await send_email(recipient, f"Request for Quotation - {row['rfq_number']}", "Please see the existing RFQ invitation in the HTML message.", saved)
             print("SMTP acceptance:", accepted is True, "(inbox delivery is not independently verified)")
             failed = failed or accepted is not True
         except Exception as error:

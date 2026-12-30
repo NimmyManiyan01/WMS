@@ -125,12 +125,14 @@ function AssemblyDashboard() {
   const orders = data?.orders ?? [];
 
   const pendingReqCount = requisitions.filter(
-    (r) => r.status === "PENDING" || r.status === "SUBMITTED" || r.status === "STORE_ASSIGNED",
+    (r) => ["PENDING", "SUBMITTED", "STORE_ASSIGNED", "ASSIGNED_TO_STORE"].includes(r.status),
   ).length;
 
   const awaitingPickupCount = requisitions.filter(
     (r) =>
       r.status === "STORE_ASSIGNED" ||
+      r.status === "ASSIGNED_TO_STORE" ||
+      r.status === "PARTIALLY_PICKED_UP" ||
       r.status === "PICKING" ||
       r.status === "PICKED" ||
       r.status === "PARTIALLY_PICKED",
@@ -352,6 +354,8 @@ function AssemblyDashboard() {
                     const status = String(req.status || "PENDING").toUpperCase();
                     const isPickupState = [
                       "STORE_ASSIGNED",
+                      "ASSIGNED_TO_STORE",
+                      "PARTIALLY_PICKED_UP",
                       "PICKING",
                       "PICKED",
                       "PARTIALLY_PICKED",

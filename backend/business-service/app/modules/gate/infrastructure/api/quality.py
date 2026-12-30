@@ -2,7 +2,6 @@
 FastAPI Router for Quality Issues and Notifications.
 """
 from __future__ import annotations
-from app.security.passwords import hash_password
 from app.config.settings import get_settings
 
 import base64
@@ -26,7 +25,6 @@ from app.modules.procurement.infrastructure.persistence.models import (
     SupplierModel,
     SupplierContactModel,
     NotificationModel,
-    SupplierUserModel,
 )
 from app.security.dependencies import get_current_user, CurrentUser
 from sqlalchemy import func, select
@@ -221,25 +219,15 @@ async def forward_quality_issue_to_supplier(
     if contact is None or not contact.primary_email:
         raise HTTPException(status_code=409, detail="The supplier does not have a primary contact email")
 
-    # Provision only when needed. Sending evidence never resets an existing password.
-    su_result = await uow.session.execute(select(SupplierUserModel).where(SupplierUserModel.supplier_id == supplier.id))
-    sup_user = su_result.scalar_one_or_none()
-    if not sup_user:
-        import secrets
-        sup_user = SupplierUserModel(id=uuid.uuid4(), supplier_id=supplier.id,
-            username=f"sup_{supplier.supplier_code or str(supplier.id)[:8]}".lower(),
-            password_hash=hash_password(secrets.token_urlsafe(32)), must_change_password=True)
-        uow.session.add(sup_user)
-        await uow.session.flush()
-    portal_username = sup_user.username
+    link_identity = (supplier.supplier_code or supplier.supplier_name or "Supplier")[:64]
     from app.security.links import create_quotation_short_link
     invitation, _ = await create_quotation_short_link(uow.session, str(supplier.id),
-        portal_username, None, contact.primary_email)
+        link_identity, None, contact.primary_email)
     magic_link = f"{get_settings().public_app_url.rstrip('/')}/login?token={invitation}&next=/supplier/quality-issues"
 
     subject = f"Quality inspection issue - {asn.asn_number if asn else gate.po_number}"
 
-    cred_text = f"Username: {portal_username}\nUse the one-time invitation to sign in securely.\n"
+    cred_text = "Use the one-time invitation link below to open your supplier portal. No password is required.\n"
 
     body = (
         f"Dear {supplier.supplier_name if supplier else 'Supplier'},\n\n"
@@ -257,7 +245,6 @@ async def forward_quality_issue_to_supplier(
         ("ASN", asn.asn_number if asn else "N/A"),
         ("PO", gate.po_number or "N/A"),
         ("Vehicle", assignment.vehicle_number or "N/A"),
-        ("Portal Username", portal_username),
     ]
     html_body = render_premium_email(
         eyebrow="Supplier quality issue",
@@ -266,7 +253,7 @@ async def forward_quality_issue_to_supplier(
         intro="A warehouse quality inspection has failed. The inspection image is attached for your review.",
         details=details,
         primary_cta=("One-Click Login & Review", magic_link),
-        note="You can use the link above to log in automatically, and set a permanent password if requested.",
+        note="This one-time portal link expires after 24 hours. No password is required.",
     )
 
     try:

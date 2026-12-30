@@ -37,6 +37,7 @@ from app.modules.procurement.infrastructure.persistence.models import (
     SupplierModel,
 )
 
+from app.modules.dock.infrastructure.persistence.models import DockAllocationRequestModel
 from app.modules.gate.infrastructure.persistence.models import (
     DockAssignmentModel,
     DockModel,
@@ -1566,6 +1567,31 @@ class SqlAlchemyGrnRepository(GrnRepository):
         assigned_by = (dock_assignment.assigned_by if dock_assignment else None) or posted_by
         assigned_at = (dock_assignment.assigned_at if dock_assignment else None) or now
 
+        # The store chosen when this visit's dock was allocated is authoritative. Match the
+        # gate pass only: the same vehicle or PO can belong to an earlier delivery.
+        if grn.gate_entry_id:
+            allocation = await self._session.scalar(
+                select(DockAllocationRequestModel)
+                .join(GateEntryModel,
+                      GateEntryModel.gate_entry_number == DockAllocationRequestModel.existing_gate_pass_id)
+                .where(
+                    GateEntryModel.id == grn.gate_entry_id,
+                    DockAllocationRequestModel.assigned_store_id.is_not(None),
+                    DockAllocationRequestModel.status != "CANCELLED",
+                )
+                .order_by(DockAllocationRequestModel.created_at.desc())
+                .limit(1)
+            )
+            if allocation:
+                base_dest_store_id = allocation.assigned_store_id
+                base_assigned_to = (
+                    allocation.assigned_store_manager_username
+                    or allocation.assigned_store_manager_id
+                    or allocation.assigned_store_manager_name
+                )
+                assigned_by = allocation.assigned_by or assigned_by
+                assigned_at = allocation.assigned_at or assigned_at
+
         # Fallback to dock definition if not populated on dock assignment
         if not base_dest_store_id and grn.dock_number:
             dock_res = await self._session.execute(
@@ -1612,7 +1638,9 @@ class SqlAlchemyGrnRepository(GrnRepository):
                         assigned_to = st.store_manager_name or st.store_manager_id
                         break
             post_qty = line.quality_approved_quantity if line.quality_approved_quantity > Decimal("0") else line.good_quantity
-            if post_qty <= Decimal("0"):
+            if post_qty <= Decimal("0") and not (line.damaged_quantity or line.rejected_quantity):
+                # Not inspected. A line with nothing but damaged or rejected units stays in
+                # quarantine and must not become putaway stock.
                 post_qty = line.received_quantity
 
             if post_qty > Decimal("0"):

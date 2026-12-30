@@ -103,6 +103,7 @@ type Task = {
   destination_zone?: string;
   destination_rack?: string;
   destination_bin?: string;
+  destination_bin_id?: string | null;
   destination_bin_code?: string;
   destination_location_id?: string;
   location_assigned_by?: string;
@@ -534,6 +535,12 @@ function CompactQrInput({
       // Keep incomplete or manually entered QR data editable.
     }
   }
+  // Show only the serial number of a finished-goods QR. The full code is still
+  // what gets validated, and it is shown while the box is being edited.
+  const [isEditing, setIsEditing] = useState(false);
+  if (!isEditing && value.toUpperCase().startsWith("FG-QR|")) {
+    displayValue = value.split("|")[2]?.trim() || value;
+  }
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -643,6 +650,9 @@ function CompactQrInput({
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
         <Input
           value={displayValue}
+          title={value}
+          onFocus={() => setIsEditing(true)}
+          onBlur={() => setIsEditing(false)}
           onChange={(event) => onValueChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && value.trim()) {
@@ -906,7 +916,11 @@ function WarehousePutawayTasksPage() {
     }
     try {
       const dataUrl = await QRCode.toDataURL(
-        JSON.stringify({ type: "STORE_BIN", bin_code: binCode }),
+        JSON.stringify({
+          type: "STORE_BIN",
+          bin_id: executionTask?.destination_bin_id || undefined,
+          bin_code: binCode,
+        }),
         { width: 480, margin: 2, errorCorrectionLevel: "M" },
       );
       setSelectedBinQr({ binCode, dataUrl });
@@ -962,7 +976,7 @@ function WarehousePutawayTasksPage() {
       const result = await api.executePutaway({
         task_id: grnData.putaway_task_id,
         grn_qr_code: grnData.qr_code,
-        bin_qr_code: binData.bin_code,
+        bin_qr_code: binData.bin_id || binData.bin_code,
         quantity: qty,
       });
 
@@ -1040,7 +1054,7 @@ function WarehousePutawayTasksPage() {
     });
     return Array.from(groups.entries()).map(([grnNumber, groupTasks]) => {
       const remaining = groupTasks.reduce((sum, task) => {
-        const completed = ["PUTAWAY_COMPLETED", "COMPLETED", "STORED"].includes(
+        const completed = ["PUTAWAY_COMPLETED", "COMPLETED", "STORED", "CANCELLED"].includes(
           (task.status || "").toUpperCase(),
         );
         return (
@@ -1063,7 +1077,7 @@ function WarehousePutawayTasksPage() {
         completed,
         allAssigned: groupTasks.every(
           (task) =>
-            ["PUTAWAY_COMPLETED", "COMPLETED", "STORED"].includes(
+            ["PUTAWAY_COMPLETED", "COMPLETED", "STORED", "CANCELLED"].includes(
               (task.status || "").toUpperCase(),
             ) || Boolean(task.destination_location_id || task.destination_bin_code),
         ),
@@ -1085,7 +1099,7 @@ function WarehousePutawayTasksPage() {
     }
     const unfinished = groupTasks.filter(
       (task) =>
-        !["PUTAWAY_COMPLETED", "COMPLETED", "STORED"].includes(
+        !["PUTAWAY_COMPLETED", "COMPLETED", "STORED", "CANCELLED"].includes(
           (task.status || "").toUpperCase(),
         ),
     );
@@ -1492,7 +1506,7 @@ function WarehousePutawayTasksPage() {
                     task.assigned_dock || task.assigned_dock_code || task.source_location;
                   const qrDisplay = task.material_qr || task.barcode_value;
 
-                  const isCompleted = (task.status || "").toUpperCase() === "PUTAWAY_COMPLETED";
+                  const isCompleted = ["PUTAWAY_COMPLETED", "CANCELLED"].includes((task.status || "").toUpperCase());
 
                   return (
                     <tr
@@ -1659,7 +1673,7 @@ function WarehousePutawayTasksPage() {
               task.assigned_dock || task.assigned_dock_code || task.source_location;
             const qrDisplay = task.material_qr || task.barcode_value;
             const truckDisplay = task.truck_number || task.vehicle_number;
-            const isCompleted = (task.status || "").toUpperCase() === "PUTAWAY_COMPLETED";
+            const isCompleted = ["PUTAWAY_COMPLETED", "CANCELLED"].includes((task.status || "").toUpperCase());
 
             return (
               <Card
@@ -1876,7 +1890,7 @@ function WarehousePutawayTasksPage() {
 
           {selectedGrnTasks && (() => {
             const unfinished = selectedGrnTasks.filter(
-              (task) => !["PUTAWAY_COMPLETED", "COMPLETED", "STORED"].includes((task.status || "").toUpperCase()),
+              (task) => !["PUTAWAY_COMPLETED", "COMPLETED", "STORED", "CANCELLED"].includes((task.status || "").toUpperCase()),
             );
             const remaining = unfinished.reduce(
               (sum, task) =>

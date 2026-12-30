@@ -2,7 +2,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
-import QRCode from "qrcode";
 import {
   Camera,
   CheckCircle2,
@@ -31,56 +30,6 @@ import { api } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { requireRole } from "@/lib/auth-utils";
 
-function QrThumbnail({ value, onOpen }: { value: string; onOpen: () => void }) {
-  const [url, setUrl] = useState<string>("");
-  useEffect(() => {
-    void QRCode.toDataURL(value, { margin: 2, width: 160, errorCorrectionLevel: "H" }).then(setUrl);
-  }, [value]);
-  if (!url)
-    return <div className="size-12 bg-muted animate-pulse rounded-lg border border-border/50" />;
-  return (
-    <img
-      src={url}
-      alt={`Open QR code for ${value}`}
-      className="size-12 cursor-zoom-in border border-border/40 rounded-lg p-1 bg-white shadow-sm shrink-0 transition-transform hover:scale-105"
-      role="button"
-      tabIndex={0}
-      title="Open QR code"
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onOpen();
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        event.stopPropagation();
-        onOpen();
-      }}
-    />
-  );
-}
-
-function LargeQrCode({ value }: { value: string }) {
-  const [url, setUrl] = useState<string>("");
-  useEffect(() => {
-    setUrl("");
-    void QRCode.toDataURL(value, {
-      margin: 4,
-      width: 640,
-      errorCorrectionLevel: "H",
-      color: { dark: "#000000", light: "#ffffff" },
-    }).then(setUrl);
-  }, [value]);
-  if (!url) return <div className="size-72 animate-pulse rounded-lg bg-muted" />;
-  return (
-    <img
-      src={url}
-      alt={`Gate pass QR code ${value}`}
-      className="size-72 sm:size-80 bg-white object-contain"
-    />
-  );
-}
 import {
   Dialog,
   DialogContent,
@@ -89,10 +38,6 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-
-function gateQrPayload(gateEntryNumber: string) {
-  return `KAIZENX:GATE_ENTRY:${gateEntryNumber.trim().toUpperCase()}`;
-}
 
 export const Route = createFileRoute("/gate-entry")({
   beforeLoad: () => requireRole("GATE_SECURITY"),
@@ -268,9 +213,7 @@ function GateEntry() {
     materials?: "system" | "generated" | "manual";
     dates?: "system" | "generated" | "manual";
   }>({});
-  const [lastQrCode, setLastQrCode] = useState<string | null>(null);
   const [isDockModalOpen, setIsDockModalOpen] = useState(false);
-  const [qrModalEntry, setQrModalEntry] = useState<GateEntryRecord | null>(null);
   const [docks, setDocks] = useState<any[]>([]);
   const [loadingDocks, setLoadingDocks] = useState(false);
   const [selectedDockId, setSelectedDockId] = useState<string | null>(null);
@@ -371,24 +314,6 @@ function GateEntry() {
   useEffect(() => {
     const element = approvalDialog.current;
     if (!lastCreatedEntry || !element) return;
-
-    // Generate QR Code for the success pass
-    const generateQr = async () => {
-      try {
-        const url = await QRCode.toDataURL(
-          lastCreatedEntry.gate_entry_number || lastCreatedEntry.id,
-          {
-            width: 200,
-            margin: 1,
-          },
-        );
-        setLastQrCode(url);
-      } catch (err) {
-        console.error("Failed to generate pass QR", err);
-      }
-    };
-
-    void generateQr();
 
     const previousBodyOverflow = document.body.style.overflow;
     const previousHtmlOverflow = document.documentElement.style.overflow;
@@ -1606,11 +1531,6 @@ function GateEntry() {
                       </div>
                     )}
 
-                    <QrThumbnail
-                      value={gateQrPayload(entry.gate_entry_number || entry.id)}
-                      onOpen={() => setQrModalEntry(entry)}
-                    />
-
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                         <p className="min-w-0 break-words font-mono text-sm font-semibold text-primary">
@@ -1688,7 +1608,7 @@ function GateEntry() {
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      void api.downloadGatePass(entry.id, entry.gate_entry_number);
+                      void api.downloadGatePass(entry.id);
                     }}
                   >
                     <Printer className="size-4" />
@@ -1699,34 +1619,6 @@ function GateEntry() {
           )}
         </SectionCard>
       </div>
-      <Dialog open={!!qrModalEntry} onOpenChange={(open) => !open && setQrModalEntry(null)}>
-        <DialogContent className="max-w-md overflow-hidden rounded-2xl p-0">
-          <DialogHeader className="border-b border-border px-6 py-5 text-left">
-            <DialogTitle>Gate Entry QR Code</DialogTitle>
-            <DialogDescription>
-              {qrModalEntry?.vehiclePlate || "Vehicle gate pass"}
-            </DialogDescription>
-          </DialogHeader>
-          {qrModalEntry && (
-            <div className="flex flex-col items-center bg-white px-6 py-7 text-slate-950">
-              <LargeQrCode
-                value={gateQrPayload(qrModalEntry.gate_entry_number || qrModalEntry.id)}
-              />
-              <p className="mt-4 font-mono text-lg font-black tracking-wide">
-                {qrModalEntry.gate_entry_number || qrModalEntry.id}
-              </p>
-              <p className="mt-1 text-sm font-semibold text-slate-600">
-                {qrModalEntry.poNumber} · {qrModalEntry.driverName}
-              </p>
-            </div>
-          )}
-          <DialogFooter className="border-t border-border px-6 py-4">
-            <Button className="w-full" onClick={() => setQrModalEntry(null)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       {scanning && (
         <CameraScanner
           kind={scanning}
@@ -1741,11 +1633,10 @@ function GateEntry() {
           onCancel={(event) => {
             event.preventDefault();
             setLastCreatedEntry(null);
-            setLastQrCode(null);
           }}
           className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none items-center justify-center overflow-hidden bg-transparent p-4 open:flex backdrop:bg-black/65 backdrop:backdrop-blur-sm"
         >
-          <div className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#DCE6F3] bg-white text-[#101D3A] shadow-2xl animate-in zoom-in-95 duration-200">
+          <div className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#DCE6F3] bg-white text-[#101D3A] shadow-2xl animate-in zoom-in-95 duration-200">
             <Button
               variant="ghost"
               size="icon"
@@ -1753,7 +1644,6 @@ function GateEntry() {
               aria-label="Close gate pass"
               onClick={() => {
                 setLastCreatedEntry(null);
-                setLastQrCode(null);
               }}
             >
               <X className="size-5" />
@@ -1772,23 +1662,8 @@ function GateEntry() {
             </div>
 
             <div className="min-h-0 overflow-y-auto bg-[#F8FAFD] p-4 sm:p-6">
-            <div className="grid grid-cols-1 items-start gap-5 sm:grid-cols-12">
-              {/* Left Column - QR Pass */}
-              {lastQrCode && (
-                <div className="flex flex-col items-center justify-center rounded-xl border border-[#DCE6F3] bg-white px-4 py-6 shadow-xs sm:col-span-5">
-                  <img
-                    src={lastQrCode}
-                    alt="QR Code"
-                    className="size-36 sm:size-40 object-contain"
-                  />
-                  <span className="mt-3 text-[9px] font-black uppercase tracking-[0.2em] text-muted-foreground text-center">
-                    Digital Verification Pass
-                  </span>
-                </div>
-              )}
-
-              {/* Right Column - Details */}
-              <div className={cn("min-w-0 space-y-4 rounded-xl border border-[#DCE6F3] bg-white p-4 [&_p]:break-words [&_p]:text-[#101D3A]", lastQrCode ? "sm:col-span-7" : "sm:col-span-12")}>
+            <div>
+              <div className="min-w-0 space-y-4 rounded-xl border border-[#DCE6F3] bg-white p-4 [&_p]:break-words [&_p]:text-[#101D3A]">
                 <div className="border-b border-border/50 pb-3">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                     Pass Number
@@ -1876,7 +1751,6 @@ function GateEntry() {
                 className="rounded-xl border-[#DCE6F3] bg-white px-6 font-bold text-[#101D3A] hover:bg-[#F5F8FF]"
                 onClick={() => {
                   setLastCreatedEntry(null);
-                  setLastQrCode(null);
                 }}
               >
                 Done
@@ -1884,7 +1758,7 @@ function GateEntry() {
               <Button
                 className="rounded-xl bg-[#0866FF] px-6 font-bold text-white hover:bg-[#0054D6]"
                 onClick={() =>
-                  void api.downloadGatePass(lastCreatedEntry.id, lastCreatedEntry.gate_entry_number)
+                  void api.downloadGatePass(lastCreatedEntry.id)
                 }
               >
                 <Printer className="mr-2 size-4" /> Print Pass
@@ -2029,7 +1903,6 @@ function GateEntry() {
                 setIsDockModalOpen(false);
                 setPendingFormData(null);
                 setSelectedDockId(null);
-                setLastQrCode(null);
               }}
             >
               Cancel

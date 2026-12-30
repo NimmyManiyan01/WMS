@@ -33,7 +33,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { api } from "@/lib/api-client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { requireRole } from "@/lib/auth-utils";
 
@@ -49,6 +49,7 @@ function Rfqs() {
   const [rfqs, setRfqs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedRfq, setSelectedRfq] = useState<any | null>(null);
+  const detailsScrollRef = useRef<HTMLDivElement>(null);
   const [sendingRfq, setSendingRfq] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
@@ -69,6 +70,16 @@ function Rfqs() {
   useEffect(() => {
     fetchData();
   }, []);
+
+  useEffect(() => {
+    if (!selectedRfq) return;
+    if (detailsScrollRef.current) detailsScrollRef.current.scrollTop = 0;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [selectedRfq]);
 
   const handleSendRfq = async (rfqId: string) => {
     try {
@@ -456,8 +467,8 @@ function Rfqs() {
 
         {/* 6. Detail & Review Modal */}
         {selectedRfq && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#071D3B]/60 p-4 backdrop-blur-sm transition-all sm:p-6">
-            <Card className="flex max-h-[90vh] w-full max-w-5xl flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl">
+          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[#071D3B]/60 p-4 backdrop-blur-sm transition-all sm:p-6">
+            <Card className="flex max-h-[90vh] min-h-0 w-full max-w-5xl flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F3] bg-white p-0 shadow-2xl">
               {/* Dark Navy / Electric Blue Header */}
               <div className="flex shrink-0 items-center justify-between bg-gradient-to-r from-[#071D3B] via-[#0E284D] to-[#102D57] px-6 py-5 text-white">
                 <div>
@@ -480,10 +491,9 @@ function Rfqs() {
                 </button>
               </div>
 
-              {/* Scrollable Content */}
-              <div className="flex-1 space-y-6 overflow-y-auto p-6">
-                {/* Metadata Grid */}
-                <div className="grid gap-4 rounded-2xl border border-[#DCE6F3] bg-[#F5F8FF] p-5 sm:grid-cols-2 lg:grid-cols-3">
+              {/* Persistent RFQ summary */}
+              <div className="shrink-0 border-b border-[#DCE6F3] bg-white px-6 py-4">
+                <div className="grid gap-x-5 gap-y-3 rounded-2xl border border-[#DCE6F3] bg-[#F5F8FF] p-4 sm:grid-cols-2 lg:grid-cols-3">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-wider text-[#526580]">
                       Procurement Officer
@@ -536,7 +546,10 @@ function Rfqs() {
                     </p>
                   </div>
                 </div>
+              </div>
 
+              {/* Scrollable RFQ sections */}
+              <div ref={detailsScrollRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-6">
                 {/* Material Requirements Table */}
                 <div className="overflow-hidden rounded-2xl border border-[#DCE6F3]">
                   <div className="flex items-center gap-2 border-b border-[#DCE6F3] bg-[#F5F8FF] px-5 py-3.5">

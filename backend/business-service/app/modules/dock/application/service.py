@@ -921,6 +921,20 @@ class DockAllocationService:
         return req
 
     @staticmethod
+    async def _goods_receipt_completed(session: AsyncSession, gate_pass_id: str | None) -> bool:
+        """Whether this visit (not another trip by the same vehicle) has a completed GRN."""
+        from app.modules.gate.infrastructure.persistence.models import GateEntryModel
+        from app.modules.receiving.infrastructure.persistence.models import GrnModel
+        if not gate_pass_id:
+            return False
+        return await session.scalar(
+            select(GrnModel.id)
+            .join(GateEntryModel, GateEntryModel.id == GrnModel.gate_entry_id)
+            .where(GateEntryModel.gate_entry_number == gate_pass_id, GrnModel.status == "COMPLETED")
+            .limit(1)
+        ) is not None
+
+    @staticmethod
     async def release_dock(
         session: AsyncSession, allocation_request_id: uuid.UUID, performed_by: str
     ) -> DockAllocationRequestModel:
@@ -998,10 +1012,16 @@ class DockAllocationService:
             )
             dock = dock_query.scalar_one_or_none()
             if dock:
-                if dock.status != DockStatus.OCCUPIED.value:
+                # No screen records vehicle arrival, so a dock can still be RESERVED after
+                # unloading. A completed goods receipt proves the vehicle was at the dock.
+                received = dock.status == DockStatus.RESERVED.value and (
+                    await DockAllocationService._goods_receipt_completed(session, req.existing_gate_pass_id))
+                if dock.status != DockStatus.OCCUPIED.value and not received:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Dock can only be released when it is OCCUPIED",
+                        detail="Dock can only be released when it is OCCUPIED"
+                        + (". Complete the goods receipt (GRN) for this vehicle first."
+                           if dock.status == DockStatus.RESERVED.value else ""),
                     )
 
                 old_dock_st = dock.status

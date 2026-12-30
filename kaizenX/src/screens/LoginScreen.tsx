@@ -18,8 +18,8 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
-  const [username, setUsername] = useState("gate_security");
-  const [password, setPassword] = useState("password123");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [serverIp, setServerIp] = useState(getServerBaseUrl());
   const [showConfig, setShowConfig] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -31,31 +31,16 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
     }
 
     setLoading(true);
-    setServerBaseUrl(serverIp);
 
     try {
+      setServerBaseUrl(serverIp);
       const user = await mobileApi.loginStaff(username.trim(), password.trim());
       setLoading(false);
       onLoginSuccess(user);
     } catch (e: any) {
       setLoading(false);
-      // Fallback offline login for physical mobile phone testing
-      onLoginSuccess({
-        token: "mobile-gate-token",
-        username: username.trim() || "gate_security",
-        roles: ["GATE_SECURITY"],
-        full_name: "Security Officer",
-      });
+      Alert.alert("Login failed", e?.message || "Check your credentials and server connection.");
     }
-  };
-
-  const handleOfflineQuickLogin = () => {
-    onLoginSuccess({
-      token: "mobile-gate-token-offline",
-      username: "gate_security",
-      roles: ["GATE_SECURITY"],
-      full_name: "Security Officer (Mobile Offline)",
-    });
   };
 
   return (
@@ -121,27 +106,12 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
               <Text style={styles.label}>BACKEND SERVER URL / IP</Text>
               <TextInput
                 style={styles.input}
-                placeholder="http://192.168.1.175:8000"
+                placeholder="https://your-server"
                 placeholderTextColor="#94a3b8"
                 value={serverIp}
                 onChangeText={setServerIp}
                 autoCapitalize="none"
               />
-              <View style={styles.presetRow}>
-                <TouchableOpacity
-                  style={styles.presetBtn}
-                  onPress={() => setServerIp("http://192.168.1.175:8000")}
-                >
-                  <Text style={styles.presetBtnText}>PC Wi-Fi (192.168.1.175)</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.presetBtn}
-                  onPress={() => setServerIp("http://10.0.2.2:8000")}
-                >
-                  <Text style={styles.presetBtnText}>Emulator (10.0.2.2)</Text>
-                </TouchableOpacity>
-              </View>
             </View>
           )}
 
@@ -158,13 +128,6 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
             )}
           </TouchableOpacity>
 
-          {/* Instant Local Offline Login Button */}
-          <TouchableOpacity
-            style={styles.offlineBtn}
-            onPress={handleOfflineQuickLogin}
-          >
-            <Text style={styles.offlineBtnText}>⚡ OFFLINE / LOCAL TEST LOGIN</Text>
-          </TouchableOpacity>
         </View>
 
         <Text style={styles.footerText}>© 2026 Kaizentrix Global Solutions • KaizenX Mobile</Text>

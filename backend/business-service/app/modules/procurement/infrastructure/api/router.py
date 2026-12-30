@@ -8,7 +8,6 @@ import os
 import asyncio
 import uuid
 import hashlib
-import secrets
 import html
 import re
 import time
@@ -737,6 +736,18 @@ async def create_material_request(request: CreateMaterialRequest, uow: UnitOfWor
         ))
 
     uow.session.add(new_mr)
+    uow.session.add(NotificationModel(
+        id=uuid.uuid4(),
+        user_role="MANAGER",
+        title="Material Request Approval Required",
+        message=(
+            f"Material Request {req_no} from {request.department.strip()} "
+            f"is waiting for manager approval."
+        ),
+        link="/manager-dashboard",
+        is_read=False,
+        created_at=datetime.now(),
+    ))
     try:
         await uow.commit()
     except IntegrityError as ie:
@@ -1938,8 +1949,6 @@ async def send_rfq_endpoint(
 async def _notify_suppliers_rfq(rfq_id: str):
     """Persist supplier access, then deliver all supplier emails with full logging and tracking."""
     from app.database.session import session_scope
-    import random
-    import string
     import hashlib
     import os
     import re
@@ -1986,33 +1995,9 @@ async def _notify_suppliers_rfq(rfq_id: str):
             notified_supplier_ids.add(supplier_key)
             total += 1
 
-            su_stmt = select(SupplierUserModel).where(SupplierUserModel.supplier_id == supplier.id)
-            su_res = await session.execute(su_stmt)
-            sup_user = su_res.scalar_one_or_none()
-
-            chars = string.ascii_letters + string.digits
-            temp_password = secrets.token_urlsafe(24)
-            password_hash = hash_password(temp_password)
-
-            if not sup_user:
-                code = supplier.supplier_code or "".join(c for c in (supplier.supplier_name or "supplier") if c.isalnum()).lower()[:10]
-                username = f"supplier_{code.lower()}"
-                
-                existing_user = await session.execute(select(SupplierUserModel).where(SupplierUserModel.username == username))
-                if existing_user.scalar_one_or_none():
-                    username = f"{username}_{random.randint(100, 999)}"
-
-                sup_user = SupplierUserModel(
-                    id=uuid.uuid4(),
-                    supplier_id=supplier.id,
-                    username=username,
-                    password_hash=password_hash,
-                    must_change_password=True,
-                )
-                session.add(sup_user)
-            else:
-                username = sup_user.username
-                temp_password = None
+            # Email invitations authenticate the supplier company directly;
+            # they do not create per-supplier username/password accounts.
+            link_username = (supplier.supplier_code or supplier.supplier_name or "Supplier")[:64]
 
             raw_email = None
             if supplier.contact and supplier.contact.primary_email:
@@ -2053,7 +2038,7 @@ async def _notify_suppliers_rfq(rfq_id: str):
                 short_code, magic_token = await create_quotation_short_link(
                     session=session,
                     supplier_id=str(supplier.id),
-                    username=username,
+                    username=link_username,
                     rfq_id=str(rfq.id),
                     email=email,
                     validity_seconds=24 * 3600,
@@ -2097,10 +2082,11 @@ async def _notify_suppliers_rfq(rfq_id: str):
                 )
 
                 os.makedirs(os.path.join("media_uploads", "emails"), exist_ok=True)
-                email_path = os.path.join("media_uploads", "emails", f"rfq_{rfq.rfq_number}_{username}.html")
+                file_label = re.sub(r"[^A-Za-z0-9_-]", "_", link_username)
+                email_path = os.path.join("media_uploads", "emails", f"rfq_{rfq.rfq_number}_{file_label}.html")
                 try:
                     with open(email_path, "w", encoding="utf-8") as ef:
-                        ef.write(html_body)
+                        ef.write(html_body.replace(short_code, "link-removed"))  # Never store a usable link.
                 except Exception as file_err:
                     logger.error(f"Failed to write mock email file: {file_err}")
 
@@ -2936,29 +2922,11 @@ async def send_po_to_supplier(id: str, background_tasks: BackgroundTasks, uow: U
             )
 
 
-        su_stmt = select(SupplierUserModel).where(SupplierUserModel.supplier_id == po.supplier_id)
-        su_res = await uow.session.execute(su_stmt)
-        sup_user = su_res.scalar_one_or_none()
-
-        if not sup_user:
-            username = f"sup_{po.supplier_code.lower().replace('-', '_') if po.supplier_code else str(po.supplier_id)[:8]}"
-            sup_user = SupplierUserModel(
-                id=uuid.uuid4(),
-                supplier_id=po.supplier_id,
-                username=username,
-                password_hash=hash_password(secrets.token_urlsafe(32)),
-                must_change_password=False
-            )
-            uow.session.add(sup_user)
-            await uow.session.flush()
-        else:
-            username = sup_user.username
-
         # Generate 24-hour cryptographic one-click short magic access link
         short_code, po_magic_token = await create_po_short_link(
             session=uow.session,
             supplier_id=str(po.supplier_id),
-            username=username,
+            username=(po.supplier_code or po.supplier_name or "Supplier")[:64],
             po_id=str(po.id),
             email=recipient_email,
             validity_seconds=24 * 3600,
@@ -3007,7 +2975,7 @@ async def send_po_to_supplier(id: str, background_tasks: BackgroundTasks, uow: U
         email_path = os.path.join("media_uploads", "emails", f"po_issued_{po.po_number}.html")
         try:
             with open(email_path, "w", encoding="utf-8") as f:
-                f.write(html_body)
+                f.write(html_body.replace(short_code, "link-removed"))  # Never store a usable link.
         except Exception as fe:
             logger.error(f"Failed to write mock PO email: {fe}")
 
@@ -4817,8 +4785,14 @@ async def list_notifications(
     if "SUPPLIER" in user.roles:
         stmt = stmt.where(NotificationModel.recipient_supplier_id == uuid.UUID(user.raw_claims["supplier_id"]))
     if set(user.roles) & {"STORE_MANAGER", "STORE_KEEPER"}:
-        stmt = stmt.where(or_(NotificationModel.recipient_store_id == uuid.UUID(user.raw_claims["store_id"]),
-            NotificationModel.user_role == "STR:" + user.raw_claims.get("store_code", "").upper()))
+        store_id = user.raw_claims.get("store_id")
+        store_code = user.raw_claims.get("store_code")
+        store_scope = []
+        if store_id:
+            store_scope.append(NotificationModel.recipient_store_id == uuid.UUID(str(store_id)))
+        if store_code:
+            store_scope.append(NotificationModel.user_role == "STR:" + store_code.upper())
+        stmt = stmt.where(or_(*store_scope) if store_scope else NotificationModel.recipient_store_id.is_(None))
     res = await uow.session.execute(stmt)
     notifications = res.scalars().all()
     responses = []
@@ -4893,8 +4867,14 @@ async def mark_all_notifications_read(
     if "SUPPLIER" in user.roles:
         ownership.append(NotificationModel.recipient_supplier_id == uuid.UUID(user.raw_claims["supplier_id"]))
     if set(user.roles) & {"STORE_MANAGER", "STORE_KEEPER"}:
-        ownership.append(or_(NotificationModel.recipient_store_id == uuid.UUID(user.raw_claims["store_id"]),
-            NotificationModel.user_role == "STR:" + user.raw_claims.get("store_code", "").upper()))
+        store_id = user.raw_claims.get("store_id")
+        store_code = user.raw_claims.get("store_code")
+        store_scope = []
+        if store_id:
+            store_scope.append(NotificationModel.recipient_store_id == uuid.UUID(str(store_id)))
+        if store_code:
+            store_scope.append(NotificationModel.user_role == "STR:" + store_code.upper())
+        ownership.append(or_(*store_scope) if store_scope else NotificationModel.recipient_store_id.is_(None))
     result = await uow.session.execute(
         update(NotificationModel)
         .where(
@@ -4944,20 +4924,28 @@ async def supplier_login(payload: SupplierLoginRequest, request: Request, respon
 @router.post("/auth/magic-login")
 async def magic_login(payload: MagicLoginRequest, request: Request, response: Response,
                       uow: UnitOfWork = Depends(get_uow)):
-    from app.security.router import session_response, limit_login
+    from app.security.router import limit_login
+    from app.security.sessions import issue_supplier_link_session
     from app.security.identity import check_origin
     from app.modules.procurement.infrastructure.api.magic_link import consume_magic_link
     check_origin(request)
     await limit_login(uow.session, "magic:" + (request.client.host if request.client else "unknown"))
     data = await consume_magic_link(uow.session, payload.token)
-    account = (await uow.session.execute(select(SupplierUserModel).where(
-        SupplierUserModel.supplier_id == uuid.UUID(data["supplier_id"]),
-        SupplierUserModel.username == data["sub"]))).scalar_one_or_none()
     supplier = await uow.session.get(SupplierModel, uuid.UUID(data["supplier_id"]))
-    if not account or not supplier or supplier.status.upper() != "ACTIVE":
+    if not supplier or supplier.status.upper() != "ACTIVE":
         raise HTTPException(401, "Account unavailable")
-    result = await session_response(uow.session, account, "supplier", request, response)
-    return {**result, "rfq_id": data.get("rfq_id"), "po_id": data.get("po_id"),
+    token, record = await issue_supplier_link_session(uow.session, supplier.id)
+    settings = get_settings()
+    response.headers["Cache-Control"] = "no-store"
+    response.set_cookie(settings.auth_cookie_name, token, httponly=True,
+        secure=settings.auth_cookie_secure, samesite="strict", path="/",
+        max_age=int((record.expires_at - datetime.now(timezone.utc)).total_seconds()))
+    await uow.commit()
+    return {"token": "cookie-session", "token_type": "cookie", "username": supplier.supplier_name,
+            "roles": ["SUPPLIER"], "supplierId": str(supplier.id), "supplier_id": str(supplier.id),
+            "mustChangePassword": False, "must_change_password": False,
+            "expires_at": record.expires_at.isoformat(),
+            "rfq_id": data.get("rfq_id"), "po_id": data.get("po_id"),
             "link_type": data.get("link_type"), "expires_in_hours": get_settings().auth_session_seconds / 3600}
 
 
@@ -5599,9 +5587,22 @@ async def _serialize_finished_goods_request(req: FinishedGoodsRequestModel, uow:
     req_qty = Decimal(str(req.quantity or 0))
     shortage = max(Decimal("0"), req_qty - fg_available)
 
+    # Units made for this request that are already in the Finished Goods Store.
+    # Unlike fg_available, this never counts stock belonging to other requests.
+    from app.modules.assembly.infrastructure.persistence.models import AssemblyFinishedGoodsModel, AssemblyOrderModel
+    from app.modules.storage.infrastructure.persistence.models import PutawayMovementModel, PutawayTaskModel
+    stored_quantity = await uow.session.scalar(
+        select(func.coalesce(func.sum(PutawayMovementModel.confirmed_quantity), 0))
+        .join(PutawayTaskModel, PutawayTaskModel.id == PutawayMovementModel.putaway_task_id)
+        .join(AssemblyFinishedGoodsModel, AssemblyFinishedGoodsModel.id == PutawayTaskModel.finished_goods_id)
+        .join(AssemblyOrderModel, AssemblyOrderModel.id == AssemblyFinishedGoodsModel.assembly_order_id)
+        .where(AssemblyOrderModel.request_number == req.request_number)
+    ) or 0
+
     return {
         "id": str(req.id),
         "request_number": req.request_number,
+        "stored_quantity": float(stored_quantity),
         "warehouse_id": req.warehouse_id,
         "finished_goods_code": req.finished_goods_code,
         "product_code": req.finished_goods_code,

@@ -180,7 +180,7 @@ function AssemblyFinishedGoodsRequests() {
     try {
       setLoading(true);
       const [data, materials] = await Promise.all([
-        api.getAssemblyFinishedGoodsRequests().catch(() => api.getFinishedGoodsRequests()),
+        api.getAssemblyFinishedGoodsRequests(),
         api.getMaterials({ status: "Active" }).catch(() => []),
       ]);
       setRequests(Array.isArray(data) ? data : []);

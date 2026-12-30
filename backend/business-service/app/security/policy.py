@@ -42,7 +42,7 @@ def required_permission(path, method, name):
     if path.startswith("/api/v1/procurement"):
         if "/finance-approvals" in path or name in {"approve_purchase_order", "reject_purchase_order"}:
             return "finance:read" if read else "finance:approve"
-        if name == "update_material_request_status":
+        if name in {"update_material_request_status", "update_supplier_status"}:
             return "procurement:approve"
         if "/finished-goods" in path:
             return "procurement:" + operation

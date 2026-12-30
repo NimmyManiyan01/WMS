@@ -45,6 +45,12 @@ import { getUserInfo } from "@/lib/auth-utils";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
+const PICKUP_LABELS: Record<string, string> = {
+  PARTIALLY_PICKED_UP: "Partially Picked Up",
+  PICKED_UP: "Pickup Completed",
+};
+const pickupLabel = (status: string) => PICKUP_LABELS[(status || "").toUpperCase()] || status;
+
 export const Route = createFileRoute("/assembly/requests")({
   head: () => ({
     meta: [
@@ -385,7 +391,8 @@ function AssemblyRequestsPage() {
                 <SelectItem value="PENDING">Pending Warehouse</SelectItem>
                 <SelectItem value="ASSIGNED_TO_STORE">Assigned to Store</SelectItem>
                 <SelectItem value="PICKING">Picking In Progress</SelectItem>
-                <SelectItem value="COMPLETED">Completed / Handed Over</SelectItem>
+                <SelectItem value="PARTIALLY_PICKED_UP">Partially Picked Up</SelectItem>
+                <SelectItem value="PICKED_UP">Pickup Completed</SelectItem>
               </SelectContent>
             </Select>
 
@@ -442,7 +449,7 @@ function AssemblyRequestsPage() {
                             req.requestNumber ||
                             req.request_number}
                         </span>
-                        <StatusBadge status={req.status} />
+                        <StatusBadge status={pickupLabel(req.status)} />
                         {req.priority && (
                           <span
                             className={cn(
@@ -561,9 +568,16 @@ function AssemblyRequestsPage() {
                           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                             {(req.pickup_tracking || []).map((task: any) => (
                               <span key={task.task_number}>
-                                {task.task_number}: {String(task.status || "PENDING").replaceAll("_", " ")} ({task.picked_quantity}/{task.requested_quantity})
+                                {task.material_name} ({task.task_number}): {String(task.status || "PENDING").replaceAll("_", " ")} ({task.picked_quantity}/{task.requested_quantity})
                               </span>
                             ))}
+                            {(req.items || [])
+                              .filter((it: any) => it.pickup_status === "PENDING")
+                              .map((it: any) => (
+                                <span key={it.id} className="font-semibold text-amber-700 dark:text-amber-300">
+                                  {it.material_name}: Pending
+                                </span>
+                              ))}
                           </div>
                         </div>
                       )}
@@ -945,7 +959,7 @@ function AssemblyRequestsPage() {
                       selectedRequest.request_number}
                   </p>
                 </div>
-                <StatusBadge status={selectedRequest.status} />
+                <StatusBadge status={pickupLabel(selectedRequest.status)} />
               </div>
 
               <div className="grid grid-cols-2 gap-3 text-xs">

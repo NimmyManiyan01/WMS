@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import * as THREE from "three";
-import { Html } from "@react-three/drei";
+import { JourneyHtml } from "../JourneyHtml";
 
 export function SecurityRoom({
   clearance = 0,
@@ -129,11 +129,11 @@ export function SecurityRoom({
 
       {/* ─── "GATE ENTRY" OVERHEAD SIGN ─── */}
       <group position={[direction * 4.35, 3.8, 1.2]}>
-        <Html center distanceFactor={16}>
+        <JourneyHtml center distanceFactor={16}>
           <div className="pointer-events-none whitespace-nowrap rounded-lg bg-blue-700 px-5 py-2 border-2 border-blue-400 shadow-[0_4px_25px_rgba(30,58,138,0.7)] flex items-center gap-2">
             <span className="text-white text-xs font-black tracking-[0.2em] uppercase">GATE ENTRY</span>
           </div>
-        </Html>
+        </JourneyHtml>
       </group>
 
       {/* ─── STANDING SECURITY GUARD WITH CLIPBOARD & HIGH-VIS "SECURITY" VEST ─── */}
@@ -191,7 +191,7 @@ export function SecurityRoom({
 
       {/* ─── SECURITY PERSONNEL HUD BADGE ─── */}
       <group position={[direction * 3.4, 2.2, 0]}>
-        <Html center distanceFactor={16}>
+        <JourneyHtml center distanceFactor={16}>
           <div className="pointer-events-none whitespace-nowrap rounded-lg bg-cyan-950/80 px-2.5 py-1 border border-cyan-500/50 backdrop-blur-md shadow-[0_0_12px_rgba(6,182,212,0.4)]">
             <div className="flex items-center gap-1.5">
               <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -205,7 +205,7 @@ export function SecurityRoom({
               </div>
             )}
           </div>
-        </Html>
+        </JourneyHtml>
       </group>
     </group>
   );

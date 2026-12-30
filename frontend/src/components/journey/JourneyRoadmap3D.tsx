@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
-import { Html } from "@react-three/drei";
+import { JourneyHtml } from "./JourneyHtml";
 import type { JourneyStage } from "./data/journeyStages";
 
 interface JourneyRoadmap3DProps {
@@ -142,7 +142,7 @@ export function JourneyRoadmap3D({
             </mesh>
 
             {/* In-Scene 3D Floating Node Tag */}
-            <Html position={[0, 0.8, 0]} center distanceFactor={18} zIndexRange={[50, 0]}>
+            <JourneyHtml position={[0, 0.8, 0]} center distanceFactor={18} zIndexRange={[50, 0]}>
               <button
                 type="button"
                 onClick={() => onSelectStage(idx)}
@@ -156,7 +156,7 @@ export function JourneyRoadmap3D({
               >
                 ● {stage.number} {stage.title}
               </button>
-            </Html>
+            </JourneyHtml>
           </group>
         );
       })}
