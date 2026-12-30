@@ -411,4 +411,10 @@ def upgrade():
 
 
 def downgrade():
-    raise RuntimeError("These schema changes are additive; restore a verified backup to roll back")
+    """Move only the version marker back, so the previous release passes its own schema check.
+
+    Nothing is removed. The previous release makes the same changes at startup,
+    except for the assembly_stock_reservation store reference and two
+    notification indexes, which it also works with. Downgrade to exactly 20261223_staff_supplier_link: going further
+    back drops data.
+    """
