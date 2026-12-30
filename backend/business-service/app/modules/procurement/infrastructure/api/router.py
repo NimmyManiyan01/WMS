@@ -2086,7 +2086,7 @@ async def _notify_suppliers_rfq(rfq_id: str):
                 email_path = os.path.join("media_uploads", "emails", f"rfq_{rfq.rfq_number}_{file_label}.html")
                 try:
                     with open(email_path, "w", encoding="utf-8") as ef:
-                        ef.write(html_body)
+                        ef.write(html_body.replace(short_code, "link-removed"))  # Never store a usable link.
                 except Exception as file_err:
                     logger.error(f"Failed to write mock email file: {file_err}")
 
@@ -2975,7 +2975,7 @@ async def send_po_to_supplier(id: str, background_tasks: BackgroundTasks, uow: U
         email_path = os.path.join("media_uploads", "emails", f"po_issued_{po.po_number}.html")
         try:
             with open(email_path, "w", encoding="utf-8") as f:
-                f.write(html_body)
+                f.write(html_body.replace(short_code, "link-removed"))  # Never store a usable link.
         except Exception as fe:
             logger.error(f"Failed to write mock PO email: {fe}")
 

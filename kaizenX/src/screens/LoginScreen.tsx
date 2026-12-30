@@ -31,9 +31,9 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
     }
 
     setLoading(true);
-    setServerBaseUrl(serverIp);
 
     try {
+      setServerBaseUrl(serverIp);
       const user = await mobileApi.loginStaff(username.trim(), password.trim());
       setLoading(false);
       onLoginSuccess(user);
@@ -106,27 +106,12 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
               <Text style={styles.label}>BACKEND SERVER URL / IP</Text>
               <TextInput
                 style={styles.input}
-                placeholder="http://192.168.1.175:8000"
+                placeholder="https://your-server"
                 placeholderTextColor="#94a3b8"
                 value={serverIp}
                 onChangeText={setServerIp}
                 autoCapitalize="none"
               />
-              <View style={styles.presetRow}>
-                <TouchableOpacity
-                  style={styles.presetBtn}
-                  onPress={() => setServerIp("http://192.168.1.175:8000")}
-                >
-                  <Text style={styles.presetBtnText}>PC Wi-Fi (192.168.1.175)</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.presetBtn}
-                  onPress={() => setServerIp("http://10.0.2.2:8000")}
-                >
-                  <Text style={styles.presetBtnText}>Emulator (10.0.2.2)</Text>
-                </TouchableOpacity>
-              </View>
             </View>
           )}
 
@@ -143,7 +128,6 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
             )}
           </TouchableOpacity>
 
-          {/* Instant Local Offline Login Button */}
         </View>
 
         <Text style={styles.footerText}>© 2026 Kaizentrix Global Solutions • KaizenX Mobile</Text>

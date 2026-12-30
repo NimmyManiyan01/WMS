@@ -26,12 +26,6 @@ SUPPLIER_ENDPOINTS = {
     "dispute_supplier_replacement_request", "get_user_navigation",
     "list_notifications", "mark_notification_read", "mark_all_notifications_read",
 }
-PASSWORDLESS_SUPPLIER_PORTAL_ENDPOINTS = {
-    "list_notifications", "mark_notification_read", "mark_all_notifications_read",
-    "list_rfqs", "get_rfq", "decline_rfq_invitation", "list_quotations",
-    "get_quotation", "submit_quotation", "update_quotation",
-    "upload_quotation_document",
-}
 
 
 def required_permission(path, method, name):
@@ -308,11 +302,7 @@ async def enforce_access(request: Request):
     credentials = await HTTPBearer(auto_error=False)(request)
     user = await get_current_user(request, credentials)
     # Password-change-required supplier accounts may only inspect/logout/change.
-    passwordless_supplier_portal = (
-        "SUPPLIER" in user.roles
-        and request.scope["route"].name in PASSWORDLESS_SUPPLIER_PORTAL_ENDPOINTS
-    )
-    if user.raw_claims.get("must_change_password") and not passwordless_supplier_portal and path not in {
+    if user.raw_claims.get("must_change_password") and path not in {
         "/api/v1/auth/me", "/api/v1/auth/logout", "/api/v1/auth/change-password",
         "/api/v1/procurement/auth/change-password"}:
         raise HTTPException(403, "Password change required")
