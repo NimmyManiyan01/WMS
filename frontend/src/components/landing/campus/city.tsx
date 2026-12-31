@@ -1,6 +1,7 @@
 // The commercial district around the campus: factories, logistics depots, offices and towers.
 import { Instance, Instances } from "@react-three/drei";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { GLASS, PI, SurfaceMat, mat, rand, std } from "./shared";
 import { canvas, signTexture } from "./textures";
@@ -11,8 +12,8 @@ import { GX, GZ, STREET, type Tree, Trees } from "./ground";
 // ---------- the commercial district around the campus ----------
 // The campus and the supplier each sit in their own grid block with a landscaped green belt, so
 // the working sites stand apart from the city of shops, offices and towers around them.
-const CAMPUS_BLOCK = { x: -152, z: -104 }; // the grid block the campus fills
-const SUPPLIER_BLOCK = { x: 58, z: -104 }; // north half kept as the supplier's grounds and a park
+const CAMPUS_BLOCK = { x: -186, z: -128 }; // the grid block the campus fills
+const SUPPLIER_BLOCK = { x: 58, z: -128 }; // north half kept as the supplier's grounds and a park
 
 /** The district round the work sites: factories, logistics depots and company offices. */
 type LotKind = "factory" | "logistics" | "office" | "tower";
@@ -47,7 +48,7 @@ const COMPANIES = [
   "EVEREST CABLES",
 ];
 const TOWERS = ["TRADE CENTRE", "BUSINESS HUB", "TECH PARK", "FINANCE TOWER", "CORPORATE PLAZA"];
-const LOTS: Lot[] = (() => {
+const ALL_LOTS: Lot[] = (() => {
   const out: Lot[] = [];
   const R = rand(99);
   for (let i = 0; i < GX.length - 1; i++)
@@ -85,7 +86,7 @@ const LOTS: Lot[] = (() => {
                   : 6 + 3.5 * (10 + Math.floor(R() * 10));
           const pd = kind === "tower" ? d + 4 : d;
           if (z - ld / 2 < 21 && z + ld / 2 > -3) continue; // keep the main road clear
-          if (GX[i] === SUPPLIER_BLOCK.x && z < 24) continue; // the supplier's grounds
+          if (GX[i] === SUPPLIER_BLOCK.x && z < 24) continue; // the suppliers' plots
           out.push({
             x,
             z,
@@ -105,6 +106,29 @@ const LOTS: Lot[] = (() => {
           });
         }
     }
+  return out;
+})();
+/** A steady pseudo-random number for a plot, so thinning the city never reshuffles what stays. */
+const plotHash = (x: number, z: number) => {
+  const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+};
+/** Fewer buildings: about four plots in ten are left as small parks instead. */
+/** The plots straight behind the assembly hall stay open, so the hall stands clear on the skyline. */
+const behindAssembly = (l: { x: number; z: number }) => l.z < -128 && l.x > -130 && l.x < -40;
+const keep = (l: Lot) => plotHash(l.x, l.z) > 0.4 && !behindAssembly(l);
+const LOTS = ALL_LOTS.filter(keep);
+const PARKS = ALL_LOTS.filter((l) => !keep(l));
+const PARK_TREES: Tree[] = (() => {
+  const R = rand(515);
+  const out: Tree[] = [];
+  for (const l of PARKS)
+    for (let k = 0; k < 4; k++)
+      out.push({
+        x: l.x + (R() - 0.5) * (l.lw - 12),
+        z: l.z + (R() - 0.5) * (l.ld - 12),
+        s: 0.85 + R() * 0.35,
+      });
   return out;
 })();
 /** Car-park stalls in front of each building: two facing rows with an aisle between. */
@@ -132,6 +156,26 @@ const STALLS: Stall[] = (() => {
   return out;
 })();
 /** A few street trees: one at a front corner of about a third of the plots. */
+/** Woods in the fields round the district, so no bare ground shows on the horizon. */
+const OUTER_TREES: Tree[] = (() => {
+  const R = rand(777);
+  const out: Tree[] = [];
+  const [gx0, gx1] = [GX[0]! - 14, GX[GX.length - 1]! + 14];
+  const [gz0, gz1] = [GZ[0]! - 14, GZ[GZ.length - 1]! + 14];
+  for (let g = 0; g < 400 && out.length < 420; g++) {
+    const cx = -760 + R() * 1440;
+    const cz = -620 + R() * 1220;
+    if (cx > gx0 - 10 && cx < gx1 + 10 && cz > gz0 - 10 && cz < gz1 + 10) continue;
+    const n = 3 + Math.floor(R() * 5);
+    for (let k = 0; k < n; k++) {
+      const x = cx + (R() - 0.5) * 34;
+      const z = cz + (R() - 0.5) * 34;
+      if (x > gx0 && x < gx1 && z > gz0 && z < gz1) continue;
+      out.push({ x, z, s: 1 + R() * 0.6 });
+    }
+  }
+  return out;
+})();
 const CITY_TREES: Tree[] = (() => {
   const R = rand(123);
   const out: Tree[] = [];
@@ -453,13 +497,45 @@ function CityBuilding({ l }: { l: Lot }) {
     </group>
   );
 }
+/** Darkens everything inside it (on its own copies of the materials), so the city recedes and our
+ * campus and the suppliers stand out. Keeps checking for a few seconds, for late-loading parts. */
+function Dim({ k, children }: { k: number; children: React.ReactNode }) {
+  const ref = useRef<THREE.Group>(null);
+  const frames = useRef(0);
+  const copies = useMemo(() => new Map<THREE.Material, THREE.Material>(), []);
+  useFrame(() => {
+    if (frames.current > 240 || !ref.current) return;
+    frames.current++;
+    const dim = (m: THREE.Material) => {
+      if (m.userData.dimmed) return m;
+      let c = copies.get(m);
+      if (!c) {
+        c = m.clone();
+        c.userData.dimmed = true;
+        const s = c as THREE.MeshStandardMaterial;
+        s.color?.multiplyScalar(k);
+        s.emissive?.multiplyScalar(k);
+        copies.set(m, c);
+      }
+      return c;
+    };
+    ref.current.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(dim) : dim(mesh.material);
+    });
+  });
+  return <group ref={ref}>{children}</group>;
+}
+
 export function City() {
   const stripes = useMemo(() => STALLS.map((s) => ({ x: s.x - 1.45, z: s.z })), []);
   const cars = useMemo(() => STALLS.filter((s) => s.car), []);
   return (
-    <>
+    // the whole district is dimmed, so our campus and the suppliers stand out
+    <Dim k={0.42}>
       {/* each plot: paved forecourt, planted borders, an asphalt car park in front of the building */}
-      <Instances limit={LOTS.length + 4} receiveShadow>
+      <Instances frustumCulled={false} limit={LOTS.length + 4} receiveShadow>
         <planeGeometry />
         {std("#cfccc5", 0.95)}
         {LOTS.map((l, i) => (
@@ -471,7 +547,7 @@ export function City() {
           />
         ))}
       </Instances>
-      <Instances limit={LOTS.length * 4 + 4} receiveShadow>
+      <Instances frustumCulled={false} limit={LOTS.length * 4 + 4} receiveShadow>
         <planeGeometry />
         {std("#7fae5c", 1)}
         {LOTS.flatMap((l, i) => [
@@ -497,7 +573,7 @@ export function City() {
           )),
         ])}
       </Instances>
-      <Instances limit={LOTS.length + 4} receiveShadow>
+      <Instances frustumCulled={false} limit={LOTS.length + 4} receiveShadow>
         <planeGeometry />
         {std("#6b7077", 0.95)}
         {LOTS.map((l, i) => {
@@ -514,7 +590,7 @@ export function City() {
           );
         })}
       </Instances>
-      <Instances limit={stripes.length + 4}>
+      <Instances frustumCulled={false} limit={stripes.length + 4}>
         <planeGeometry args={[0.12, 4.8]} />
         <meshStandardMaterial color="#eeeeea" roughness={0.6} />
         {stripes.map((s, i) => (
@@ -522,21 +598,21 @@ export function City() {
         ))}
       </Instances>
       {/* parked cars: body, glasshouse and a dark undercarriage */}
-      <Instances limit={cars.length + 4} castShadow>
+      <Instances frustumCulled={false} limit={cars.length + 4} castShadow>
         <boxGeometry args={[1.8, 0.72, 4.4]} />
         <meshStandardMaterial roughness={0.3} metalness={0.7} />
         {cars.map((c, i) => (
           <Instance key={i} position={[c.x, 0.72, c.z]} color={c.car!} />
         ))}
       </Instances>
-      <Instances limit={cars.length + 4}>
+      <Instances frustumCulled={false} limit={cars.length + 4}>
         <boxGeometry args={[1.58, 0.58, 2.3]} />
         <meshStandardMaterial color="#1b2a3a" roughness={0.05} metalness={0.9} />
         {cars.map((c, i) => (
           <Instance key={i} position={[c.x, 1.36, c.z + (c.flip ? 0.25 : -0.25)]} />
         ))}
       </Instances>
-      <Instances limit={cars.length + 4}>
+      <Instances frustumCulled={false} limit={cars.length + 4}>
         <boxGeometry args={[1.86, 0.5, 3.3]} />
         <meshStandardMaterial color="#111317" roughness={0.9} />
         {cars.map((c, i) => (
@@ -544,9 +620,24 @@ export function City() {
         ))}
       </Instances>
       <Trees list={CITY_TREES} />
+      {/* the plots left open: a lawn with a few trees */}
+      <Instances frustumCulled={false} limit={PARKS.length + 2} receiveShadow>
+        <planeGeometry />
+        {std("#86b866", 1)}
+        {PARKS.map((l, i) => (
+          <Instance
+            key={i}
+            position={[l.x, 0.02, l.z]}
+            rotation-x={-PI / 2}
+            scale={[l.lw - 4, l.ld - 4, 1]}
+          />
+        ))}
+      </Instances>
+      <Trees list={PARK_TREES} />
+      <Trees list={OUTER_TREES} />
       {LOTS.map((l, i) => (
         <CityBuilding key={i} l={l} />
       ))}
-    </>
+    </Dim>
   );
 }

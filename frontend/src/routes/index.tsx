@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   BadgeCheck,
@@ -15,6 +15,15 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Eye,
+  Layers,
+  Mail,
+  Menu,
+  MessageSquare,
+  Target,
+  X,
+  Pause,
+  Play,
   Factory,
   ScanLine,
   ShieldCheck,
@@ -29,7 +38,10 @@ import {
   SCENES,
   SPEAKER,
   phaseOf,
+  sceneSeconds,
+  talkStarts,
   type BuildingKey,
+  type Speaker,
 } from "@/components/landing/flow";
 
 // The 3D campus loads only in the browser, after the page itself is on screen.
@@ -51,29 +63,44 @@ const N = SCENES.length; // SCENES[0] is unused here; the scroll story runs step
 const STEPS = N - 1;
 const SLIDE_VH = 80; // scroll distance per slide
 const BG = "#060b14";
+/** Which dialogue line is showing at position t (0-1) of scene i; -1 before the first. */
+const STARTS = SCENES.map(talkStarts);
+const lineOf = (i: number, t: number) => {
+  const st = STARTS[i] ?? [];
+  let k = -1;
+  while (k + 1 < st.length && t >= st[k + 1]!) k++;
+  return k;
+};
+const SECONDS = SCENES.map(sceneSeconds);
 const beatOf = (t: number) => (t < 0.18 ? 0 : t < 0.45 ? 1 : t < 0.85 ? 2 : 3);
+
+// The long sections below the tour never change with it: skip re-rendering them on every line.
+const ModulesSection = memo(Modules);
+const AboutSection = memo(About);
+const ContactSection = memo(Contact);
+const WorkflowSection = memo(Workflow);
+const RolesSection = memo(Roles);
 
 function HomePage() {
   const navigate = useNavigate();
   const trackRef = useRef<HTMLElement>(null);
-  const fillRef = useRef<HTMLDivElement>(null);
   const progress = useRef(1); // smoothed scene position, read by the 3D scene every frame
   const pointer = useRef({ x: 0, y: 0 });
   const [scene, setScene] = useState(1);
   const [beat, setBeat] = useState(0);
+  const [line, setLine] = useState(-1);
+  const [auto, setAuto] = useState(false); // autoplay: the tour scrolls itself
   const [mounted, setMounted] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
   const [inFlow, setInFlow] = useState(false); // false while the hero is on screen
+  const [live, setLive] = useState(true); // the 3D tour is on (or about to come on) screen
   // In the 3D tour the header tucks away; it comes back when the pointer nears the top edge.
   const [navNear, setNavNear] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false); // small-screen menu
   const navHide = useRef(0);
 
   const s = SCENES[scene]!;
   const phase = phaseOf(scene);
-  const open = (route: string) =>
-    navigate(
-      loggedIn ? { to: route as any } : { to: "/login", search: { redirect: route } as any },
-    );
   const launch = () =>
     navigate({ to: (loggedIn ? getDefaultRouteForUser(getUserInfo()) : "/login") as any });
 
@@ -87,9 +114,19 @@ function HomePage() {
     window.scrollTo({ top: el.offsetTop + ((k - 1 + 0.3) / STEPS) * span, behavior: "smooth" });
   }, []);
 
-  /** Jump past the guided 3D tour to the platform overview. */
+  /** Header links: page sections, plus the guided 3D tour. */
+  const navItems: [string, () => void][] = [
+    ["Home", () => goTo(0)],
+    ["About us", () => scrollToId("about")],
+    ["3D tour", () => goTo(1)],
+    ["Platform", () => scrollToId("platform")],
+    ["Contact us", () => scrollToId("contact")],
+  ];
+
+  /** Jump past the guided 3D tour to the About us section that follows it. */
   const skipTour = useCallback(() => {
-    document.getElementById("platform")?.scrollIntoView({ behavior: "smooth" });
+    setAuto(false);
+    document.getElementById("about")?.scrollIntoView({ behavior: "smooth" });
   }, []);
 
   // Scroll → progress, smoothed in a rAF loop; DOM writes go straight to refs.
@@ -115,14 +152,17 @@ function HomePage() {
       const i = Math.max(1, Math.min(N - 1, Math.floor(p + 0.0005)));
       setScene(i);
       setBeat(beatOf(p - i));
+      setLine(lineOf(i, p - i));
       const tr = trackRef.current;
+      if (tr) {
+        const r = tr.getBoundingClientRect();
+        setLive(r.top < window.innerHeight * 1.2 && r.bottom > -window.innerHeight * 0.2);
+      }
       setInFlow(
         !!tr &&
           window.scrollY > tr.offsetTop - window.innerHeight * 0.5 &&
           window.scrollY < tr.offsetTop + tr.offsetHeight - window.innerHeight * 0.5,
       );
-      if (fillRef.current)
-        fillRef.current.style.transform = `scaleX(${Math.min(1, Math.max(0, p - 1) / (N - 2))})`;
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -159,13 +199,56 @@ function HomePage() {
     };
   }, [goTo]);
 
-  const speech = beat === 3 && s.reply ? s.reply : beat >= 1 ? s.line : null;
+  const speech = line >= 0 ? s.talk[line] : undefined;
+
+  // Autoplay: scroll through the tour at reading pace, one scene's dialogue at a time.
+  // Any wheel, touch or key from the visitor hands control back to them.
+  useEffect(() => {
+    if (!auto) return;
+    const el = trackRef.current;
+    if (!el) return;
+    const span = () => el.offsetHeight - window.innerHeight;
+    let y = window.scrollY;
+    if (y < el.offsetTop || y > el.offsetTop + span()) y = el.offsetTop; // start at step 1
+    window.scrollTo({ top: y, behavior: "instant" as ScrollBehavior });
+    let raf = 0;
+    let last = 0;
+    const step = (now: number) => {
+      // real elapsed time (capped at 1 s), so the pace holds even when frames are slow
+      const dt = last ? Math.min((now - last) / 1000, 1) : 0;
+      last = now;
+      const sp = span();
+      const pos = ((y - el.offsetTop) / sp) * STEPS; // 0..STEPS
+      const i = Math.min(STEPS, Math.floor(pos) + 1);
+      if (pos >= STEPS - 0.02) return setAuto(false); // the end of the tour
+      y += (sp / STEPS) * (dt / (SECONDS[i] ?? 10));
+      window.scrollTo({ top: y, behavior: "instant" as ScrollBehavior });
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    const stop = () => setAuto(false);
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("touchstart", stop, { passive: true });
+    window.addEventListener("keydown", stop);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+      window.removeEventListener("keydown", stop);
+    };
+  }, [auto]);
+  const step = (i: number) => {
+    setAuto(false);
+    goTo(i);
+  };
 
   return (
     <div className="text-white" style={{ background: BG }}>
       <header
-        className={`fixed inset-x-0 top-0 z-50 flex h-16 items-center justify-between gap-4 border-b border-white/10 bg-[#070d18]/80 px-4 backdrop-blur-md transition-[opacity,transform] duration-300 ease-out focus-within:translate-y-0 focus-within:opacity-100 md:px-8 ${
-          inFlow && !navNear ? "-translate-y-full opacity-0" : "translate-y-0 opacity-100"
+        className={`fixed inset-x-0 top-0 z-50 flex h-16 items-center justify-between gap-4 border-b border-white/10 bg-[#070d18]/80 px-4 backdrop-blur-md transition-[opacity,transform] duration-300 ease-out has-[:focus-visible]:translate-y-0 has-[:focus-visible]:opacity-100 md:px-8 ${
+          inFlow && !navNear && !menuOpen
+            ? "-translate-y-full opacity-0"
+            : "translate-y-0 opacity-100"
         }`}
       >
         <button
@@ -184,36 +267,71 @@ function HomePage() {
             </span>
           </span>
         </button>
-        <nav className="hidden rounded-lg border border-white/10 bg-white/4 p-1 xl:flex">
-          {PHASES.map((p) => (
+        <nav
+          aria-label="Main"
+          className="hidden items-center gap-1 rounded-lg border border-white/10 bg-white/4 p-1 lg:flex"
+        >
+          {navItems.map(([label, go]) => (
             <button
-              key={p.name}
+              key={label}
               type="button"
-              onClick={() => goTo(p.from)}
-              className={`rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${inFlow && p === phase ? "bg-white/10 text-white" : "text-slate-400 hover:text-white"}`}
+              onClick={go}
+              className="rounded-md px-3.5 py-1.5 text-[13px] font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
             >
-              {titleCase(p.name)}
+              {label}
             </button>
           ))}
         </nav>
         <div className="flex items-center gap-2">
-          <Link
-            to="/login"
-            className="hidden rounded-md border border-white/15 px-3.5 py-2 text-[13px] font-medium text-slate-200 transition-colors hover:bg-white/10 sm:inline-block"
-          >
-            Sign in
-          </Link>
+          {loggedIn ? (
+            <button
+              type="button"
+              onClick={launch}
+              className="whitespace-nowrap rounded-md bg-cyan-500 px-4 py-2 text-[13px] font-semibold text-[#04121c] transition-colors hover:bg-cyan-400"
+            >
+              Dashboard
+            </button>
+          ) : (
+            <Link
+              to="/login"
+              className="whitespace-nowrap rounded-md bg-cyan-500 px-4 py-2 text-[13px] font-semibold text-[#04121c] transition-colors hover:bg-cyan-400"
+            >
+              Sign in
+            </Link>
+          )}
           <button
             type="button"
-            onClick={launch}
-            className="whitespace-nowrap rounded-md bg-cyan-500 px-3.5 py-2 text-[13px] font-semibold text-[#04121c] transition-colors hover:bg-cyan-400 sm:px-4"
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((o) => !o)}
+            className="inline-flex size-9 items-center justify-center rounded-md border border-white/15 text-slate-200 hover:bg-white/10 lg:hidden"
           >
-            {loggedIn ? "Dashboard" : "Launch app"}
+            {menuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
           </button>
         </div>
+        {menuOpen && (
+          <nav
+            aria-label="Main"
+            className="absolute inset-x-0 top-16 flex flex-col border-b border-white/10 bg-[#070d18]/95 px-4 py-2 backdrop-blur-md lg:hidden"
+          >
+            {navItems.map(([label, go]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  go();
+                }}
+                className="rounded-md px-3 py-3 text-left text-sm font-medium text-slate-200 hover:bg-white/10"
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
       </header>
 
-      <Hero onStart={() => goTo(1)} onSkip={skipTour} onLaunch={launch} loggedIn={loggedIn} />
+      <Hero onStart={() => setAuto(true)} onSkip={skipTour} onLaunch={launch} loggedIn={loggedIn} />
 
       {/* Scroll track: each slide is SLIDE_VH of scrolling while the stage stays pinned */}
       <section
@@ -224,7 +342,13 @@ function HomePage() {
         <div className="sticky top-0 h-dvh min-h-150 overflow-hidden" style={{ background: BG }}>
           {mounted && (
             <Suspense fallback={<Loading />}>
-              <CampusScene progress={progress} pointer={pointer} scene={scene} beat={beat} />
+              <CampusScene
+                progress={progress}
+                pointer={pointer}
+                scene={scene}
+                beat={beat}
+                live={live}
+              />
             </Suspense>
           )}
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(3,7,15,.65))]" />
@@ -245,10 +369,22 @@ function HomePage() {
             {scene > 0 && (
               <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] font-bold tracking-wider">
                 <Chip k={s.from} />
+                {s.also && s.also[0] !== s.from && (
+                  <>
+                    <span className="text-slate-400">&amp;</span>
+                    <Chip k={s.also[0]} />
+                  </>
+                )}
                 {s.from !== s.to && (
                   <>
                     <ArrowRight className="size-3.5 text-cyan-300" />
                     <Chip k={s.to} />
+                  </>
+                )}
+                {s.also && s.also[1] !== s.to && (
+                  <>
+                    <span className="text-slate-400">&amp;</span>
+                    <Chip k={s.also[1]} />
                   </>
                 )}
                 {s.notify && (
@@ -267,13 +403,6 @@ function HomePage() {
             <p className="mt-4 max-w-md text-sm leading-relaxed text-slate-300 md:text-base">
               {s.text}
             </p>
-            <button
-              type="button"
-              onClick={() => open(s.route)}
-              className="mt-5 inline-flex items-center gap-2 rounded-md border border-cyan-400/60 bg-cyan-500/15 px-4 py-2 text-xs font-bold tracking-wider text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,.3)] backdrop-blur hover:bg-cyan-500/30"
-            >
-              {`OPEN ${s.short}`} <ArrowRight className="size-3.5" />
-            </button>
           </div>
 
           {/* skip the guided tour */}
@@ -286,63 +415,82 @@ function HomePage() {
           </button>
 
           {/* dialogue */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-36 flex justify-center px-4 md:bottom-40">
-            {speech && <Subtitle key={`${scene}-${speech[1]}`} who={speech[0]} text={speech[1]} />}
+          <div className="pointer-events-none absolute inset-x-0 bottom-20 flex justify-center px-4 md:bottom-22">
+            {speech && <Subtitle key={`${scene}-${line}`} who={speech[0]} text={speech[1]} />}
           </div>
 
-          {/* bottom bar: step arrows + timeline */}
-          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#060b14] via-[#060b14]/90 to-transparent px-3 pb-3 pt-10 md:px-8">
-            <div className="mb-2 flex items-center justify-center gap-2">
-              <Ctrl label="Previous step" onClick={() => goTo(scene - 1)}>
+          {/* bottom bar: step arrows */}
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#060b14]/80 to-transparent px-3 pb-5 pt-8 md:px-8">
+            <div className="flex items-center justify-center gap-2">
+              <Ctrl label="Previous step" onClick={() => step(scene - 1)}>
                 <ChevronLeft className="size-4" />
               </Ctrl>
               <span className="w-24 text-center font-display text-xs font-semibold tabular-nums tracking-[.12em] text-slate-300">
                 {`${String(scene).padStart(2, "0")} / ${STEPS}`}
               </span>
-              <Ctrl label="Next step" onClick={() => goTo(scene + 1)}>
+              <Ctrl label="Next step" onClick={() => step(scene + 1)}>
                 <ChevronRight className="size-4" />
               </Ctrl>
+              <button
+                type="button"
+                onClick={() => setAuto((a) => !a)}
+                aria-pressed={auto}
+                className={`ml-2 inline-flex h-9 items-center gap-2 rounded-full border px-4 text-xs font-semibold tracking-wide backdrop-blur transition-colors ${auto ? "border-cyan-300 bg-cyan-500/25 text-white" : "border-white/20 bg-[#07101f]/70 text-slate-100 hover:border-cyan-400/60 hover:bg-cyan-500/15"}`}
+              >
+                {auto ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+                {auto ? "Pause" : "Autoplay"}
+              </button>
             </div>
-            <Timeline active={scene} fillRef={fillRef} onSelect={goTo} />
           </div>
         </div>
       </section>
 
-      <Modules />
-      <Workflow onSelect={goTo} />
-      <Roles />
+      <AboutSection />
+      <ModulesSection />
+      <WorkflowSection onSelect={goTo} />
+      <RolesSection />
 
-      <section className="relative flex min-h-[80vh] flex-col items-center justify-center border-t border-white/10 px-6 py-24 text-center">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(6,182,212,.18),transparent_70%)]" />
-        <Reveal className="relative flex flex-col items-center">
-          <p className="relative inline-flex items-center gap-2 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-5 py-2 text-xs font-bold tracking-widest text-cyan-300">
-            <CheckCircle2 className="size-4" /> FULL WAREHOUSE LIFECYCLE COMPLETE
+      <section className="relative border-t border-white/10 px-6 py-28">
+        <Reveal className="relative mx-auto max-w-5xl overflow-hidden rounded-3xl border border-cyan-400/20 bg-gradient-to-br from-[#0d2236] via-[#0a1828] to-[#071120] px-8 py-16 text-center md:px-16">
+          <div className="pointer-events-none absolute -top-24 left-1/2 h-64 w-[36rem] -translate-x-1/2 rounded-full bg-cyan-500/20 blur-3xl" />
+          <p className="relative inline-flex items-center gap-2 rounded-full border border-cyan-500/40 bg-cyan-500/10 px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[.2em] text-cyan-300">
+            <CheckCircle2 className="size-3.5" /> Full warehouse lifecycle
           </p>
-          <h2 className="relative mt-6 font-display text-3xl font-bold tracking-tight text-white sm:text-6xl">
-            EVERY MOVEMENT TRACKED
+          <h2 className="relative mt-6 font-display text-3xl font-bold tracking-tight text-white md:text-5xl">
+            Every movement, tracked end to end
           </h2>
-          <p className="relative mt-4 max-w-2xl text-slate-400">
+          <p className="relative mx-auto mt-4 max-w-2xl text-slate-300">
             From the finished goods request and procurement to gate entry, GRN, putaway, assembly,
-            dispatch and gate exit — every team on one connected platform.
+            dispatch and gate exit, every team works on one connected platform.
           </p>
-          <div className="relative mt-8 flex flex-wrap justify-center gap-3">
+          <div className="relative mt-9 flex flex-wrap justify-center gap-3">
             <button
               type="button"
               onClick={launch}
-              className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-7 py-3.5 text-sm font-black tracking-wider hover:bg-cyan-500"
+              className="inline-flex h-11 items-center gap-2 rounded-md bg-cyan-500 px-6 text-sm font-semibold text-[#04121c] transition-colors hover:bg-cyan-400"
             >
-              ENTER WMS DASHBOARD <ArrowRight className="size-4" />
+              {loggedIn ? "Open dashboard" : "Sign in to Warehub 360"}{" "}
+              <ArrowRight className="size-4" />
             </button>
             <button
               type="button"
-              onClick={() => goTo(0)}
-              className="rounded-lg border border-white/20 bg-white/5 px-7 py-3.5 text-sm font-bold hover:bg-white/10"
+              onClick={() => scrollToId("contact")}
+              className="inline-flex h-11 items-center rounded-md border border-white/20 bg-white/5 px-6 text-sm font-semibold text-white transition-colors hover:bg-white/10"
             >
-              Back to the start
+              Contact us
+            </button>
+            <button
+              type="button"
+              onClick={() => goTo(1)}
+              className="inline-flex h-11 items-center px-3 text-sm font-medium text-slate-300 transition-colors hover:text-white"
+            >
+              Replay the tour
             </button>
           </div>
         </Reveal>
       </section>
+
+      <ContactSection />
 
       <SiteFooter
         onTour={() => goTo(1)}
@@ -374,10 +522,12 @@ function SiteFooter({
 }) {
   const quick: [string, () => void][] = [
     ["Home", onTop],
+    ["About us", () => scrollToId("about")],
     ["3D Campus Tour", onTour],
     ["Platform", () => scrollToId("platform")],
     ["Workflow", () => scrollToId("workflow")],
     ["Teams", () => scrollToId("teams")],
+    ["Contact us", () => scrollToId("contact")],
   ];
   const heading = "text-[11px] font-semibold uppercase tracking-[.22em] text-cyan-300/90";
   const link = "text-left text-sm text-slate-300/80 transition-colors hover:text-white";
@@ -525,7 +675,7 @@ function Chip({ k }: { k: BuildingKey }) {
 }
 
 /** Speaker caption with a typewriter reveal. */
-function Subtitle({ who, text }: { who: BuildingKey; text: string }) {
+function Subtitle({ who, text }: { who: Speaker; text: string }) {
   const [n, setN] = useState(0);
   useEffect(() => {
     const id = setInterval(
@@ -536,12 +686,20 @@ function Subtitle({ who, text }: { who: BuildingKey; text: string }) {
   }, [text]);
   return (
     <div className="max-w-2xl animate-in fade-in slide-in-from-bottom-2 rounded-lg border border-white/15 bg-[#07101f]/80 px-5 py-3 text-center backdrop-blur-md duration-300">
-      <p className="text-[10px] font-bold tracking-[.25em]" style={{ color: BUILDINGS[who].color }}>
+      <p
+        className="text-[10px] font-bold tracking-[.25em]"
+        style={{ color: who === "guide" ? "#94a3b8" : BUILDINGS[who].color }}
+      >
         {SPEAKER[who]}
       </p>
-      <p className="mt-1 text-sm font-medium text-white md:text-base">
-        “{text.slice(0, n)}
-        <span className="opacity-0">{text.slice(n)}</span>”
+      {/* the guide narrates; team heads speak (in quotes) */}
+      <p
+        className={`mt-1 text-sm md:text-base ${who === "guide" ? "font-normal text-slate-200" : "font-medium text-white"}`}
+      >
+        {who !== "guide" && "“"}
+        {text.slice(0, n)}
+        <span className="opacity-0">{text.slice(n)}</span>
+        {who !== "guide" && "”"}
       </p>
     </div>
   );
@@ -569,84 +727,12 @@ function Ctrl({
   );
 }
 
-function Timeline({
-  active,
-  fillRef,
-  onSelect,
-}: {
-  active: number;
-  fillRef: React.RefObject<HTMLDivElement | null>;
-  onSelect: (i: number) => void;
-}) {
-  const cols = "grid grid-cols-[repeat(18,minmax(0,1fr))]";
-  return (
-    <div>
-      <div className={cols}>
-        {PHASES.map((p) => (
-          <div
-            key={p.name}
-            style={{ gridColumn: `${p.from} / ${p.to + 1}` }}
-            className={`mx-1 truncate border-b pb-1 text-center text-[9px] font-semibold tracking-[.15em] md:text-[10px] ${active >= p.from && active <= p.to ? "border-cyan-400/60 text-white" : "border-white/15 text-slate-400"}`}
-          >
-            {p.name}
-          </div>
-        ))}
-      </div>
-      <div className={`relative mt-2.5 ${cols}`}>
-        <div className="absolute left-[2.78%] right-[2.78%] top-1.75 h-px bg-white/15">
-          <div
-            ref={fillRef}
-            className="h-full origin-left bg-cyan-400"
-            style={{ transform: "scaleX(0)" }}
-          />
-        </div>
-        {SCENES.slice(1).map((sc, idx) => {
-          const i = idx + 1;
-          const on = i === active;
-          return (
-            <button
-              key={i}
-              type="button"
-              onClick={() => onSelect(i)}
-              title={sc.title}
-              className="step-dot group relative flex flex-col items-center"
-            >
-              <span
-                className={`relative grid size-3.75 place-items-center rounded-full border transition-colors ${on ? "border-cyan-200 bg-cyan-300 shadow-[0_0_16px_4px_rgba(34,211,238,.7)]" : i < active ? "border-cyan-400/70 bg-[#0b2a3a]" : "border-slate-500 bg-[#0d1626] group-hover:border-cyan-400/60"}`}
-              >
-                {i < active && <span className="size-1.5 rounded-full bg-cyan-400" />}
-              </span>
-              <span
-                className={`mt-1 text-[10px] font-semibold ${on ? "text-white" : "hidden text-slate-400 sm:block"}`}
-              >
-                {String(i).padStart(2, "0")}
-              </span>
-              <span
-                className={`hidden max-w-full truncate px-0.5 text-[8.5px] tracking-wide xl:block ${on ? "text-cyan-200" : "text-slate-500"}`}
-              >
-                {sc.short}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 const STATS = [
   ["18", "connected workflow steps"],
   ["7", "teams on one platform"],
   ["100%", "gate-to-gate traceability"],
   ["Live", "stock, dock and yard status"],
 ];
-
-const LIVE = [
-  ["GATE ENTRY", "Truck verified against ASN", "bg-emerald-400"],
-  ["DOCK ALLOCATION", "Dock 2 assigned for unloading", "bg-sky-400"],
-  ["GRN", "Goods received, QC passed", "bg-cyan-300"],
-  ["PUTAWAY", "Pallets moving to rack B-04", "bg-amber-300"],
-] as const;
 
 /** Slide 1: what the product is, over the logistics campus image. */
 function Hero({
@@ -677,28 +763,6 @@ function Hero({
       <div className="absolute inset-0 bg-gradient-to-r from-[#060b14] via-[#060b14]/70 via-45% to-[#060b14]/0 to-90%" />
       <div className="absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-[#060b14]/80 to-transparent" />
       <div className="absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-[#060b14] to-transparent" />
-
-      {/* live operations feed */}
-      <ul className="absolute right-6 top-1/2 hidden w-68 -translate-y-1/2 flex-col gap-2.5 xl:flex 2xl:right-16">
-        {LIVE.map(([k, v, dot], i) => (
-          <li key={k} className="lp-pop" style={d(900 + i * 450)}>
-            <div
-              className="lp-float rounded-xl border border-white/10 bg-[#0a1424]/70 px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,.35)] backdrop-blur-md"
-              style={d(i * 700)}
-            >
-              <p className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-300">
-                <span className={`size-1.5 rounded-full ${dot}`} />
-                {k}
-                <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-emerald-400/10 px-1.5 py-0.5 text-[9px] font-semibold tracking-[.12em] text-emerald-300">
-                  <span className="size-1 animate-pulse rounded-full bg-emerald-400" />
-                  LIVE
-                </span>
-              </p>
-              <p className="mt-1.5 text-[13px] font-medium text-slate-100">{v}</p>
-            </div>
-          </li>
-        ))}
-      </ul>
 
       <div className="relative mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center px-5 pt-16 md:px-10">
         <div className="max-w-2xl">
@@ -849,26 +913,24 @@ const MODULES = [
 
 function Modules() {
   return (
-    <section id="platform" className="scroll-mt-16 border-t border-white/10 px-6 py-24">
+    <section id="platform" className="scroll-mt-16 border-t border-white/10 px-6 py-28">
       <div className="mx-auto max-w-6xl">
-        <Reveal>
-          <p className="text-xs font-semibold tracking-[.25em] text-cyan-300">PLATFORM</p>
-          <h2 className="mt-3 max-w-2xl text-3xl font-bold tracking-tight text-white md:text-4xl">
-            Everything your warehouse runs on, connected end to end.
-          </h2>
-          <p className="mt-4 max-w-2xl text-slate-400">
-            Each module hands work to the next automatically, so teams stop chasing paperwork and
-            every document has an owner and a status.
-          </p>
-        </Reveal>
-        <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <SectionHead
+          eyebrow="Platform"
+          title="Everything your warehouse runs on, connected end to end"
+          text="Each module hands work to the next automatically, so teams stop chasing paperwork and every document has an owner and a status."
+        />
+        <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {MODULES.map(([Icon, title, text], i) => (
             <Reveal key={title} delay={(i % 4) * 90}>
-              <div className="h-full rounded-xl border border-white/10 bg-white/[.03] p-5 transition-colors hover:border-cyan-400/40 hover:bg-white/[.05]">
-                <span className="grid size-10 place-items-center rounded-lg bg-cyan-500/15 text-cyan-300">
+              <div className="group relative h-full overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-b from-white/[.05] to-white/[.015] p-6 transition-all duration-300 hover:-translate-y-1 hover:border-cyan-400/40 hover:shadow-[0_18px_40px_-18px_rgba(34,211,238,.35)]">
+                <span className="absolute right-5 top-5 font-display text-xs font-semibold tabular-nums text-slate-600 transition-colors group-hover:text-cyan-300/80">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <span className="grid size-11 place-items-center rounded-xl bg-gradient-to-br from-cyan-400/25 to-sky-600/10 text-cyan-300 ring-1 ring-cyan-400/20">
                   <Icon className="size-5" />
                 </span>
-                <h3 className="mt-4 font-semibold text-white">{title}</h3>
+                <h3 className="mt-5 font-display text-[17px] font-semibold text-white">{title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-slate-400">{text}</p>
               </div>
             </Reveal>
@@ -888,15 +950,11 @@ function Workflow({ onSelect }: { onSelect: (i: number) => void }) {
     >
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_80%_0%,rgba(14,165,233,.12),transparent_60%)]" />
       <div className="relative mx-auto max-w-6xl">
-        <Reveal>
-          <p className="text-xs font-semibold tracking-[.25em] text-cyan-300">WORKFLOW</p>
-          <h2 className="mt-3 max-w-2xl text-3xl font-bold tracking-tight text-white md:text-4xl">
-            Four phases, eighteen steps, one record from request to gate exit.
-          </h2>
-          <p className="mt-4 max-w-2xl text-slate-400">
-            Pick any step to jump straight to it in the campus tour.
-          </p>
-        </Reveal>
+        <SectionHead
+          eyebrow="Workflow"
+          title="Four phases, eighteen steps, one record from request to gate exit"
+          text="Pick any step to jump straight to it in the 3D campus tour."
+        />
         <div className="relative mt-14 grid gap-6 md:grid-cols-2 lg:grid-cols-4">
           <svg
             className="pointer-events-none absolute -top-5 left-0 hidden h-2 w-full lg:block"
@@ -917,14 +975,28 @@ function Workflow({ onSelect }: { onSelect: (i: number) => void }) {
           </svg>
           {PHASES.map((p, pi) => (
             <Reveal key={p.name} delay={pi * 140}>
-              <div className="h-full rounded-xl border border-white/10 bg-white/[.03] p-5">
-                <p className="flex items-center gap-2 text-[11px] font-bold tracking-[.2em] text-cyan-300">
-                  <span className="grid size-6 place-items-center rounded-full border border-cyan-400/50 bg-cyan-500/15 text-[10px] text-cyan-100">
-                    {pi + 1}
+              <div className="relative h-full overflow-hidden rounded-2xl border border-white/10 bg-[#0b1526]/80 p-5">
+                <span
+                  className="absolute inset-x-0 top-0 h-0.5"
+                  style={{ background: PHASE_COLORS[pi] }}
+                />
+                <p className="flex items-center justify-between text-[11px] font-semibold tracking-[.18em] text-slate-400">
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="grid size-6 place-items-center rounded-full text-[10px] font-bold text-[#04121c]"
+                      style={{ background: PHASE_COLORS[pi] }}
+                    >
+                      {pi + 1}
+                    </span>
+                    PHASE
                   </span>
-                  PHASE
+                  <span className="font-normal normal-case tracking-normal text-slate-500">
+                    {p.to - p.from + 1} steps
+                  </span>
                 </p>
-                <h3 className="mt-3 min-h-12 font-semibold tracking-wide text-white">{p.name}</h3>
+                <h3 className="mt-3 min-h-12 font-display font-semibold text-white">
+                  {titleCase(p.name)}
+                </h3>
                 <ol className="mt-4 space-y-1.5">
                   {SCENES.slice(p.from, p.to + 1).map((sc, k) => {
                     const i = p.from + k;
@@ -938,7 +1010,7 @@ function Workflow({ onSelect }: { onSelect: (i: number) => void }) {
                           <span className="mt-0.5 font-display text-[10px] font-semibold tabular-nums text-slate-500 group-hover:text-cyan-300">
                             {String(i).padStart(2, "0")}
                           </span>
-                          <span>{sc.title}</span>
+                          <span>{titleCase(sc.title)}</span>
                           <ArrowRight className="ml-auto mt-0.5 size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
                         </button>
                       </li>
@@ -967,6 +1039,7 @@ const ROLES: [BuildingKey, typeof Truck, string][] = [
   ],
   ["finance", Landmark, "Review quotations side by side and sign off purchase orders."],
   ["supplier", Handshake, "Respond to RFQs, confirm orders and send advance shipping notices."],
+  ["supplier2", Handshake, "Quote against the same RFQ, so every purchase is a fair comparison."],
   ["gate", ShieldCheck, "Verify trucks against the ASN and record every entry and exit."],
   ["warehouse", Warehouse, "Allocate docks, post GRNs, put away stock and pick for dispatch."],
   ["assembly", Factory, "Request finished goods, receive materials and return output to stock."],
@@ -975,18 +1048,13 @@ const ROLES: [BuildingKey, typeof Truck, string][] = [
 /** Slide: every team gets its own view of the same live data. */
 function Roles() {
   return (
-    <section id="teams" className="scroll-mt-16 border-t border-white/10 px-6 py-24">
+    <section id="teams" className="scroll-mt-16 border-t border-white/10 bg-[#0a1424] px-6 py-28">
       <div className="mx-auto max-w-6xl">
-        <Reveal>
-          <p className="text-xs font-semibold tracking-[.25em] text-cyan-300">TEAMS</p>
-          <h2 className="mt-3 max-w-2xl text-3xl font-bold tracking-tight text-white md:text-4xl">
-            A workspace for every team that touches the order.
-          </h2>
-          <p className="mt-4 max-w-2xl text-slate-400">
-            Role-based access means each person sees the tasks waiting for them, and nothing moves
-            forward without the right approval.
-          </p>
-        </Reveal>
+        <SectionHead
+          eyebrow="Teams"
+          title="A workspace for every team that touches the order"
+          text="Role-based access means each person sees the tasks waiting for them, and nothing moves forward without the right approval."
+        />
         <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {ROLES.map(([k, Icon, text], i) => (
             <Reveal key={k} delay={(i % 3) * 110}>
@@ -1013,6 +1081,227 @@ function Roles() {
           ))}
         </div>
       </div>
+    </section>
+  );
+}
+
+/** Shared heading for the sections after the tour: a small label, a large title, a lead line. */
+function SectionHead({ eyebrow, title, text }: { eyebrow: string; title: string; text?: string }) {
+  return (
+    <Reveal>
+      <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[.22em] text-cyan-300">
+        <span className="size-1.5 rounded-full bg-cyan-400" />
+        {eyebrow}
+      </p>
+      <h2 className="mt-4 max-w-3xl font-display text-3xl font-bold leading-[1.1] tracking-tight text-white md:text-[2.6rem]">
+        {title}
+      </h2>
+      {text && <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-400">{text}</p>}
+    </Reveal>
+  );
+}
+
+const PHASE_COLORS = ["#38bdf8", "#a78bfa", "#22d3ee", "#f59e0b"];
+
+/** About us: the slide right after the tour. What Warehub 360 is and how it works. */
+function About() {
+  const pillars: [typeof Target, string, string][] = [
+    [
+      Target,
+      "Our mission",
+      "Give every warehouse team one accurate, live picture of its stock, its trucks and its orders, so decisions are made on facts instead of phone calls and spreadsheets.",
+    ],
+    [
+      Layers,
+      "What we do",
+      "Warehub 360 connects procurement, suppliers, the gate, docks, inventory, assembly and dispatch in a single system, with every step recorded against the same order.",
+    ],
+    [
+      Eye,
+      "How we work",
+      "Every pallet and vehicle carries an ID or QR label, every action is tied to a role, and the 3D digital twin shows where everything is right now.",
+    ],
+  ];
+  const facts: [string, string][] = [
+    ["18", "connected workflow steps"],
+    ["7", "teams on one platform"],
+    ["4", "phases, request to exit"],
+    ["1", "record for every order"],
+  ];
+  return (
+    <section
+      id="about"
+      className="relative scroll-mt-16 overflow-hidden border-t border-white/10 bg-[#0a1424] px-6 py-28"
+    >
+      <div className="pointer-events-none absolute -left-40 top-10 h-96 w-96 rounded-full bg-cyan-500/10 blur-3xl" />
+      <div className="relative mx-auto max-w-6xl">
+        <Reveal className="mx-auto max-w-3xl text-center">
+          <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[.22em] text-cyan-300">
+            <span className="size-1.5 rounded-full bg-cyan-400" />
+            About us
+          </p>
+          <h2 className="mt-4 text-balance font-display text-3xl font-bold leading-[1.1] tracking-tight text-white md:text-[2.6rem]">
+            Built for warehouses that run on real&#8209;time decisions
+          </h2>
+          <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-slate-400">
+            Warehub 360° is a warehouse management system that follows each order from the first
+            request to the truck leaving the gate. One platform replaces the hand-offs between
+            teams, so nothing is lost between purchase, receipt, storage, production and dispatch.
+          </p>
+        </Reveal>
+        <Reveal delay={120}>
+          <dl className="mt-12 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10 md:grid-cols-4">
+            {facts.map(([n, label]) => (
+              <div key={label} className="bg-[#0b1729] px-5 py-6 text-center">
+                <dt className="font-display text-3xl font-bold text-white">{n}</dt>
+                <dd className="mt-1 text-sm text-slate-400">{label}</dd>
+              </div>
+            ))}
+          </dl>
+        </Reveal>
+        <div className="mt-8 grid gap-5 md:grid-cols-3">
+          {pillars.map(([Icon, title, text], i) => (
+            <Reveal key={title} delay={i * 110}>
+              <div className="h-full rounded-2xl border border-white/10 bg-white/[.03] p-6 transition-colors hover:border-cyan-400/40">
+                <span className="grid size-11 place-items-center rounded-xl bg-gradient-to-br from-cyan-400/25 to-sky-600/10 text-cyan-300 ring-1 ring-cyan-400/20">
+                  <Icon className="size-5" />
+                </span>
+                <h3 className="mt-5 font-display text-lg font-semibold text-white">{title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-slate-400">{text}</p>
+              </div>
+            </Reveal>
+          ))}
+        </div>
+        <Reveal delay={200} className="mt-12 flex flex-wrap justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => scrollToId("platform")}
+            className="inline-flex h-11 items-center gap-2 rounded-md bg-cyan-500 px-5 text-sm font-semibold text-[#04121c] transition-colors hover:bg-cyan-400"
+          >
+            Explore the platform <ArrowRight className="size-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => scrollToId("contact")}
+            className="inline-flex h-11 items-center rounded-md border border-white/20 bg-white/5 px-5 text-sm font-semibold text-white transition-colors hover:bg-white/10"
+          >
+            Contact us
+          </button>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
+/** Where contact form messages go. Set this to your team's address to enable the form. */
+const CONTACT_EMAIL = "";
+
+/** Contact us: a short enquiry form that opens the visitor's email app, addressed to the team. */
+function Contact() {
+  const [state, setState] = useState<"idle" | "sent" | "unset">("idle");
+  const field =
+    "w-full rounded-md border border-white/15 bg-[#07101f] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none";
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!CONTACT_EMAIL) return setState("unset");
+    const f = new FormData(e.currentTarget);
+    const get = (k: string) => String(f.get(k) ?? "").trim();
+    const body = [
+      `Name: ${get("name")}`,
+      `Email: ${get("email")}`,
+      `Company: ${get("company")}`,
+      "",
+      get("message"),
+    ].join("\n");
+    window.location.href = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(
+      `Warehub 360 enquiry: ${get("topic")}`,
+    )}&body=${encodeURIComponent(body)}`;
+    setState("sent");
+  };
+  const reasons: [typeof Mail, string, string][] = [
+    [Eye, "See it in action", "A guided walkthrough of the platform with your own workflow."],
+    [Layers, "Plan a rollout", "Which modules to start with, and how your teams move over."],
+    [MessageSquare, "Get support", "Questions from existing users about the platform."],
+  ];
+  return (
+    <section id="contact" className="scroll-mt-16 border-t border-white/10 bg-[#0a1424] px-6 py-28">
+      <Reveal className="mx-auto grid max-w-6xl gap-12 lg:grid-cols-[1fr_1.1fr]">
+        <div>
+          <SectionHead
+            eyebrow="Contact us"
+            title="Let's talk about your warehouse"
+            text="Tell us a little about your operation and what you would like to improve. We will get back to you to arrange a conversation."
+          />
+          <ul className="mt-10 space-y-6">
+            {reasons.map(([Icon, title, text]) => (
+              <li key={title} className="flex gap-4">
+                <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-300">
+                  <Icon className="size-5" />
+                </span>
+                <span>
+                  <span className="block font-semibold text-white">{title}</span>
+                  <span className="mt-1 block text-sm text-slate-400">{text}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <form
+          onSubmit={submit}
+          className="rounded-xl border border-white/10 bg-white/[.03] p-6 md:p-8"
+          aria-label="Contact form"
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-xs font-medium text-slate-300">
+              Name
+              <input name="name" required autoComplete="name" className={`${field} mt-1.5`} />
+            </label>
+            <label className="block text-xs font-medium text-slate-300">
+              Work email
+              <input
+                name="email"
+                type="email"
+                required
+                autoComplete="email"
+                className={`${field} mt-1.5`}
+              />
+            </label>
+            <label className="block text-xs font-medium text-slate-300">
+              Company
+              <input name="company" autoComplete="organization" className={`${field} mt-1.5`} />
+            </label>
+            <label className="block text-xs font-medium text-slate-300">
+              Topic
+              <select name="topic" className={`${field} mt-1.5`} defaultValue="A demo">
+                <option>A demo</option>
+                <option>Rollout planning</option>
+                <option>Support</option>
+                <option>Something else</option>
+              </select>
+            </label>
+          </div>
+          <label className="mt-4 block text-xs font-medium text-slate-300">
+            Message
+            <textarea name="message" required rows={5} className={`${field} mt-1.5 resize-y`} />
+          </label>
+          <button
+            type="submit"
+            className="mt-6 inline-flex items-center gap-2 rounded-md bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-[#04121c] transition-colors hover:bg-cyan-400"
+          >
+            <Mail className="size-4" /> Send message
+          </button>
+          {state === "sent" && (
+            <p className="mt-4 text-sm text-emerald-300">
+              Your email app should open with the message ready to send.
+            </p>
+          )}
+          {state === "unset" && (
+            <p className="mt-4 text-sm text-amber-300">
+              The contact address has not been set up yet. Please try again later.
+            </p>
+          )}
+        </form>
+      </Reveal>
     </section>
   );
 }

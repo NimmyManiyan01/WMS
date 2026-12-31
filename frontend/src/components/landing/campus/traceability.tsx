@@ -90,7 +90,7 @@ export function Racking() {
     <>
       {([false, true] as const).map((isFg) => (
         <group key={String(isFg)}>
-          <Instances limit={64} castShadow>
+          <Instances frustumCulled={false} limit={64} castShadow>
             <boxGeometry />
             {std(isFg ? "#15803d" : "#1e40af", 0.4, 0.5)}
             {uprights
@@ -99,7 +99,7 @@ export function Racking() {
                 <Instance key={i} position={[x, 3.3, z]} scale={[0.12, 6.6, 1.1]} />
               ))}
           </Instances>
-          <Instances limit={24} castShadow receiveShadow>
+          <Instances frustumCulled={false} limit={24} castShadow receiveShadow>
             <boxGeometry />
             {std(isFg ? "#84cc16" : "#ea580c", 0.45, 0.4)}
             {beams
@@ -110,21 +110,21 @@ export function Racking() {
           </Instances>
         </group>
       ))}
-      <Instances limit={160} castShadow receiveShadow>
+      <Instances frustumCulled={false} limit={160} castShadow receiveShadow>
         <boxGeometry />
         {std("#8b5a2b", 0.9)}
         {all.map(([x, y, z], i) => (
           <Instance key={i} position={[x, y - 0.7, z]} scale={[2.3, 0.14, 1.1]} />
         ))}
       </Instances>
-      <Instances limit={120} castShadow receiveShadow>
+      <Instances frustumCulled={false} limit={120} castShadow receiveShadow>
         <boxGeometry />
         {std("#b48a5c", 0.9)}
         {raw.map(([x, y, z], i) => (
           <Instance key={i} position={[x, y, z]} scale={[2.1, 1.25, 1.0]} />
         ))}
       </Instances>
-      <Instances limit={60} castShadow receiveShadow>
+      <Instances frustumCulled={false} limit={60} castShadow receiveShadow>
         <boxGeometry />
         {std("#3f6db5", 0.7)}
         {fg.map(([x, y, z], i) => (

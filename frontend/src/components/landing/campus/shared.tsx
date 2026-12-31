@@ -9,6 +9,7 @@ export interface SceneProps {
   pointer: RefObject<{ x: number; y: number }>;
   scene: number;
   beat: number; // 0 intro · 1 speaking · 2 document in flight · 3 reply
+  live?: boolean; // false while the tour is off screen: the 3D stops rendering
 }
 
 export const PI = Math.PI;

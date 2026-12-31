@@ -9,21 +9,22 @@ import { leafTexture } from "./textures";
 // ---------- ground: grass, roads, kerbs, paving, lamps, fence, trees ----------
 export type Seg = [number, number, number, number, number]; // x1, z1, x2, z2, width
 /** The commercial district's street grid (the campus fills one block). */
-export const GX = [-382, -266, -152, 58, 186, 300];
-export const GZ = [-222, -104, 100, 218];
+export const GX = [-382, -266, -186, 58, 186, 300];
+export const GZ = [-222, -128, 116, 218];
 export const STREET = 12; // city street width
 /** z of the main road's two footpaths (the road itself is 9 wide, centred on z = 9). */
 const SIDEWALK = { n: 3.5, s: 14.5 };
 /** x of the campus feeder roads off the main road (kept clear of trees and lamps). */
-const FEEDERS = [-92, -74, -56, -12];
+const FEEDERS = [-156, -92, -100, -12];
 const ROADS: Seg[] = [
   [-382, 9, 300, 9, 9],
   [92, 9, 92, -12, 7],
-  [-56, 9, -56, -6, 6],
-  [-92, 9, -92, -24, 6],
-  [-74, 9, -74, 30, 6],
-  [-12, 9, -12, -36, 7], // service road: warehouse ↔ assembly
-  [-24, -34, -12, -34, 6],
+  [-100, 9, -100, -8, 6],
+  [-156, 9, -156, -34, 6],
+  [-92, 9, -92, 42, 6],
+  [-12, 9, -12, -60, 7], // service road: warehouse ↔ assembly
+  [-40, -58, -12, -58, 6], // to the assembly loading door
+  [58, -58, 186, -58, 7], // service road between Supplier A and Supplier B
 ];
 function Road({ seg: [x1, z1, x2, z2, w], y }: { seg: Seg; y: number }) {
   const len = Math.hypot(x2 - x1, z2 - z1);
@@ -36,7 +37,7 @@ function Road({ seg: [x1, z1, x2, z2, w], y }: { seg: Seg; y: number }) {
         <SurfaceMat name="asphalt" rx={(len + w) / 5} ry={w / 5} color="#8a8f96" roughness={0.95} />
       </mesh>
       {w >= 6 && (
-        <Instances limit={n + 1}>
+        <Instances frustumCulled={false} limit={n + 1}>
           <planeGeometry args={[3, 0.15]} />
           <meshStandardMaterial color="#f1f1ee" roughness={0.6} />
           {Array.from({ length: n }, (_, i) => (
@@ -56,33 +57,36 @@ function Road({ seg: [x1, z1, x2, z2, w], y }: { seg: Seg; y: number }) {
 
 const LAMPS = (
   [
-    ...Array.from({ length: 11 }, (_, i) => [-112 + i * 14, 2.8] as [number, number]),
-    ...Array.from({ length: 11 }, (_, i) => [-105 + i * 14, 15.2] as [number, number]),
+    ...Array.from({ length: 13 }, (_, i) => [-140 + i * 14, 2.8] as [number, number]),
+    ...Array.from({ length: 13 }, (_, i) => [-133 + i * 14, 15.2] as [number, number]),
     ...Array.from({ length: 13 }, (_, i) => [40 + i * 20, i % 2 ? 15.2 : 2.8] as [number, number]),
-    ...Array.from(
-      { length: 11 },
-      (_, i) => [-160 - i * 22, i % 2 ? 15.2 : 2.8] as [number, number],
-    ),
+    ...Array.from({ length: 9 }, (_, i) => [-196 - i * 22, i % 2 ? 15.2 : 2.8] as [number, number]),
   ] as [number, number][]
-).filter(([x, z]) => Math.abs(x - 31) > 6 && !FEEDERS.some((f) => Math.abs(x - f) < 4 && z < 9));
+).filter(
+  ([x, z]) =>
+    Math.abs(x - 31) > 6 &&
+    GX.every((g) => Math.abs(x - g) > 8) &&
+    !FEEDERS.some((f) => Math.abs(x - f) < 4 && z < 9) &&
+    !(z < 9 && x > 4 && x < 30), // keep the dock apron clear for trucks reversing in
+);
 export function Lamps() {
   return (
     <>
-      <Instances limit={60} castShadow>
+      <Instances frustumCulled={false} limit={60} castShadow>
         <cylinderGeometry args={[0.07, 0.11, 7, 10]} />
         {std("#5b6168", 0.4, 0.8)}
         {LAMPS.map(([x, z], i) => (
           <Instance key={i} position={[x, 3.5, z]} />
         ))}
       </Instances>
-      <Instances limit={60}>
+      <Instances frustumCulled={false} limit={60}>
         <boxGeometry args={[0.08, 0.08, 1.4]} />
         {std("#5b6168", 0.4, 0.8)}
         {LAMPS.map(([x, z], i) => (
           <Instance key={i} position={[x, 6.95, z + (z < 9 ? 0.7 : -0.7)]} />
         ))}
       </Instances>
-      <Instances limit={60}>
+      <Instances frustumCulled={false} limit={60}>
         <boxGeometry args={[0.35, 0.1, 0.7]} />
         <meshStandardMaterial color="#d6d9dc" roughness={0.3} metalness={0.5} />
         {LAMPS.map(([x, z], i) => (
@@ -94,11 +98,11 @@ export function Lamps() {
 }
 
 const FENCE: Seg[] = [
-  [-116, -72, 34, -72, 0],
-  [-116, 68, 34, 68, 0],
-  [-116, -72, -116, 68, 0],
-  [34, -72, 34, 3, 0],
-  [34, 15, 34, 68, 0],
+  [-168, -110, 34, -110, 0],
+  [-168, 98, 34, 98, 0],
+  [-168, -110, -168, 98, 0],
+  [34, -110, 34, 3, 0],
+  [34, 15, 34, 98, 0],
 ];
 export function Fence({ segs = FENCE }: { segs?: Seg[] }) {
   return (
@@ -123,7 +127,7 @@ export function Fence({ segs = FENCE }: { segs?: Seg[] }) {
                 depthWrite={false}
               />
             </mesh>
-            <Instances limit={60}>
+            <Instances frustumCulled={false} limit={posts + 2}>
               <cylinderGeometry args={[0.04, 0.04, 2.3, 6]} />
               {std("#6b7280", 0.4, 0.8)}
               {Array.from({ length: posts + 1 }, (_, p) => (
@@ -148,46 +152,36 @@ const TREES: Tree[] = (() => {
       s: s * (0.85 + R() * 0.35),
       shrub,
     });
-  for (let x = -110; x <= 28; x += 7) {
-    add(x, -68);
-    add(x, 64);
+  for (let x = -162; x <= 28; x += 7) {
+    add(x, -106);
+    add(x, 94);
   }
-  for (let z = -62; z <= 60; z += 7) add(-112, z);
+  for (let z = -100; z <= 90; z += 7) if (Math.abs(z - 9) > 10) add(-164, z);
   const clear = (x: number) => FEEDERS.every((f) => Math.abs(x - f) > 5);
-  for (let x = -110; x <= 26; x += 11) {
+  for (let x = -162; x <= 26; x += 11) {
     if (x + 4 < -4 && clear(x + 4)) add(x + 4, 1.0, 0.8);
-    if (x < 20 && Math.abs(x + 74) > 5) add(x, 17.0, 0.8);
+    if (x < 20 && Math.abs(x + 92) > 5) add(x, 17.0, 0.8);
   }
   const offGrid = (x: number) => GX.every((g) => Math.abs(x - g) > 9);
   for (let x = 44; x <= 292; x += 14) {
     if (Math.abs(x - 92) > 6 && offGrid(x)) add(x, 0.8, 0.9);
     if (offGrid(x + 7)) add(x + 7, 17.2, 0.9);
   }
-  for (let x = -134; x >= -376; x -= 14) {
+  for (let x = -160; x >= -376; x -= 14) {
     if (offGrid(x)) add(x, 0.8, 0.9);
     if (offGrid(x - 7)) add(x - 7, 17.2, 0.9);
   }
-  // supplier site: a tree line round the boundary, groves on the back lawn, shrubs by the plant
-  for (let x = 70; x <= 130; x += 6) add(x, -51);
-  for (let z = -46; z <= -14; z += 6) {
-    add(69.5, z);
-    add(130.5, z);
-  }
+  // supplier plots: just a few small groves in the corners
   for (const [cx, cz, n] of [
-    [78, -38, 5],
-    [100, -42, 4],
-    [127, -22, 3],
-    [76, -14, 3],
+    [73, -44, 3],
+    [176, -24, 2],
+    [72, -112, 3],
+    [175, -72, 2],
   ] as const)
     for (let i = 0; i < n; i++) {
       const a = (i / n) * PI * 2 + R();
-      add(
-        cx + Math.cos(a) * (2.5 + R() * 3.5),
-        cz + Math.sin(a) * (2.5 + R() * 3.5),
-        0.8 + R() * 0.35,
-      );
+      add(cx + Math.cos(a) * (1.5 + R() * 2), cz + Math.sin(a) * (1.5 + R() * 2), 0.8 + R() * 0.35);
     }
-  for (let x = 90; x <= 110; x += 2.4) if (Math.abs(x - 100) > 3) add(x, -24.6, 0.42, true);
   for (const k of ["procurement", "finance", "manager"] as const) {
     const b = BUILDINGS[k];
     const front = b.pos[1] + (b.rot ? -1 : 1) * (b.size[2] / 2 + 1.2);
@@ -276,11 +270,17 @@ export function Trees({ list = TREES }: { list?: Tree[] }) {
   );
   return (
     <>
-      <instancedMesh ref={trunkRef} args={[undefined, undefined, trunks.length]} castShadow>
+      <instancedMesh
+        frustumCulled={false}
+        ref={trunkRef}
+        args={[undefined, undefined, trunks.length]}
+        castShadow
+      >
         <cylinderGeometry args={[0.13, 0.22, 3.2, 8]} />
         {std("#4a3a2c", 0.95)}
       </instancedMesh>
       <instancedMesh
+        frustumCulled={false}
         ref={leafRef}
         args={[undefined, undefined, cards.length]}
         castShadow
@@ -302,23 +302,24 @@ export function Trees({ list = TREES }: { list?: Tree[] }) {
 export function Ground() {
   return (
     <group>
-      {/* the district: paved concrete, with a landscaped lawn inside the campus fence */}
-      <mesh rotation={[-PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[1400, 1400]} />
-        <SurfaceMat name="slab" rx={280} ry={280} color="#a3a7ac" roughness={0.95} />
+      {/* the country round the district: open fields, with a landscaped lawn inside the campus fence */}
+      {/* set a little below the lawns so distant layers never flicker through each other */}
+      <mesh rotation={[-PI / 2, 0, 0]} position-y={-0.25} receiveShadow>
+        <planeGeometry args={[4000, 4000]} />
+        <SurfaceMat name="grass" rx={700} ry={700} color="#3f5a30" roughness={1} />
       </mesh>
       {/* green belts: the campus block and the supplier's half-block, kept apart from the city */}
-      <mesh rotation={[-PI / 2, 0, 0]} position={[-47, 0.008, -2]} receiveShadow>
-        <planeGeometry args={[198, 192]} />
-        <SurfaceMat name="grass" rx={46} ry={44} color="#7aa758" roughness={1} />
+      <mesh rotation={[-PI / 2, 0, 0]} position={[-64, 0.006, -6]} receiveShadow>
+        <planeGeometry args={[232, 232]} />
+        <SurfaceMat name="grass" rx={54} ry={54} color="#7aa758" roughness={1} />
       </mesh>
-      <mesh rotation={[-PI / 2, 0, 0]} position={[122, 0.008, -48]} receiveShadow>
-        <planeGeometry args={[116, 100]} />
-        <SurfaceMat name="grass" rx={28} ry={24} color="#7aa758" roughness={1} />
+      <mesh rotation={[-PI / 2, 0, 0]} position={[122, 0.006, -60]} receiveShadow>
+        <planeGeometry args={[116, 124]} />
+        <SurfaceMat name="grass" rx={28} ry={30} color="#7aa758" roughness={1} />
       </mesh>
-      <mesh rotation={[-PI / 2, 0, 0]} position={[-41, 0.012, -2]} receiveShadow>
-        <planeGeometry args={[150, 140]} />
-        <SurfaceMat name="grass" rx={36} ry={34} color="#86b866" roughness={1} />
+      <mesh rotation={[-PI / 2, 0, 0]} position={[-67, 0.018, -6]} receiveShadow>
+        <planeGeometry args={[202, 208]} />
+        <SurfaceMat name="grass" rx={44} ry={42} color="#86b866" roughness={1} />
       </mesh>
       {[SIDEWALK.n, SIDEWALK.s].flatMap((z) =>
         [
@@ -347,15 +348,15 @@ export function Ground() {
           </mesh>
         );
       })}
-      <mesh rotation={[-PI / 2, 0, 0]} position={[-38, 0.05, -1]} receiveShadow>
+      <mesh rotation={[-PI / 2, 0, 0]} position={[-52, 0.05, -3]} receiveShadow>
         <planeGeometry args={[18, 9]} />
         <SurfaceMat name="asphalt" rx={4} ry={2} color="#8a8f96" />
       </mesh>
-      <Instances limit={10}>
+      <Instances frustumCulled={false} limit={10}>
         <planeGeometry args={[0.12, 4.8]} />
         <meshStandardMaterial color="#f1f1ee" roughness={0.6} />
         {Array.from({ length: 7 }, (_, i) => (
-          <Instance key={i} position={[-47 + i * 3, 0.06, -2.5]} rotation-x={-PI / 2} />
+          <Instance key={i} position={[-61 + i * 3, 0.06, -4.5]} rotation-x={-PI / 2} />
         ))}
       </Instances>
     </group>

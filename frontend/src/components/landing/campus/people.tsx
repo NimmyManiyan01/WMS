@@ -165,11 +165,14 @@ function headMode(k: BuildingKey, scene: number, beat: number): Mode {
   if (s.doc && s.from === k && s.to !== k) return beat === 1 || beat === 2 ? "talk" : "idle";
   if (s.doc && s.to === k && s.from !== k) return beat === 3 ? "nod" : "idle";
   if (s.notify === k) return beat === 3 ? "talk" : beat === 2 ? "nod" : "idle";
+  if (s.doc && s.also?.[0] === k) return beat >= 1 ? "talk" : "idle";
+  if (s.doc && s.also?.[1] === k) return beat >= 2 ? "nod" : "idle";
   if (s.from === k && beat >= 1) return "talk";
   return "idle";
 }
 function crewMode(k: BuildingKey, scene: number): Mode {
   if (k === "supplier" && (scene === 8 || scene === 9)) return "work";
+  if (k === "supplier2" && scene === 6) return "work";
   if (k === "assembly" && (scene === 15 || scene === 16)) return "work";
   if (k === "warehouse" && (scene === 12 || scene === 17)) return "work";
   return "idle";
@@ -183,7 +186,8 @@ export function Teams({ scene, beat }: { scene: number; beat: number }) {
         const side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
         const back = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
         return (
-          <group key={k}>
+          // the finance block steps aside for the street view of step 1, and its team with it
+          <group key={k} visible={!(k === "finance" && scene === 1)}>
             <Person
               outfit={b.head}
               mode={headMode(k, scene, beat)}
@@ -219,10 +223,10 @@ export const WALKS: { outfit: Outfit; path: [number, number][]; speed: number; o
     {
       outfit: "shirt",
       path: [
-        [-108, 3.5],
+        [-142, 3.5],
         [26, 3.5],
         [26, 14.5],
-        [-108, 14.5],
+        [-142, 14.5],
       ],
       speed: 1.4,
       offset: 0,
@@ -230,10 +234,10 @@ export const WALKS: { outfit: Outfit; path: [number, number][]; speed: number; o
     {
       outfit: "suit",
       path: [
-        [-108, 3.5],
+        [-142, 3.5],
         [26, 3.5],
         [26, 14.5],
-        [-108, 14.5],
+        [-142, 14.5],
       ],
       speed: 1.5,
       offset: 120,
@@ -252,10 +256,10 @@ export const WALKS: { outfit: Outfit; path: [number, number][]; speed: number; o
     {
       outfit: "suit-grey",
       path: [
-        [-108, 14.5],
+        [-142, 14.5],
         [-30, 14.5],
         [-30, 3.5],
-        [-108, 3.5],
+        [-142, 3.5],
       ],
       speed: 1.35,
       offset: 60,

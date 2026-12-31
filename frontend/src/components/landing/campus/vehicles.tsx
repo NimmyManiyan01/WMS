@@ -19,37 +19,167 @@ import {
 import { LABELS, PalletLabels, signTexture } from "./textures";
 import { Person } from "./people";
 
-// ---------- vehicles (forward is +x); keyframes are [time (scene + t), x, z, yaw] ----------
+// ---------- vehicles (forward is +x); forklift keyframes are [time (scene + t), x, z, yaw] ----------
 type Key = [number, number, number, number];
-export const TRUCK_IN: Key[] = [
-  [0, 92, -6, -PI / 2],
-  [10.05, 92, -6, -PI / 2],
-  [10.25, 92, 5, -PI / 2],
-  [10.4, 82, 9, PI],
-  [10.6, 36.4, 9, PI],
-  [10.8, 36.4, 9, PI],
-  [11.05, 27, 9, PI],
-  [11.45, 17, 8.4, PI],
-  [11.8, 12, 0.6, -PI / 2],
-  [13.2, 12, 0.6, -PI / 2],
-  [13.45, 18, 8.6, 0],
-  [13.75, 34, 9, 0],
-  [14.05, 70, 9, 0],
-  [14.06, 400, 9, 0],
-];
-export const TRUCK_OUT: Key[] = [
-  [0, 400, 9, PI],
-  [16.95, 400, 9, PI],
-  [16.96, 80, 9, PI],
-  [17.15, 33, 9, PI],
-  [17.35, 22, 8.4, PI],
-  [17.6, 18, 0.6, -PI / 2],
-  [18.15, 18, 0.6, -PI / 2],
-  [18.4, 25.5, 9, 0],
-  [18.62, 25.5, 9, 0],
-  [18.95, 60, 9, 0],
-  [19, 75, 9, 0],
-];
+// ---------- truck routes: smooth curves, the cab always facing the way it drives ----------
+/** One movement: drive (or reverse) along a curve through pts between progress t[0] and t[1]. */
+type Leg = { t: [number, number]; pts: [number, number][]; rev?: boolean };
+/** start = [x, z, yaw] before the first leg; between legs the truck waits where it stopped. */
+export type Route = { start: [number, number, number]; legs: Leg[] };
+// Lanes on the main road (centre z = 9, drive on the right): westbound north, eastbound south.
+const WEST = 6.6;
+const EAST = 11.4;
+/** Off-screen parking spot, east of the visible road (hidden beyond x = 200). */
+const AWAY = 230;
+export const TRUCK_IN: Route = {
+  start: [90.3, -6, -PI / 2],
+  legs: [
+    // out of the supplier's yard, right turn onto the main road, up to the gate barrier
+    {
+      t: [10.05, 10.6],
+      pts: [
+        [90.3, -6],
+        [90.3, 0],
+        [89.6, 3.8],
+        [86.8, 6.1],
+        [82, WEST],
+        [60, WEST],
+        [36.4, WEST],
+      ],
+    },
+    // waits for the guard's scan, then pulls past bay 2 ...
+    {
+      t: [10.82, 11.3],
+      pts: [
+        [36.4, WEST],
+        [27, WEST],
+        [14, WEST],
+        [1, WEST],
+      ],
+    },
+    // ... and reverses in, swinging the trailer round onto the dock
+    {
+      t: [11.3, 11.8],
+      rev: true,
+      pts: [
+        [1, WEST],
+        [5, WEST],
+        [8.6, 5.8],
+        [11, 4.1],
+        [12, 1.9],
+        [12, 0.6],
+      ],
+    },
+    // unloaded: left turn across to the eastbound lane, stops at the exit barrier ...
+    {
+      t: [13.2, 13.52],
+      pts: [
+        [12, 0.6],
+        [12, 3.6],
+        [12.6, 7.4],
+        [14.6, 10.4],
+        [17, EAST],
+        [24, EAST],
+      ],
+    },
+    // ... and leaves once it lifts
+    {
+      t: [13.62, 14.05],
+      pts: [
+        [24, EAST],
+        [40, EAST],
+        [100, EAST],
+        [AWAY, EAST],
+      ],
+    },
+  ],
+};
+export const TRUCK_OUT: Route = {
+  start: [AWAY, WEST, PI],
+  legs: [
+    {
+      t: [16.6, 16.98],
+      pts: [
+        [AWAY, WEST],
+        [120, WEST],
+        [42, WEST],
+      ],
+    },
+    {
+      t: [17.06, 17.38],
+      pts: [
+        [42, WEST],
+        [30, WEST],
+        [16, WEST],
+        [7, WEST],
+      ],
+    },
+    {
+      t: [17.38, 17.62],
+      rev: true,
+      pts: [
+        [7, WEST],
+        [11, WEST],
+        [14.6, 5.8],
+        [17, 4.1],
+        [18, 1.9],
+        [18, 0.6],
+      ],
+    },
+    {
+      t: [18.15, 18.4],
+      pts: [
+        [18, 0.6],
+        [18, 3.6],
+        [18.6, 7.4],
+        [20.6, 10.4],
+        [23, EAST],
+        [25.5, EAST],
+      ],
+    },
+    {
+      t: [18.66, 19],
+      pts: [
+        [25.5, EAST],
+        [33, EAST],
+        [42, EAST],
+      ],
+    },
+  ],
+};
+const curves = new WeakMap<Leg, THREE.CatmullRomCurve3>();
+const curveOf = (l: Leg) => {
+  let c = curves.get(l);
+  if (!c) {
+    c = new THREE.CatmullRomCurve3(
+      l.pts.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+      false,
+      "centripetal",
+    );
+    curves.set(l, c);
+  }
+  return c;
+};
+const AT = new THREE.Vector3();
+function drive(o: THREE.Object3D, r: Route, p: number) {
+  let [x, z, yaw] = r.start;
+  for (const l of r.legs) {
+    if (p < l.t[0]) break;
+    const u = smooth(clamp01((p - l.t[0]) / (l.t[1] - l.t[0])));
+    const c = curveOf(l);
+    c.getPointAt(u, AT);
+    x = AT.x;
+    z = AT.z;
+    c.getTangentAt(u, AT);
+    // forward is local +x; when reversing the cab points away from the direction of travel
+    yaw = l.rev ? Math.atan2(AT.z, -AT.x) : Math.atan2(-AT.z, AT.x);
+    if (p < l.t[1]) break;
+  }
+  o.position.set(x, 0, z);
+  o.rotation.y = yaw;
+  o.visible = x < 200;
+}
+
 const FORKLIFT: Key[] = [
   [0, 5, -7, 0],
   [12.1, 5, -7, 0],
@@ -63,11 +193,11 @@ const FORKLIFT: Key[] = [
   [14.95, 5, -7.5, PI],
   [15.15, -12, -7.5, PI],
   [15.35, -12, -20, PI / 2],
-  [15.55, -12, -32, PI / 2],
-  [15.7, -21, -34, PI],
-  [15.95, -21, -34, PI],
-  [16.15, -21, -34, PI],
-  [16.3, -12, -31, -PI / 2],
+  [15.55, -12, -56, PI / 2],
+  [15.7, -35, -58, PI],
+  [15.95, -35, -58, PI],
+  [16.15, -35, -58, PI],
+  [16.3, -12, -55, -PI / 2],
   [16.55, -12, -9, -PI / 2],
   [16.75, 10, -7.2, 0],
   // finished goods go to their own rack in the FG store at the back, not the raw material racks:
@@ -129,7 +259,7 @@ export function Lorry({ livery }: { livery: string }) {
       >
         {std("#f4f5f6", 0.45, 0.1)}
       </RoundedBox>
-      <Instances limit={32}>
+      <Instances frustumCulled={false} limit={32}>
         <boxGeometry />
         {std("#dde1e5", 0.5, 0.3)}
         {[1.265, -1.265].flatMap((z) =>
@@ -270,12 +400,12 @@ export function Lorry({ livery }: { livery: string }) {
   );
 }
 export function Truck({
-  keys,
+  route,
   progress,
   livery,
   at,
 }: {
-  keys: Key[];
+  route: Route;
   progress: RefObject<number>;
   livery: string;
   at?: THREE.Vector3; // receives the truck's position each frame (for its gate ID tag)
@@ -283,7 +413,7 @@ export function Truck({
   const ref = useRef<THREE.Group>(null);
   useFrame(() => {
     if (!ref.current) return;
-    place(ref.current, keys, progress.current ?? 0);
+    drive(ref.current, route, progress.current ?? 0);
     at?.copy(ref.current.position);
   });
   return (
