@@ -1,0 +1,6 @@
+Textures (leafy_grass, asphalt_02, concrete_pavement, corrugated_iron_02, concrete_floor_02)
+and the sky HDRI (kloofendal_48d_partly_cloudy_puresky) are from Poly Haven — https://polyhaven.com
+License: CC0 1.0 Universal (public domain). Resized and recompressed for the web.
+
+public/images/hero-warehouse.jpg — "FEMA Caribbean Distribution Center, San Juan, Puerto Rico (2012)",
+U.S. Department of Homeland Security / FEMA, via Wikimedia Commons (NARA/DPLA). Public domain (U.S. federal government work).
